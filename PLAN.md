@@ -15,13 +15,14 @@
 
 | Layer | Choice | Why |
 |---|---|---|
-| Runtime | Node 20+ (Bun for scripts/dev) | Agent SDKs target Node; Bun already installed |
+| Runtime | **Node 24 LTS** (pinned via `.nvmrc` + `engines`) | Required by `better-sqlite3@13`; Bun runtime can't load it |
+| Package manager | Bun (install + scripts only, **not** as runtime) | Fast installs; server always runs on Node |
 | Monorepo | Bun workspaces + Turborepo | Simple, fast |
-| Language | TypeScript (strict) everywhere | Shared types end-to-end |
-| Contracts | Zod schemas in `packages/contracts` | One source of truth for WS messages |
-| Server | Hono + `ws` | Small, typed, easy WebSocket |
-| Agent | `@anthropic-ai/claude-agent-sdk` | Official Claude Code programmatic API |
-| DB | SQLite (WAL) via `better-sqlite3` + Drizzle | Embedded, zero setup |
+| Language | TypeScript (strict) everywhere; `tsx` for server dev | Shared types end-to-end |
+| Contracts | **Zod 4** schemas in `packages/contracts` | Agent SDK peer-depends on Zod 4 |
+| Server | **Hono 4** + `@hono/node-server` + `@hono/node-ws` | `@hono/node-ws` doesn't support Hono 5 yet |
+| Agent | `@anthropic-ai/claude-agent-sdk` (**exact version pin**) | Official API; reuses the user's existing `claude` login |
+| DB | SQLite (WAL) via `better-sqlite3@13` + Drizzle | Embedded, zero setup, ships prebuilt binaries |
 | Web UI | React + Vite + TanStack Router/Query + Tailwind + shadcn/ui | Fast iteration, good defaults |
 | State | Zustand store fed by event stream | Simple projection of events |
 | Diffs | `diff` + `react-diff-view` (or Monaco diff later) | Readable file changes |
@@ -86,9 +87,13 @@ settings (key, value JSON)
 
 ### Phase 0 — Scaffold (½ day)
 - [ ] Monorepo with Bun workspaces + Turborepo, TS strict, Biome lint/format
+- [ ] `.nvmrc` = `24`, `engines.node >=24`; exact pins for Agent SDK, Hono 4, Zod 4
 - [ ] `packages/contracts` with initial Zod schemas
-- [ ] `bun dev` runs server + web concurrently
-- **Done when:** web app connects to server WS and shows "connected".
+- [ ] `bun dev` runs server (Node via `tsx watch`) + web (Vite) concurrently; Vite proxies `/ws` to server
+- [ ] **Preflight check on boot** (`bun run doctor` + server startup): Node ≥24, `claude` CLI found, auth OK, data dir writable, port free
+- [ ] **Port handling:** if the port is busy, detect a stale Loom server (PID file) and kill it, otherwise pick the next free port and print it — never crash with `EADDRINUSE`
+- [ ] Data dir `~/.loomcode/` created on first run; DB + migrations applied automatically
+- **Done when:** fresh clone → `nvm use && bun install && bun dev` → browser shows "connected" with zero manual steps.
 
 ### Phase 1 — MVP: one thread, one agent (1–3 days)
 - [ ] SQLite + Drizzle migrations; projects/threads/events tables
@@ -142,6 +147,25 @@ settings (key, value JSON)
 | Electron packaging of native modules (`better-sqlite3`, `node-pty`) | `electron-rebuild` in CI early in Phase 4 |
 | Security (agent runs commands) | Default to approval mode; server binds to `127.0.0.1` with auth token |
 
-## 9. Immediate next step
+## 9. Verified spike (2026-12-11)
+
+Ran a throwaway end-to-end test on this machine (macOS arm64, Node 24.24, Bun 1.3.5, Claude Code 2.1.331):
+
+| Check | Result |
+|---|---|
+| `better-sqlite3@13` loads on Node 24, WAL mode | ✅ (prebuilt binary, no compile) |
+| Hono 4 + `@hono/node-ws` WebSocket server | ✅ |
+| Agent SDK `query()` with `cwd`, `canUseTool` approval → wrote a file | ✅ |
+| `resume: sessionId` keeps conversation context across turns | ✅ |
+| Every SDK message appended to SQLite `events` | ✅ (types: system, assistant, user, result) |
+| Vite + React TS + Tailwind 4 + Zustand production build | ✅ |
+
+**Issues found and fixed in this plan:**
+1. Node 20 too old → Node 24 LTS required (installed via nvm).
+2. Hono 5 incompatible with `@hono/node-ws` → pin Hono 4.
+3. Leftover server caused `EADDRINUSE` crash → port/stale-process handling in Phase 0.
+4. No `timeout` on macOS → don't rely on GNU coreutils in scripts.
+
+## 10. Immediate next step
 
 Start **Phase 0 + Phase 1**: scaffold monorepo, contracts, server with Claude adapter, and the streaming chat UI.
