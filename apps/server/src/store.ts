@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import type {
+  ApprovalMode,
+  EventBody,
+  Project,
+  Thread,
+  ThreadEvent,
+  ThreadStatus,
+} from "@loomcode/contracts";
+import Database from "better-sqlite3";
+
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE threads (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    session_id TEXT,
+    mode TEXT NOT NULL DEFAULT 'ask',
+    status TEXT NOT NULL DEFAULT 'idle',
+    last_seq INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(thread_id, seq)
+  );
+  `,
+];
+
+type ThreadRow = {
+  id: string;
+  project_id: string;
+  title: string;
+  provider: string;
+  session_id: string | null;
+  mode: string;
+  status: string;
+  last_seq: number;
+  created_at: number;
+  updated_at: number;
+};
+
+const toThread = (r: ThreadRow): Thread => ({
+  id: r.id,
+  projectId: r.project_id,
+  title: r.title,
+  provider: "claude",
+  sessionId: r.session_id,
+  mode: r.mode as ApprovalMode,
+  status: r.status as ThreadStatus,
+  lastSeq: r.last_seq,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export const DEFAULT_TITLE = "New thread";
+
+export class Store {
+  readonly db: Database.Database;
+
+  constructor(file: string) {
+    this.db = new Database(file);
+    this.db.pragma("journal_mode = WAL");
+    this.db.pragma("foreign_keys = ON");
+    this.db.pragma("busy_timeout = 5000");
+    this.migrate();
+  }
+
+  private migrate() {
+    const current = this.db.pragma("user_version", { simple: true }) as number;
+    for (let v = current; v < MIGRATIONS.length; v++) {
+      this.db.transaction(() => {
+        this.db.exec(MIGRATIONS[v] as string);
+        this.db.pragma(`user_version = ${v + 1}`);
+      })();
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  // ----- projects -----
+
+  listProjects(): Project[] {
+    return this.db
+      .prepare("SELECT id, name, path, created_at AS createdAt FROM projects ORDER BY created_at")
+      .all() as Project[];
+  }
+
+  findProjectByPath(path: string): Project | undefined {
+    return this.db
+      .prepare("SELECT id, name, path, created_at AS createdAt FROM projects WHERE path = ?")
+      .get(path) as Project | undefined;
+  }
+
+  getProject(id: string): Project | undefined {
+    return this.db
+      .prepare("SELECT id, name, path, created_at AS createdAt FROM projects WHERE id = ?")
+      .get(id) as Project | undefined;
+  }
+
+  addProject(name: string, path: string): Project {
+    const p: Project = { id: randomUUID(), name, path, createdAt: Date.now() };
+    this.db
+      .prepare("INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)")
+      .run(p.id, p.name, p.path, p.createdAt);
+    return p;
+  }
+
+  removeProject(id: string) {
+    this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+  }
+
+  // ----- threads -----
+
+  listThreads(): Thread[] {
+    return (
+      this.db.prepare("SELECT * FROM threads ORDER BY updated_at DESC").all() as ThreadRow[]
+    ).map(toThread);
+  }
+
+  getThread(id: string): Thread | undefined {
+    const row = this.db.prepare("SELECT * FROM threads WHERE id = ?").get(id) as
+      | ThreadRow
+      | undefined;
+    return row ? toThread(row) : undefined;
+  }
+
+  createThread(projectId: string): Thread {
+    const now = Date.now();
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO threads (id, project_id, title, provider, created_at, updated_at) VALUES (?, ?, ?, 'claude', ?, ?)",
+      )
+      .run(id, projectId, DEFAULT_TITLE, now, now);
+    return this.getThread(id) as Thread;
+  }
+
+  updateThread(
+    id: string,
+    patch: Partial<Pick<Thread, "title" | "sessionId" | "mode" | "status">>,
+  ): Thread {
+    const cols: Record<string, string> = {
+      title: "title",
+      sessionId: "session_id",
+      mode: "mode",
+      status: "status",
+    };
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    for (const [k, v] of Object.entries(patch)) {
+      sets.push(`${cols[k]} = ?`);
+      values.push(v);
+    }
+    sets.push("updated_at = ?");
+    values.push(Date.now(), id);
+    this.db.prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    return this.getThread(id) as Thread;
+  }
+
+  deleteThread(id: string) {
+    this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+  }
+
+  // ----- events -----
+
+  /** Atomically assigns the next seq for the thread and stores the event. */
+  appendEvent(threadId: string, body: EventBody): ThreadEvent {
+    const createdAt = Date.now();
+    return this.db.transaction(() => {
+      const { last_seq } = this.db
+        .prepare(
+          "UPDATE threads SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+        )
+        .get(createdAt, threadId) as { last_seq: number };
+      this.db
+        .prepare(
+          "INSERT INTO events (thread_id, seq, type, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(threadId, last_seq, body.type, JSON.stringify(body), createdAt);
+      return { ...body, seq: last_seq, threadId, createdAt } as ThreadEvent;
+    })();
+  }
+
+  eventsAfter(threadId: string, afterSeq: number): ThreadEvent[] {
+    const rows = this.db
+      .prepare(
+        "SELECT seq, payload, created_at FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq",
+      )
+      .all(threadId, afterSeq) as { seq: number; payload: string; created_at: number }[];
+    return rows.map((r) => ({
+      ...JSON.parse(r.payload),
+      seq: r.seq,
+      threadId,
+      createdAt: r.created_at,
+    }));
+  }
+
+  /** approval.requested events that never got an approval.resolved. */
+  unresolvedApprovals(threadId: string): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(payload, '$.approvalId') AS id FROM events
+         WHERE thread_id = ? AND type = 'approval.requested'
+         AND json_extract(payload, '$.approvalId') NOT IN (
+           SELECT json_extract(payload, '$.approvalId') FROM events
+           WHERE thread_id = ? AND type = 'approval.resolved')`,
+      )
+      .all(threadId, threadId) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+}

@@ -1,0 +1,92 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { createAdaptorServer } from "@hono/node-server";
+import type { ServerInfo } from "@loomcode/contracts";
+import { DEFAULT_PORT, dataDir, VERSION } from "./config.js";
+import { formatChecks, runChecks } from "./doctor.js";
+import { createHttpApp } from "./http.js";
+import {
+  findFreePort,
+  removeServerFile,
+  stopPreviousServer,
+  writeServerFile,
+} from "./lifecycle.js";
+import { Orchestrator } from "./orchestrator.js";
+import { claudeProvider } from "./providers/claude.js";
+import { fakeProvider } from "./providers/fake.js";
+import { Store } from "./store.js";
+
+const log = (s: string) => console.log(`[loom] ${s}`);
+
+// 1. Preflight
+const checks = await runChecks();
+const problems = checks.filter((c) => c.status !== "ok");
+if (problems.length) console.log(`\n${formatChecks(problems)}\n`);
+if (checks.some((c) => c.status === "fail" && c.name !== "Claude auth")) {
+  console.error("[loom] Cannot start. Fix the problems above (or run `bun run doctor`).");
+  process.exit(1);
+}
+
+// 2. Storage (stop any previous Loom server first so only one process writes the DB)
+const dir = dataDir();
+mkdirSync(dir, { recursive: true });
+await stopPreviousServer(log);
+const store = new Store(join(dir, "loom.db"));
+
+// 3. Server
+const serveWeb = process.env.LOOM_SERVE_WEB === "1";
+const provider = process.env.LOOM_PROVIDER === "fake" ? fakeProvider : claudeProvider;
+const info: ServerInfo = {
+  version: VERSION,
+  pid: process.pid,
+  dataDir: dir,
+  warnings: problems.map((c) => `${c.name}: ${c.detail}${c.fix ? ` — ${c.fix}` : ""}`),
+};
+
+let orchestrator!: Orchestrator;
+const { app, injectWebSocket, broadcast } = createHttpApp({
+  store,
+  getOrchestrator: () => orchestrator,
+  info,
+  serveWeb,
+});
+orchestrator = new Orchestrator(store, provider, broadcast);
+orchestrator.recover();
+
+let port = await findFreePort(DEFAULT_PORT);
+if (port !== DEFAULT_PORT) log(`Port ${DEFAULT_PORT} is busy, using ${port} instead.`);
+
+const server = createAdaptorServer({ fetch: app.fetch });
+injectWebSocket(server);
+await new Promise<void>((resolve, reject) => {
+  let retries = 5;
+  server.on("error", async (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE" && retries-- > 0) {
+      port = await findFreePort(port + 1);
+      server.listen(port, "127.0.0.1");
+    } else reject(err);
+  });
+  server.on("listening", () => resolve());
+  server.listen(port, "127.0.0.1");
+});
+writeServerFile(port);
+log(`Server ready on http://127.0.0.1:${port} (provider: ${provider.id}, data: ${dir})`);
+if (serveWeb) log(`Open Loom: http://127.0.0.1:${port}`);
+
+// 4. Clean shutdown
+let shuttingDown = false;
+const shutdown = async (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log(`${signal} received, stopping…`);
+  const force = setTimeout(() => process.exit(1), 5000);
+  await orchestrator.shutdown();
+  removeServerFile();
+  server.close();
+  store.close();
+  clearTimeout(force);
+  process.exit(0);
+};
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("exit", () => removeServerFile());

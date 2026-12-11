@@ -1,0 +1,52 @@
+import type { Project, ServerInfo, Thread, ThreadEvent } from "@loomcode/contracts";
+import { create } from "zustand";
+
+export type ConnStatus = "connecting" | "connected" | "disconnected";
+
+type State = {
+  status: ConnStatus;
+  server: ServerInfo | null;
+  projects: Record<string, Project>;
+  threads: Record<string, Thread>;
+  /** Events for threads the user has opened (others load lazily). */
+  events: Record<string, ThreadEvent[]>;
+  /** Text being streamed for the current assistant message. */
+  streaming: Record<string, string>;
+  selectedThreadId: string | null;
+  toast: string | null;
+};
+
+export const useLoom = create<State>(() => ({
+  status: "connecting",
+  server: null,
+  projects: {},
+  threads: {},
+  events: {},
+  streaming: {},
+  selectedThreadId: localStorage.getItem("loom.selectedThread"),
+  toast: null,
+}));
+
+export const set = useLoom.setState;
+export const get = useLoom.getState;
+
+/** Merges events by seq, keeping order and dropping duplicates. */
+export function mergeEvents(a: ThreadEvent[], b: ThreadEvent[]): ThreadEvent[] {
+  const bySeq = new Map<number, ThreadEvent>();
+  for (const e of a) bySeq.set(e.seq, e);
+  for (const e of b) bySeq.set(e.seq, e);
+  return [...bySeq.values()].sort((x, y) => x.seq - y.seq);
+}
+
+export function selectThread(id: string | null) {
+  if (id) localStorage.setItem("loom.selectedThread", id);
+  else localStorage.removeItem("loom.selectedThread");
+  set({ selectedThreadId: id });
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export function showToast(message: string) {
+  clearTimeout(toastTimer);
+  set({ toast: message });
+  toastTimer = setTimeout(() => set({ toast: null }), 5000);
+}

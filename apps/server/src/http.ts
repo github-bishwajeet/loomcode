@@ -1,0 +1,92 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { createNodeWebSocket } from "@hono/node-ws";
+import { ClientMessage, type ServerInfo, type ServerMessage } from "@loomcode/contracts";
+import { Hono } from "hono";
+import type { WSContext } from "hono/ws";
+import { APP_ID } from "./config.js";
+import { type Orchestrator, UserError } from "./orchestrator.js";
+import type { Store } from "./store.js";
+
+const WEB_DIST = fileURLToPath(new URL("../../web/dist", import.meta.url));
+
+/** Only pages served from this machine may connect (blocks drive-by websites). */
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true; // non-browser clients (CLI, tests)
+  try {
+    const { hostname } = new URL(origin);
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+export function createHttpApp(opts: {
+  store: Store;
+  getOrchestrator: () => Orchestrator;
+  info: ServerInfo;
+  serveWeb: boolean;
+}) {
+  const app = new Hono();
+  const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+  const clients = new Set<WSContext>();
+
+  const broadcast = (msg: ServerMessage) => {
+    const data = JSON.stringify(msg);
+    for (const ws of clients) ws.send(data);
+  };
+
+  app.get("/__loom/health", (c) =>
+    c.json({ app: APP_ID, pid: process.pid, version: opts.info.version }),
+  );
+  app.get("/__loom/server", (c) => c.json({ wsUrl: `ws://${c.req.header("host")}/ws` }));
+
+  app.use("/ws", async (c, next) => {
+    if (!isAllowedOrigin(c.req.header("origin"))) return c.text("Forbidden origin", 403);
+    await next();
+  });
+
+  app.get(
+    "/ws",
+    upgradeWebSocket(() => ({
+      onOpen(_evt, ws) {
+        clients.add(ws);
+        const msg: ServerMessage = {
+          type: "snapshot",
+          projects: opts.store.listProjects(),
+          threads: opts.store.listThreads(),
+          server: opts.info,
+        };
+        ws.send(JSON.stringify(msg));
+      },
+      async onMessage(evt, ws) {
+        let id = "unknown";
+        try {
+          const parsed = ClientMessage.safeParse(JSON.parse(String(evt.data)));
+          if (!parsed.success)
+            throw new UserError(`Invalid command: ${parsed.error.issues[0]?.message}`);
+          id = parsed.data.id;
+          const result = await opts.getOrchestrator().handle(parsed.data.command);
+          ws.send(JSON.stringify({ type: "ack", id, ok: true, result } satisfies ServerMessage));
+        } catch (err) {
+          if (!(err instanceof UserError)) console.error("[loom] command failed:", err);
+          const error = err instanceof Error ? err.message : String(err);
+          ws.send(JSON.stringify({ type: "ack", id, ok: false, error } satisfies ServerMessage));
+        }
+      },
+      onClose(_evt, ws) {
+        clients.delete(ws);
+      },
+    })),
+  );
+
+  if (opts.serveWeb) {
+    if (!existsSync(WEB_DIST))
+      throw new Error(`Web build not found at ${WEB_DIST}. Run \`bun run build\` first.`);
+    app.use("/*", serveStatic({ root: WEB_DIST }));
+    app.get("*", serveStatic({ path: `${WEB_DIST}/index.html` }));
+  }
+
+  return { app, injectWebSocket, broadcast };
+}

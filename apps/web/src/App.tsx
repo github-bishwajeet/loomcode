@@ -1,0 +1,67 @@
+import { AlertTriangle, WifiOff } from "lucide-react";
+import { Onboarding } from "./components/Onboarding";
+import { Sidebar } from "./components/Sidebar";
+import { ThreadView } from "./components/ThreadView";
+import { useLoom } from "./store";
+
+export function App() {
+  const status = useLoom((s) => s.status);
+  const server = useLoom((s) => s.server);
+  const toast = useLoom((s) => s.toast);
+  const hasProjects = useLoom((s) => Object.keys(s.projects).length > 0);
+  const thread = useLoom((s) => (s.selectedThreadId ? s.threads[s.selectedThreadId] : undefined));
+
+  if (!server)
+    return (
+      <div className="flex h-full items-center justify-center text-neutral-400">
+        <div className="text-center">
+          <img src="/icon.svg" alt="" className="mx-auto mb-4 size-12 opacity-80" />
+          <p>
+            {status === "connecting"
+              ? "Connecting to Loom…"
+              : "Waiting for the Loom server to start…"}
+          </p>
+          <p className="mt-2 text-sm text-neutral-600">
+            Run `bun dev` in the project folder if it isn't running.
+          </p>
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="flex h-full flex-col">
+      {status !== "connected" && (
+        <div className="flex items-center gap-2 bg-amber-900/60 px-4 py-1.5 text-sm text-amber-100">
+          <WifiOff size={14} /> Lost connection to the Loom server — reconnecting…
+        </div>
+      )}
+      {server.warnings.map((w) => (
+        <div
+          key={w}
+          className="flex items-center gap-2 bg-amber-950/60 px-4 py-1.5 text-sm text-amber-200"
+        >
+          <AlertTriangle size={14} /> {w}
+        </div>
+      ))}
+      <div className="flex min-h-0 flex-1">
+        <Sidebar />
+        <main className="flex min-w-0 flex-1 flex-col">
+          {thread ? (
+            <ThreadView key={thread.id} thread={thread} />
+          ) : hasProjects ? (
+            <div className="flex flex-1 items-center justify-center text-neutral-500">
+              Pick a thread, or start a new one from the sidebar.
+            </div>
+          ) : (
+            <Onboarding />
+          )}
+        </main>
+      </div>
+      {toast && (
+        <div className="fixed right-4 bottom-4 max-w-md rounded-md border border-red-800 bg-red-950 px-4 py-2 text-sm text-red-100 shadow-lg">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

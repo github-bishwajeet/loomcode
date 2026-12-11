@@ -1,0 +1,103 @@
+import { ChevronRight, FilePen, FileText, Search, Terminal, Wrench } from "lucide-react";
+import { useState } from "react";
+import { Diff } from "./Diff";
+
+type Input = Record<string, unknown>;
+type Result = { isError: boolean; content: string } | undefined;
+
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+function summary(name: string, input: Input, cwd: string): string {
+  const rel = (p: string) => (p.startsWith(`${cwd}/`) ? p.slice(cwd.length + 1) : p);
+  if (input.file_path) return rel(str(input.file_path));
+  if (input.command) return str(input.command).split("\n")[0] ?? "";
+  if (input.pattern) return str(input.pattern);
+  if (input.url) return str(input.url);
+  if (input.description) return str(input.description);
+  return name;
+}
+
+function icon(name: string) {
+  if (["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(name)) return <FilePen size={14} />;
+  if (name === "Read") return <FileText size={14} />;
+  if (name === "Bash") return <Terminal size={14} />;
+  if (["Grep", "Glob", "WebSearch"].includes(name)) return <Search size={14} />;
+  return <Wrench size={14} />;
+}
+
+/** Shows what a tool will do: a diff for edits, the command for Bash, raw input otherwise. */
+export function ToolPreview({ name, input }: { name: string; input: Input }) {
+  if (name === "Edit") return <Diff before={str(input.old_string)} after={str(input.new_string)} />;
+  if (name === "MultiEdit" && Array.isArray(input.edits))
+    return (
+      <div className="space-y-2">
+        {(input.edits as Input[]).map((e, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: edits have no ids
+          <Diff key={i} before={str(e.old_string)} after={str(e.new_string)} />
+        ))}
+      </div>
+    );
+  if (name === "Write") return <Diff before="" after={str(input.content)} />;
+  if (name === "Bash")
+    return (
+      <pre className="overflow-x-auto rounded-md border border-neutral-800 bg-neutral-950 p-2 font-mono text-xs text-neutral-200">
+        $ {str(input.command)}
+      </pre>
+    );
+  return (
+    <pre className="overflow-x-auto rounded-md border border-neutral-800 bg-neutral-950 p-2 font-mono text-xs text-neutral-400">
+      {JSON.stringify(input, null, 2)}
+    </pre>
+  );
+}
+
+export function ToolCall({
+  name,
+  input,
+  result,
+  cwd,
+}: {
+  name: string;
+  input: Input;
+  result: Result;
+  cwd: string;
+}) {
+  const isEdit = ["Edit", "MultiEdit", "Write"].includes(name);
+  const [open, setOpen] = useState(isEdit);
+  const state = !result ? "running" : result.isError ? "error" : "ok";
+
+  return (
+    <div className="rounded-md border border-neutral-800 bg-neutral-900/60">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm"
+      >
+        <ChevronRight
+          size={14}
+          className={`shrink-0 text-neutral-500 transition ${open ? "rotate-90" : ""}`}
+        />
+        <span className="shrink-0 text-neutral-400">{icon(name)}</span>
+        <span className="shrink-0 font-medium text-neutral-200">{name}</span>
+        <span className="truncate font-mono text-xs text-neutral-500">
+          {summary(name, input, cwd)}
+        </span>
+        <span
+          className={`ml-auto size-2 shrink-0 rounded-full ${state === "running" ? "animate-pulse bg-sky-400" : state === "error" ? "bg-red-500" : "bg-emerald-500"}`}
+        />
+      </button>
+      {open && (
+        <div className="space-y-2 border-t border-neutral-800 p-2">
+          <ToolPreview name={name} input={input} />
+          {result && !(isEdit && !result.isError) && (
+            <pre
+              className={`max-h-80 overflow-auto rounded-md bg-neutral-950 p-2 font-mono text-xs whitespace-pre-wrap ${result.isError ? "text-red-300" : "text-neutral-400"}`}
+            >
+              {result.content || "(no output)"}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

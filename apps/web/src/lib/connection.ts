@@ -1,0 +1,161 @@
+import type { Command, ServerLocation, ServerMessage, ThreadEvent } from "@loomcode/contracts";
+import { get, mergeEvents, set, showToast } from "../store";
+
+let ws: WebSocket | null = null;
+let retryMs = 500;
+let nextId = 0;
+const loading = new Set<string>();
+const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+async function locateServer(): Promise<string> {
+  const res = await fetch("/__loom/server");
+  if (!res.ok) throw new Error("server not running");
+  return ((await res.json()) as ServerLocation).wsUrl;
+}
+
+export async function connect() {
+  set({ status: get().status === "connected" ? "connected" : "connecting" });
+  let url: string;
+  try {
+    url = await locateServer();
+  } catch {
+    return scheduleReconnect();
+  }
+  const socket = new WebSocket(url);
+  ws = socket;
+  socket.onmessage = (e) => onMessage(JSON.parse(e.data) as ServerMessage);
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    ws = null;
+    for (const p of pending.values()) p.reject(new Error("Disconnected from Loom server"));
+    pending.clear();
+    set({ status: "disconnected", streaming: {} });
+    scheduleReconnect();
+  };
+}
+
+function scheduleReconnect() {
+  if (get().status !== "connecting") set({ status: "disconnected" });
+  setTimeout(connect, retryMs);
+  retryMs = Math.min(retryMs * 2, 5000);
+}
+
+export function request<T = unknown>(command: Command): Promise<T> {
+  const socket = ws;
+  if (!socket || socket.readyState !== WebSocket.OPEN)
+    return Promise.reject(new Error("Not connected to the Loom server"));
+  const id = String(++nextId);
+  return new Promise<T>((resolve, reject) => {
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    socket.send(JSON.stringify({ id, command }));
+  });
+}
+
+/** Like request(), but shows failures as a toast instead of throwing. */
+export async function run<T = unknown>(command: Command): Promise<T | undefined> {
+  try {
+    return await request<T>(command);
+  } catch (e) {
+    showToast((e as Error).message);
+    return undefined;
+  }
+}
+
+/** Highest seq N such that events 1..N are all present. */
+function contiguousSeq(list: ThreadEvent[]): number {
+  let n = 0;
+  for (const e of list) {
+    if (e.seq !== n + 1) break;
+    n = e.seq;
+  }
+  return n;
+}
+
+export async function loadThread(threadId: string) {
+  const known = get().events[threadId];
+  const afterSeq = known ? contiguousSeq(known) : 0;
+  if (!known) set((s) => ({ events: { ...s.events, [threadId]: [] } }));
+  loading.add(threadId);
+  try {
+    const events = await request<ThreadEvent[]>({ type: "thread.history", threadId, afterSeq });
+    set((s) => ({
+      events: { ...s.events, [threadId]: mergeEvents(s.events[threadId] ?? [], events) },
+    }));
+  } catch {
+    // will retry on reconnect
+  } finally {
+    loading.delete(threadId);
+  }
+}
+
+function onMessage(msg: ServerMessage) {
+  switch (msg.type) {
+    case "snapshot": {
+      retryMs = 500;
+      set({
+        status: "connected",
+        server: msg.server,
+        projects: Object.fromEntries(msg.projects.map((p) => [p.id, p])),
+        threads: Object.fromEntries(msg.threads.map((t) => [t.id, t])),
+      });
+      // Drop cached events for deleted threads; catch up on the rest.
+      const { events, selectedThreadId, threads } = get();
+      const kept = Object.fromEntries(Object.entries(events).filter(([id]) => threads[id]));
+      set({ events: kept });
+      for (const id of Object.keys(kept)) void loadThread(id);
+      if (selectedThreadId && !threads[selectedThreadId]) set({ selectedThreadId: null });
+      return;
+    }
+    case "project.upserted":
+      set((s) => ({ projects: { ...s.projects, [msg.project.id]: msg.project } }));
+      return;
+    case "project.removed":
+      set((s) => {
+        const { [msg.projectId]: _, ...projects } = s.projects;
+        return { projects };
+      });
+      return;
+    case "thread.upserted":
+      set((s) => ({ threads: { ...s.threads, [msg.thread.id]: msg.thread } }));
+      return;
+    case "thread.removed":
+      set((s) => {
+        const { [msg.threadId]: _, ...threads } = s.threads;
+        const { [msg.threadId]: __, ...events } = s.events;
+        return {
+          threads,
+          events,
+          selectedThreadId: s.selectedThreadId === msg.threadId ? null : s.selectedThreadId,
+        };
+      });
+      return;
+    case "event": {
+      const { threadId, type, seq } = msg.event;
+      const clearsStream =
+        type === "assistant.text" || type === "tool.call" || type === "turn.completed";
+      set((s) => {
+        const known = s.events[threadId];
+        const streaming = clearsStream ? { ...s.streaming, [threadId]: "" } : s.streaming;
+        if (!known) return { streaming }; // not opened yet; loaded on demand
+        return { streaming, events: { ...s.events, [threadId]: mergeEvents(known, [msg.event]) } };
+      });
+      const list = get().events[threadId];
+      // A gap means we missed something (e.g. during a reconnect): fetch it.
+      if (list && contiguousSeq(list) < seq && !loading.has(threadId)) void loadThread(threadId);
+      return;
+    }
+    case "delta":
+      set((s) => ({
+        streaming: { ...s.streaming, [msg.threadId]: (s.streaming[msg.threadId] ?? "") + msg.text },
+      }));
+      return;
+    case "ack": {
+      const p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      if (msg.ok) p.resolve(msg.result);
+      else p.reject(new Error(msg.error));
+      return;
+    }
+  }
+}

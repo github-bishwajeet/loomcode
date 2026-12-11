@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+.prose-loom p {
+  margin: 0.4em 0;
+}
+.prose-loom pre {
+  background: #0a0a0a;
+  border: 1px solid #262626;
+  border-radius: 6px;
+  padding: 0.75em;
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+.prose-loom code {
+  font-size: 0.85em;
+}
+.prose-loom :not(pre) > code {
+  background: #262626;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+.prose-loom ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.prose-loom ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.prose-loom a {
+  color: #93c5fd;
+  text-decoration: underline;
+}
+.prose-loom h1,
+.prose-loom h2,
+.prose-loom h3 {
+  font-weight: 600;
+  margin: 0.6em 0 0.3em;
+}
+.prose-loom table {
+  border-collapse: collapse;
+  margin: 0.5em 0;
+}
+.prose-loom th,
+.prose-loom td {
+  border: 1px solid #404040;
+  padding: 0.25em 0.5em;
+}
