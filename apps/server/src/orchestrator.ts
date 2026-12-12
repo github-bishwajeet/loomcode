@@ -557,7 +557,13 @@ export class Orchestrator {
         requestApproval,
       })) {
         arm();
-        if (out.kind === "delta") this.broadcast({ type: "delta", threadId, text: out.text });
+        if (out.kind === "delta")
+          this.broadcast({
+            type: "delta",
+            threadId,
+            text: out.text,
+            ...(out.reasoning ? { reasoning: true } : {}),
+          });
         else if (out.kind === "session") {
           const current = this.store.getThread(threadId);
           if (current && current.sessionId !== out.sessionId) {

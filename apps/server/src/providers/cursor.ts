@@ -155,8 +155,10 @@ export function translateCursor(
       }
       return { outputs: out };
     case "thinking":
-      if (m.subtype === "delta") state.thought += str(m.text);
-      else if (m.subtype === "completed") flushThought();
+      if (m.subtype === "delta") {
+        state.thought += str(m.text);
+        if (str(m.text)) out.push({ kind: "delta", text: str(m.text), reasoning: true });
+      } else if (m.subtype === "completed") flushThought();
       return { outputs: out };
     case "assistant": {
       flushThought();

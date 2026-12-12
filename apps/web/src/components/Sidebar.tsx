@@ -44,6 +44,7 @@ import { IconButton } from "./IconButton";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
+import { Wordmark } from "./Wordmark";
 
 export function Sidebar() {
   const projects = useRig((s) => s.projects);
@@ -72,8 +73,9 @@ export function Sidebar() {
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
       <div className="titlebar titlebar-mac-inset flex h-[52px] shrink-0 items-center justify-between px-3">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <img src="/icon.svg" alt="" className="size-5" /> Rig
+        <div className="flex items-center gap-2 text-foreground">
+          <img src="/icon.svg" alt="" className="size-5" />
+          <Wordmark className="h-2.5" />
         </div>
         <IconButton
           label={adding ? "Close" : "Add project"}

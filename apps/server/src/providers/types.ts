@@ -11,7 +11,8 @@ import type {
 /** What a provider yields while running a turn. */
 export type ProviderOutput =
   | { kind: "event"; body: EventBody }
-  | { kind: "delta"; text: string }
+  /** Live text as it streams. `reasoning` marks the model's thinking rather than its answer. */
+  | { kind: "delta"; text: string; reasoning?: boolean }
   | { kind: "session"; sessionId: string; model: string };
 
 export type ApprovalDecision = "allow" | "deny";

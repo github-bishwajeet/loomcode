@@ -4,6 +4,7 @@ import { Progress } from "@/components/ui/progress";
 import { request } from "../lib/connection";
 import { desktop, type RuntimeState } from "../lib/desktop";
 import { showToast } from "../store";
+import { Wordmark } from "./Wordmark";
 
 const SEEN = "rig.introSeen";
 
@@ -94,17 +95,7 @@ export function Intro() {
             alt=""
             className="size-20 drop-shadow-[0_8px_30px_rgba(34,211,238,0.25)]"
           />
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 1116 424"
-            className="h-7 w-auto text-foreground"
-            fill="currentColor"
-            fillRule="evenodd"
-          >
-            <path d="M0 0H424V424H0Z M156 84H280V172H156Z M156 424V290L290 424Z M424 220L340 290L424 360Z" />
-            <path d="M480 0H636V424H480Z" />
-            <path d="M692 0H1116V110H832V314H1006V212H1116V424H692Z" />
-          </svg>
+          <Wordmark className="h-7 text-foreground" />
           {mode !== "intro" && runtime && (
             <InstallStatus
               state={runtime}

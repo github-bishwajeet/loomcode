@@ -29,9 +29,49 @@ export async function connect() {
     ws = null;
     for (const p of pending.values()) p.reject(new Error("Disconnected from Rig server"));
     pending.clear();
-    set({ status: "disconnected", streaming: {} });
+    queued.clear();
+    set({ status: "disconnected", streaming: {}, thinking: {} });
     scheduleReconnect();
   };
+}
+
+/**
+ * Deltas arrive many times per frame. They're queued and applied once per frame, so a long reply
+ * re-renders at most 60 times a second instead of once per token.
+ */
+const queued = new Map<string, { text: string; thinking: string }>();
+let flushScheduled = false;
+
+function queueDelta(threadId: string, text: string, reasoning: boolean) {
+  const q = queued.get(threadId) ?? { text: "", thinking: "" };
+  if (reasoning) q.thinking += text;
+  else q.text += text;
+  queued.set(threadId, q);
+  if (flushScheduled) return;
+  flushScheduled = true;
+  // rAF pauses in a hidden window; the timeout keeps text flowing there too.
+  const flush = () => {
+    if (!flushScheduled) return;
+    flushScheduled = false;
+    clearTimeout(timer);
+    if (!queued.size) return;
+    const batch = [...queued];
+    queued.clear();
+    set((s) => {
+      const streaming = { ...s.streaming };
+      const thinking = { ...s.thinking };
+      for (const [id, q] of batch) {
+        if (q.text) {
+          streaming[id] = (streaming[id] ?? "") + q.text;
+          thinking[id] = ""; // the answer started
+        }
+        if (q.thinking) thinking[id] = (thinking[id] ?? "") + q.thinking;
+      }
+      return { streaming, thinking };
+    });
+  };
+  const timer = setTimeout(flush, 50);
+  requestAnimationFrame(flush);
 }
 
 function scheduleReconnect() {
@@ -137,11 +177,18 @@ function onMessage(msg: ServerMessage) {
         type === "tool.call" ||
         type === "reasoning.text" ||
         type === "turn.completed";
+      // The finished event carries the full text, so queued deltas for it are stale.
+      if (clearsStream) queued.delete(threadId);
       set((s) => {
         const known = s.events[threadId];
         const streaming = clearsStream ? { ...s.streaming, [threadId]: "" } : s.streaming;
-        if (!known) return { streaming }; // not opened yet; loaded on demand
-        return { streaming, events: { ...s.events, [threadId]: mergeEvents(known, [msg.event]) } };
+        const thinking = clearsStream ? { ...s.thinking, [threadId]: "" } : s.thinking;
+        if (!known) return { streaming, thinking }; // not opened yet; loaded on demand
+        return {
+          streaming,
+          thinking,
+          events: { ...s.events, [threadId]: mergeEvents(known, [msg.event]) },
+        };
       });
       const list = get().events[threadId];
       // A gap means we missed something (e.g. during a reconnect): fetch it.
@@ -152,9 +199,7 @@ function onMessage(msg: ServerMessage) {
       set({ providers: msg.providers });
       return;
     case "delta":
-      set((s) => ({
-        streaming: { ...s.streaming, [msg.threadId]: (s.streaming[msg.threadId] ?? "") + msg.text },
-      }));
+      queueDelta(msg.threadId, msg.text, msg.reasoning === true);
       return;
     case "ack": {
       const p = pending.get(msg.id);

@@ -171,6 +171,11 @@ export function translateCodex(
   const p = obj(params);
   const ev = (body: EventBody): ProviderOutput => ({ kind: "event", body });
   switch (method) {
+    case "item/reasoning/summaryTextDelta":
+    case "item/reasoning/textDelta":
+      return {
+        outputs: str(p.delta) ? [{ kind: "delta", text: str(p.delta), reasoning: true }] : [],
+      };
     case "item/agentMessage/delta":
       return { outputs: str(p.delta) ? [{ kind: "delta", text: str(p.delta) }] : [] };
     case "item/started": {

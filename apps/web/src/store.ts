@@ -14,6 +14,8 @@ type State = {
   events: Record<string, ThreadEvent[]>;
   /** Text being streamed for the current assistant message. */
   streaming: Record<string, string>;
+  /** The model's thinking as it streams, until its answer (or a tool call) starts. */
+  thinking: Record<string, string>;
   selectedThreadId: string | null;
   /** Main area: the selected thread, or the agents status page. */
   view: "thread" | "agents";
@@ -29,6 +31,7 @@ export const useRig = create<State>(() => ({
   threads: {},
   events: {},
   streaming: {},
+  thinking: {},
   selectedThreadId: localStorage.getItem("rig.selectedThread"),
   view: "thread",
   focus: null,

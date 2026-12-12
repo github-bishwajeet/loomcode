@@ -29,14 +29,18 @@ export function* translate(m: SDKMessage): Generator<ProviderOutput> {
     case "stream_event": {
       if (m.parent_tool_use_id) return; // ignore sub-agent streams
       const e = m.event;
-      if (e.type === "content_block_delta" && e.delta.type === "text_delta")
-        yield { kind: "delta", text: e.delta.text };
+      if (e.type !== "content_block_delta") return;
+      if (e.delta.type === "text_delta") yield { kind: "delta", text: e.delta.text };
+      else if (e.delta.type === "thinking_delta" && e.delta.thinking)
+        yield { kind: "delta", text: e.delta.thinking, reasoning: true };
       return;
     }
     case "assistant": {
       if (m.parent_tool_use_id) return;
       for (const block of m.message.content) {
-        if (block.type === "text" && block.text.trim())
+        if (block.type === "thinking" && block.thinking.trim())
+          yield { kind: "event", body: { type: "reasoning.text", text: block.thinking.trim() } };
+        else if (block.type === "text" && block.text.trim())
           yield { kind: "event", body: { type: "assistant.text", text: block.text } };
         else if (block.type === "tool_use")
           yield {

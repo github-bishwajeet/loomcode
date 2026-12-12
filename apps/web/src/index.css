@@ -491,3 +491,46 @@ body,
     filter: blur(4px);
   }
 }
+
+/* "Claude is thinking": a soft highlight sweeps across the label. */
+.rig-shimmer {
+  background:
+    linear-gradient(
+      90deg,
+      var(--muted-foreground) 0%,
+      var(--muted-foreground) 40%,
+      var(--foreground) 50%,
+      var(--muted-foreground) 60%,
+      var(--muted-foreground) 100%
+    )
+    0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: rig-shimmer 2s linear infinite;
+}
+@keyframes rig-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+.rig-pulse {
+  animation: rig-pulse 1.6s ease-in-out infinite;
+}
+@keyframes rig-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rig-shimmer,
+  .rig-pulse {
+    animation: none;
+  }
+  .rig-shimmer {
+    color: var(--muted-foreground);
+  }
+}

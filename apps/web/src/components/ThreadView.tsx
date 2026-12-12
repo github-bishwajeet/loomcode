@@ -18,7 +18,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -81,7 +81,9 @@ function Hint({ text, children }: { text: string; children: React.ReactElement }
 
 export function ThreadView({ thread }: { thread: Thread }) {
   const events = useRig((s) => s.events[thread.id] ?? EMPTY);
-  const streaming = useRig((s) => s.streaming[thread.id] ?? "");
+  // Only whether text is streaming; the text itself is read by <LiveReply>, so a streaming reply
+  // doesn't re-render the whole thread.
+  const streaming = useRig((s) => Boolean(s.streaming[thread.id]));
   const project = useRig((s) => s.projects[thread.projectId]);
   const running = thread.status === "running";
   const agent = useAgentName(thread);
@@ -121,6 +123,18 @@ export function ThreadView({ thread }: { thread: Thread }) {
     }
     if (pinned.current) el.scrollTop = el.scrollHeight;
   });
+  // Streaming text grows without re-rendering this component, so follow its size too.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    const inner = content.current;
+    if (!el || !inner) return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
   const [renaming, setRenaming] = useState(false);
 
   const cwd = project?.path ?? "";
@@ -214,7 +228,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           }}
           className="flex-1 overflow-y-auto"
         >
-          <div className="mx-auto max-w-[46rem] space-y-4 px-5 py-6 text-sm">
+          <div ref={content} className="mx-auto max-w-[46rem] space-y-4 px-5 py-6 text-sm">
             {events.length === 0 && !running && (
               <div className="flex flex-col items-center gap-3 pt-20 text-center">
                 <ProviderIcon id={thread.provider} size={28} className="opacity-90" />
@@ -236,15 +250,9 @@ export function ThreadView({ thread }: { thread: Thread }) {
                 />
               </div>
             ))}
-            {streaming && (
-              <div>
-                <Markdown text={streaming} />
-              </div>
-            )}
+            {streaming && <LiveReply threadId={thread.id} />}
             {running && !streaming && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner /> Working…
-              </div>
+              <Activity thread={thread} agent={agent} events={events} results={results} />
             )}
           </div>
         </div>
@@ -265,6 +273,59 @@ export function ThreadView({ thread }: { thread: Thread }) {
   );
 }
 
+/** The reply as it streams in. */
+function LiveReply({ threadId }: { threadId: string }) {
+  const text = useRig((s) => s.streaming[threadId] ?? "");
+  return (
+    <div>
+      <Markdown text={text} />
+    </div>
+  );
+}
+
+/**
+ * What the agent is doing while nothing is streaming: its live thinking when the provider shares
+ * it, otherwise "<agent> is thinking". Hidden while a tool runs, since its card shows that.
+ */
+function Activity(props: {
+  thread: Thread;
+  agent: string;
+  events: ThreadEvent[];
+  results: Results;
+}) {
+  const { thread, agent, events, results } = props;
+  const thinking = useRig((s) => s.thinking[thread.id] ?? "");
+  const last = events[events.length - 1];
+  const since = useMemo(() => {
+    for (let i = events.length - 1; i >= 0; i--)
+      if (events[i]?.type === "user.message") return events[i]?.createdAt ?? Date.now();
+    return Date.now();
+  }, [events]);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (last?.type === "tool.call" && !results.has(last.toolUseId)) return null;
+  if (last?.type === "approval.requested") return null;
+  const seconds = Math.max(0, Math.round((now - since) / 1000));
+  const tail = thinking.trim().split("\n").filter(Boolean).slice(-3).join("\n");
+  return (
+    <div className="space-y-1.5 text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs">
+        <ProviderIcon id={thread.provider} size={14} className="rig-pulse" />
+        <span className="rig-shimmer">{tail ? "Thinking" : `${agent} is thinking`}</span>
+        {seconds >= 2 && <span className="text-muted-foreground/60 tabular-nums">{seconds}s</span>}
+      </div>
+      {tail && (
+        <div className="line-clamp-3 border-l pl-3 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground/80">
+          {tail}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function formatDone(durationMs?: number, costUsd?: number) {
   let s = "Done";
   if (durationMs) s += ` · ${(durationMs / 1000).toFixed(1)}s`;
@@ -272,7 +333,7 @@ function formatDone(durationMs?: number, costUsd?: number) {
   return s;
 }
 
-function EventItem(props: {
+const EventItem = memo(function EventItem(props: {
   event: ThreadEvent;
   cwd: string;
   results: Results;
@@ -376,7 +437,7 @@ function EventItem(props: {
     default:
       return null;
   }
-}
+});
 
 function ApprovalCard({
   event,
@@ -659,14 +720,18 @@ function Composer({ thread, agent }: { thread: Thread; agent: string }) {
             }
           }}
           placeholder={
-            running ? `${agent} is working…` : `Ask ${agent} to build, fix, or explain something`
+            running
+              ? `Write your next message while ${agent} replies`
+              : `Ask ${agent} to build, fix, or explain something`
           }
           className="field-sizing-content max-h-60 min-h-16 text-sm"
         />
         <InputGroupAddon align="block-end" className="justify-between">
           <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <ProviderIcon id={thread.provider} size={12} />
-            {running ? "Working…" : "Enter to send, Shift+Enter for a new line"}
+            {running
+              ? `${agent} is replying. Stop interrupts it.`
+              : "Enter to send, Shift+Enter for a new line"}
           </span>
           {running ? (
             <InputGroupButton

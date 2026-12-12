@@ -202,8 +202,9 @@ export function translateAcpUpdate(
     }
     case "agent_thought_chunk": {
       const c = obj(u.content);
-      if (c.type === "text") state.thought += str(c.text);
-      return [];
+      if (c.type !== "text" || !str(c.text)) return [];
+      state.thought += str(c.text);
+      return [{ kind: "delta", text: str(c.text), reasoning: true }];
     }
     case "tool_call":
     case "tool_call_update": {
