@@ -1,5 +1,10 @@
 import { AlertTriangle, WifiOff } from "lucide-react";
+import { Toaster } from "@/components/ui/sonner";
+import { Spinner } from "@/components/ui/spinner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentsPanel } from "./components/AgentsPanel";
+import { ConfirmHost } from "./components/confirm";
+import { Intro } from "./components/Intro";
 import { Onboarding } from "./components/Onboarding";
 import { Sidebar } from "./components/Sidebar";
 import { SetupGuide } from "./components/setup/SetupGuide";
@@ -8,25 +13,37 @@ import { desktop } from "./lib/desktop";
 import { useRig } from "./store";
 
 export function App() {
+  return (
+    <TooltipProvider delayDuration={400}>
+      <Main />
+      <SetupGuide />
+      <ConfirmHost />
+      <Toaster position="bottom-right" />
+      <Intro />
+    </TooltipProvider>
+  );
+}
+
+function Main() {
   const status = useRig((s) => s.status);
   const server = useRig((s) => s.server);
-  const toast = useRig((s) => s.toast);
   const hasProjects = useRig((s) => Object.keys(s.projects).length > 0);
   const thread = useRig((s) => (s.selectedThreadId ? s.threads[s.selectedThreadId] : undefined));
   const view = useRig((s) => s.view);
 
   if (!server)
     return (
-      <div className="titlebar flex h-full items-center justify-center text-neutral-400">
-        <div className="text-center">
-          <img src="/icon.svg" alt="" className="mx-auto mb-4 size-12 opacity-80" />
-          <p>
+      <div className="titlebar flex h-full items-center justify-center text-muted-foreground">
+        <div className="flex flex-col items-center text-center">
+          <img src="/icon.svg" alt="" className="mb-4 size-12 opacity-80" />
+          <p className="flex items-center gap-2">
+            <Spinner />
             {status === "connecting"
               ? "Connecting to Rig…"
               : "Waiting for the Rig server to start…"}
           </p>
           {!desktop && (
-            <p className="mt-2 text-sm text-neutral-600">
+            <p className="mt-2 text-sm text-muted-foreground/70">
               Run `bun dev` in the project folder if it isn't running.
             </p>
           )}
@@ -37,28 +54,28 @@ export function App() {
   return (
     <div className="flex h-full flex-col">
       {status !== "connected" && (
-        <div className="flex items-center gap-2 bg-amber-900/60 px-4 py-1.5 text-sm text-amber-100">
-          <WifiOff size={14} /> Lost connection to the Rig server — reconnecting…
+        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200">
+          <WifiOff className="size-3.5" /> Lost connection to the Rig server. Reconnecting…
         </div>
       )}
       {server.warnings.map((w) => (
         <div
           key={w}
-          className="flex items-center gap-2 bg-amber-950/60 px-4 py-1.5 text-sm text-amber-200"
+          className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200"
         >
-          <AlertTriangle size={14} /> {w}
+          <AlertTriangle className="size-3.5" /> {w}
         </div>
       ))}
       <div className="flex min-h-0 flex-1">
         <Sidebar />
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main className="flex min-w-0 flex-1 flex-col bg-background">
           {(view === "agents" || !thread) && desktop && <div className="titlebar h-11 shrink-0" />}
           {view === "agents" ? (
             <AgentsPanel />
           ) : thread ? (
             <ThreadView key={thread.id} thread={thread} />
           ) : hasProjects ? (
-            <div className="flex flex-1 items-center justify-center text-neutral-500">
+            <div className="flex flex-1 items-center justify-center text-muted-foreground">
               Pick a thread, or start a new one from the sidebar.
             </div>
           ) : (
@@ -66,19 +83,6 @@ export function App() {
           )}
         </main>
       </div>
-      <SetupGuide />
-      {toast && (
-        <div
-          role={toast.kind === "error" ? "alert" : "status"}
-          className={`fixed right-4 bottom-4 z-50 max-w-md rounded-md border px-4 py-2 text-sm shadow-lg ${
-            toast.kind === "error"
-              ? "border-red-800 bg-red-950 text-red-100"
-              : "border-neutral-700 bg-neutral-900 text-neutral-100"
-          }`}
-        >
-          {toast.text}
-        </div>
-      )}
     </div>
   );
 }

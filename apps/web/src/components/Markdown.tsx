@@ -26,7 +26,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
             setTimeout(() => setCopied(false), 1200);
           });
         }}
-        className="absolute top-1.5 right-1.5 rounded border border-neutral-700 bg-neutral-900 p-1 text-neutral-400 opacity-0 group-hover/code:opacity-100 hover:text-neutral-100"
+        className="absolute top-1.5 right-1.5 rounded-md border bg-popover p-1 text-muted-foreground opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-foreground"
       >
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </button>

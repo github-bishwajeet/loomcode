@@ -1,5 +1,7 @@
 import { ChevronRight, FilePen, FileText, Search, Terminal, Wrench } from "lucide-react";
 import { useState } from "react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 import { Highlighted, languageFor } from "../lib/highlight";
 import { Diff, UnifiedDiff } from "./Diff";
 
@@ -45,7 +47,7 @@ export function ToolPreview({ name, input }: { name: string; input: Input }) {
     );
   if (name === "Write")
     return (
-      <pre className="max-h-[32rem] overflow-auto rounded-md border border-neutral-800 border-l-2 border-l-emerald-600/70 bg-neutral-950 p-2 font-mono text-xs leading-5 text-neutral-200">
+      <pre className="max-h-[32rem] overflow-auto rounded-md border border-border border-l-2 border-l-emerald-600/70 bg-background p-2 font-mono text-xs leading-5 text-foreground/90">
         <Highlighted code={str(input.content)} language={languageFor(str(input.file_path))} />
       </pre>
     );
@@ -57,7 +59,7 @@ export function ToolPreview({ name, input }: { name: string; input: Input }) {
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: changes have no ids
             <div key={i}>
-              <div className="mb-1 font-mono text-xs text-neutral-400">
+              <div className="mb-1 font-mono text-xs text-muted-foreground">
                 {kind === "add" ? "New file " : kind === "delete" ? "Delete " : ""}
                 {str(c.path)}
               </div>
@@ -73,12 +75,12 @@ export function ToolPreview({ name, input }: { name: string; input: Input }) {
     );
   if (name === "Bash")
     return (
-      <pre className="overflow-x-auto rounded-md border border-neutral-800 bg-neutral-950 p-2 font-mono text-xs text-neutral-200">
+      <pre className="overflow-x-auto rounded-md border border-border bg-background p-2 font-mono text-xs text-foreground/90">
         $ {str(input.command)}
       </pre>
     );
   return (
-    <pre className="overflow-x-auto rounded-md border border-neutral-800 bg-neutral-950 p-2 font-mono text-xs text-neutral-400">
+    <pre className="overflow-x-auto rounded-md border border-border bg-background p-2 font-mono text-xs text-muted-foreground">
       {JSON.stringify(input, null, 2)}
     </pre>
   );
@@ -100,37 +102,47 @@ export function ToolCall({
   const state = !result ? "running" : result.isError ? "error" : "ok";
 
   return (
-    <div className="rounded-md border border-neutral-800 bg-neutral-900/60">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm"
-      >
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className="overflow-hidden rounded-lg border bg-card/60 transition-colors hover:bg-card"
+    >
+      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset">
         <ChevronRight
           size={14}
-          className={`shrink-0 text-neutral-500 transition ${open ? "rotate-90" : ""}`}
+          className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
         />
-        <span className="shrink-0 text-neutral-400">{icon(name)}</span>
-        <span className="shrink-0 font-medium text-neutral-200">{name}</span>
-        <span className="truncate font-mono text-xs text-neutral-500">
+        <span className="shrink-0 text-muted-foreground">{icon(name)}</span>
+        <span className="shrink-0 font-medium">{name}</span>
+        <span className="truncate font-mono text-xs text-muted-foreground">
           {summary(name, input, cwd)}
         </span>
         <span
-          className={`ml-auto size-2 shrink-0 rounded-full ${state === "running" ? "animate-pulse bg-sky-400" : state === "error" ? "bg-red-500" : "bg-emerald-500"}`}
+          className={cn(
+            "ml-auto size-2 shrink-0 rounded-full",
+            state === "running"
+              ? "animate-pulse bg-sky-400"
+              : state === "error"
+                ? "bg-red-500"
+                : "bg-emerald-500",
+          )}
         />
-      </button>
-      {open && (
-        <div className="space-y-2 border-t border-neutral-800 p-2">
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="space-y-2 border-t p-2">
           <ToolPreview name={name} input={input} />
           {result && !(isEdit && !result.isError) && (
             <pre
-              className={`max-h-80 overflow-auto rounded-md bg-neutral-950 p-2 font-mono text-xs whitespace-pre-wrap ${result.isError ? "text-red-300" : "text-neutral-400"}`}
+              className={cn(
+                "max-h-80 overflow-auto rounded-md bg-background p-2 font-mono text-xs whitespace-pre-wrap",
+                result.isError ? "text-destructive" : "text-muted-foreground",
+              )}
             >
               {result.content || "(no output)"}
             </pre>
           )}
         </div>
-      )}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

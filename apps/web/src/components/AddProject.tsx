@@ -1,5 +1,9 @@
 import type { Project } from "@rigcode/contracts";
+import { FolderOpen } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { request } from "../lib/connection";
 import { desktop } from "../lib/desktop";
 import { createThread } from "../lib/providers";
@@ -51,22 +55,16 @@ export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?
     return (
       <div className="space-y-2">
         {accessGuide}
-        <button
-          type="button"
-          // biome-ignore lint/a11y/noAutofocus: primary action on this screen
-          autoFocus={autoFocus}
-          disabled={busy}
-          onClick={pick}
-          className="w-full rounded-md bg-neutral-100 px-3 py-2 text-sm font-medium text-neutral-900 disabled:opacity-40"
-        >
-          Choose a project folder…
-        </button>
-        <form onSubmit={submit} className="flex gap-2">
-          <input
+        <Button autoFocus={autoFocus} disabled={busy} onClick={pick} className="w-full">
+          {busy ? <Spinner /> : <FolderOpen />} Choose a project folder…
+        </Button>
+        <form onSubmit={submit}>
+          <Input
             value={path}
             onChange={(e) => setPath(e.target.value)}
             placeholder="or paste a path: ~/code/my-app"
-            className="min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-3 py-1.5 font-mono text-xs outline-none focus:border-neutral-500"
+            aria-label="Project folder path"
+            className="font-mono text-xs"
           />
         </form>
       </div>
@@ -75,21 +73,17 @@ export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?
   return (
     <form onSubmit={submit} className="flex gap-2">
       {accessGuide}
-      <input
-        // biome-ignore lint/a11y/noAutofocus: focusing the only input is expected here
+      <Input
         autoFocus={autoFocus}
         value={path}
         onChange={(e) => setPath(e.target.value)}
         placeholder="~/code/my-app"
-        className="min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-3 py-1.5 font-mono text-sm outline-none focus:border-neutral-500"
+        aria-label="Project folder path"
+        className="font-mono"
       />
-      <button
-        type="submit"
-        disabled={busy || !path.trim()}
-        className="rounded-md bg-neutral-100 px-3 py-1.5 text-sm font-medium text-neutral-900 disabled:opacity-40"
-      >
-        Add
-      </button>
+      <Button type="submit" disabled={busy || !path.trim()}>
+        {busy && <Spinner />} Add
+      </Button>
     </form>
   );
 }

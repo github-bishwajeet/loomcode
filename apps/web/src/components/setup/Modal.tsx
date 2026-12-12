@@ -1,12 +1,17 @@
 import { useEffect, useRef } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 
-/** Centered dialog over a dimmed app. Escape calls onClose when it's given. */
+/**
+ * Dialog with a scrolling body and a pinned footer. Without onClose it can't be dismissed
+ * (Escape and clicks outside are ignored), for steps the user has to finish or skip explicitly.
+ */
 export function Modal({
   title,
   onClose,
   children,
   footer,
-  width = "max-w-xl",
+  width = "sm:max-w-xl",
 }: {
   title: string;
   onClose?: () => void;
@@ -15,33 +20,24 @@ export function Modal({
   footer?: React.ReactNode;
   width?: string;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.focus();
-    if (!onClose) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm">
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        className={`flex max-h-full w-full ${width} flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 shadow-2xl outline-none`}
+    <Dialog open onOpenChange={(open) => !open && onClose?.()}>
+      <DialogContent
+        showCloseButton={!!onClose}
+        onEscapeKeyDown={(e) => !onClose && e.preventDefault()}
+        onInteractOutside={(e) => !onClose && e.preventDefault()}
+        className={cn("flex max-h-[calc(100%-3rem)] flex-col gap-0 overflow-hidden p-0", width)}
       >
+        <DialogTitle className="sr-only">{title}</DialogTitle>
+        <DialogDescription className="sr-only">{title}</DialogDescription>
         <div className="min-h-0 overflow-y-auto">{children}</div>
         {footer && (
-          <div className="flex shrink-0 items-center gap-3 border-t border-neutral-800 px-6 py-4">
+          <div className="flex shrink-0 items-center gap-3 border-t bg-muted/30 px-6 py-3">
             {footer}
           </div>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

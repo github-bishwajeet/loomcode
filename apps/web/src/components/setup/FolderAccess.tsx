@@ -1,5 +1,7 @@
 import type { Project } from "@rigcode/contracts";
-import { FolderLock, Loader2 } from "lucide-react";
+import { FolderLock } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { request } from "../../lib/connection";
 import { desktop, type SettingsPane } from "../../lib/desktop";
 import { showToast } from "../../store";
@@ -44,31 +46,27 @@ export function FolderAccess({
     <Modal
       title="Allow Rig to open this folder"
       onClose={onCancel}
-      width="max-w-lg"
+      width="sm:max-w-lg"
       footer={
         <>
-          <p className="flex flex-1 items-center gap-2 text-sm text-neutral-400">
-            <Loader2 size={14} className="animate-spin" /> Waiting for access…
+          <p className="flex flex-1 items-center gap-2 text-sm text-muted-foreground">
+            <Spinner /> Waiting for access…
           </p>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-md px-3 py-1.5 text-sm text-neutral-400 hover:text-neutral-200"
-          >
+          <Button variant="ghost" onClick={onCancel}>
             Cancel
-          </button>
+          </Button>
         </>
       }
     >
       <div className="p-6">
         <FolderLock size={28} className="mb-3 text-amber-400" />
-        <h2 className="text-lg font-semibold text-neutral-100">Allow Rig to open this folder</h2>
-        <p className="mt-1 text-sm text-neutral-400">
+        <h2 className="text-lg font-semibold text-foreground">Allow Rig to open this folder</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
           macOS is blocking Rig from reading{" "}
-          <code className="font-mono text-xs break-all text-neutral-200">{path}</code>. Folders in
+          <code className="font-mono text-xs break-all text-foreground">{path}</code>. Folders in
           Desktop, Documents, Downloads, iCloud Drive and external drives need your OK first.
         </p>
-        <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-neutral-300">
+        <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-foreground/80">
           <li>Open Files &amp; Folders in System Settings.</li>
           <li>
             Find <b>Rig</b> and turn on the folder your project is in. If Rig isn't listed, use Full
@@ -80,20 +78,10 @@ export function FolderAccess({
           </li>
         </ol>
         <div className="mt-5 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => openPane("files-and-folders")}
-            className="rounded-md bg-neutral-100 px-3 py-1.5 text-sm font-medium text-neutral-900"
-          >
-            Open Files &amp; Folders
-          </button>
-          <button
-            type="button"
-            onClick={() => openPane("full-disk-access")}
-            className="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800"
-          >
+          <Button onClick={() => openPane("files-and-folders")}>Open Files &amp; Folders</Button>
+          <Button variant="outline" onClick={() => openPane("full-disk-access")}>
             Open Full Disk Access
-          </button>
+          </Button>
         </div>
       </div>
     </Modal>

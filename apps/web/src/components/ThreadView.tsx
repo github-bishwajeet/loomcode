@@ -8,15 +8,47 @@ import {
   ArrowUp,
   Brain,
   Check,
+  ChevronRight,
+  ChevronsUpDown,
+  CircleAlert,
   GitBranch,
   Info,
-  Loader2,
   ShieldAlert,
   ShieldCheck,
   Square,
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+} from "@/components/ui/input-group";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { loadThread, request, run } from "../lib/connection";
 import { displayName, rememberProvider } from "../lib/providers";
 import { set, showToast, useRig } from "../store";
@@ -35,6 +67,16 @@ function useAgentName(thread: Thread) {
   const name = useRig((s) => s.providers.find((p) => p.id === thread.provider)?.name);
   if (thread.provider === "claude") return "Claude";
   return name?.replace(/ \(simulated\)$/, "") ?? thread.provider;
+}
+
+/** Wraps a control in a tooltip. Disabled buttons need a span around them for it to show. */
+function Hint({ text, children }: { text: string; children: React.ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent className="max-w-72">{text}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 export function ThreadView({ thread }: { thread: Thread }) {
@@ -103,26 +145,26 @@ export function ThreadView({ thread }: { thread: Thread }) {
     <div className="flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Controls wrap onto a second line when the window (or Changes panel) leaves too little room. */}
-        <header className="titlebar flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-b border-neutral-800 px-5 py-2.5">
+        <header className="titlebar flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-b px-5 py-2.5">
           <div className="min-w-48 flex-1 basis-48">
             {renaming ? (
               <RenameInput
                 thread={thread}
                 onDone={() => setRenaming(false)}
-                className="w-full font-medium text-neutral-100"
+                className="h-7 w-full font-medium"
               />
             ) : (
               <button
                 type="button"
                 title="Click to rename"
                 onClick={() => setRenaming(true)}
-                className="block max-w-full truncate text-left font-medium text-neutral-100 hover:text-white"
+                className="block max-w-full truncate rounded text-left font-medium outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 {thread.title}
               </button>
             )}
             <div
-              className="truncate font-mono text-xs text-neutral-500"
+              className="truncate font-mono text-xs text-muted-foreground"
               title={thread.worktree?.path ?? cwd}
             >
               {thread.worktree?.path ?? cwd}
@@ -130,32 +172,38 @@ export function ThreadView({ thread }: { thread: Thread }) {
           </div>
           <WorktreeToggle thread={thread} />
           <AgentPicker thread={thread} />
+          <ModelPicker thread={thread} />
           <ModeToggle thread={thread} agent={agent} />
-          <button
-            type="button"
-            onClick={toggleChanges}
-            title="Show changed files and commit"
-            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${showChanges ? "border-neutral-500 bg-neutral-800 text-neutral-100" : "border-neutral-700 text-neutral-300"}`}
-          >
-            <GitBranch size={13} /> Changes
-            {changeCount ? (
-              <span className="rounded bg-neutral-700 px-1 text-[10px]">{changeCount}</span>
-            ) : null}
-          </button>
+          <Hint text="Show changed files and commit">
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={showChanges}
+              onClick={toggleChanges}
+              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            >
+              <GitBranch /> Changes
+              {changeCount ? (
+                <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px]">
+                  {changeCount}
+                </Badge>
+              ) : null}
+            </Button>
+          </Hint>
         </header>
 
         {thread.archivedAt && (
-          <div className="flex items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-5 py-1.5 text-xs text-neutral-400">
+          <div className="flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 text-xs text-muted-foreground">
             This thread is archived. Sending a message brings it back.
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="xs"
               onClick={() =>
                 void run({ type: "thread.setArchived", threadId: thread.id, archived: false })
               }
-              className="rounded border border-neutral-700 px-2 py-0.5 text-neutral-300 hover:bg-neutral-800"
             >
               Unarchive
-            </button>
+            </Button>
           </div>
         )}
         <div
@@ -168,9 +216,12 @@ export function ThreadView({ thread }: { thread: Thread }) {
         >
           <div className="mx-auto max-w-3xl space-y-3 px-5 py-6">
             {events.length === 0 && !running && (
-              <p className="pt-16 text-center text-neutral-500">
-                Ask {agent} to do something in {project?.name}.
-              </p>
+              <div className="flex flex-col items-center gap-3 pt-20 text-center">
+                <ProviderIcon id={thread.provider} size={28} className="opacity-90" />
+                <p className="text-muted-foreground">
+                  Ask {agent} to do something in {project?.name}.
+                </p>
+              </div>
             )}
             {events.map((e) => (
               <div key={e.seq} data-seq={e.seq} className="rounded-lg empty:hidden">
@@ -186,13 +237,13 @@ export function ThreadView({ thread }: { thread: Thread }) {
               </div>
             ))}
             {streaming && (
-              <div className="text-neutral-200">
+              <div className="text-foreground/90">
                 <Markdown text={streaming} />
               </div>
             )}
             {running && !streaming && (
-              <div className="flex items-center gap-2 text-sm text-neutral-500">
-                <Loader2 size={14} className="animate-spin" /> Working…
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner /> Working…
               </div>
             )}
           </div>
@@ -235,14 +286,14 @@ function EventItem(props: {
     case "user.message":
       return (
         <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-2xl bg-neutral-800 px-4 py-2 whitespace-pre-wrap text-neutral-100">
+          <div className="max-w-[85%] rounded-2xl bg-secondary px-4 py-2 whitespace-pre-wrap text-secondary-foreground">
             {e.text}
           </div>
         </div>
       );
     case "assistant.text":
       return (
-        <div className="text-neutral-200">
+        <div className="text-foreground/90">
           <Markdown text={e.text} />
         </div>
       );
@@ -268,8 +319,13 @@ function EventItem(props: {
               ? "Allowed"
               : "Denied";
         return (
-          <div className="text-xs text-neutral-500">
-            {answer.decision === "allow" ? "✓" : "✕"} {label}: {e.title ?? e.toolName}
+          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+            {answer.decision === "allow" ? (
+              <Check className="size-3 text-emerald-400" />
+            ) : (
+              <X className="size-3 text-red-400" />
+            )}
+            {label}: {e.title ?? e.toolName}
           </div>
         );
       }
@@ -279,32 +335,44 @@ function EventItem(props: {
     case "notice":
       return (
         <div
-          className={`flex items-start gap-2 text-sm ${e.level === "warning" ? "text-amber-300" : "text-neutral-400"}`}
+          className={cn(
+            "flex items-start gap-2 text-sm",
+            e.level === "warning" ? "text-amber-300" : "text-muted-foreground",
+          )}
         >
-          <Info size={14} className="mt-0.5 shrink-0" /> {e.text}
+          <Info className="mt-0.5 size-3.5 shrink-0" /> {e.text}
         </div>
       );
     case "reasoning.text":
       return (
-        <details className="text-sm text-neutral-500">
-          <summary className="flex cursor-pointer items-center gap-1.5 select-none">
-            <Brain size={13} /> Thinking
-          </summary>
-          <div className="mt-1 border-l border-neutral-800 pl-3 whitespace-pre-wrap">{e.text}</div>
-        </details>
+        <Collapsible className="text-sm text-muted-foreground">
+          <CollapsibleTrigger className="group/think flex cursor-pointer items-center gap-1.5 rounded outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+            <ChevronRight className="size-3 transition-transform group-data-[state=open]/think:rotate-90" />
+            <Brain className="size-3.5" /> Thinking
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="mt-1 ml-1.5 border-l pl-3 whitespace-pre-wrap">{e.text}</div>
+          </CollapsibleContent>
+        </Collapsible>
       );
     case "turn.completed":
       if (e.outcome === "success")
         return (
-          <div className="text-xs text-neutral-600">{formatDone(e.durationMs, e.costUsd)}</div>
+          <div className="text-xs text-muted-foreground/70">
+            {formatDone(e.durationMs, e.costUsd)}
+          </div>
         );
       if (e.outcome === "error")
         return (
-          <div className="rounded-md border border-red-900 bg-red-950/50 px-3 py-2 text-sm whitespace-pre-wrap text-red-200">
-            Error: {e.message ?? "unknown error"}
-          </div>
+          <Alert variant="destructive">
+            <CircleAlert />
+            <AlertTitle>The turn failed</AlertTitle>
+            <AlertDescription className="whitespace-pre-wrap">
+              {e.message ?? "Unknown error"}
+            </AlertDescription>
+          </Alert>
         );
-      return <div className="text-sm text-neutral-500">{e.message ?? "Stopped."}</div>;
+      return <div className="text-sm text-muted-foreground">{e.message ?? "Stopped."}</div>;
     default:
       return null;
   }
@@ -319,10 +387,10 @@ function ApprovalCard({
   threadId: string;
   agent: string;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const options = event.options?.length ? event.options : DEFAULT_APPROVAL_OPTIONS;
   const respond = async (o: ApprovalOption) => {
-    setBusy(true);
+    setBusy(o.id);
     await run({
       type: "approval.respond",
       threadId,
@@ -330,43 +398,43 @@ function ApprovalCard({
       decision: o.kind,
       optionId: o.id,
     });
-    setBusy(false);
+    setBusy(null);
   };
   // The first allow option is the primary action.
   const primary = options.find((o) => o.kind === "allow");
   return (
-    <div className="space-y-2 rounded-md border border-amber-800/70 bg-amber-950/30 p-3">
-      <div className="flex items-center gap-2 text-sm text-amber-200">
-        <ShieldAlert size={15} className="shrink-0" />
-        {event.title ? (
-          <span>
-            {agent} wants to: <span className="font-semibold">{event.title}</span>
-          </span>
-        ) : (
-          <span>
-            {agent} wants to use <span className="font-semibold">{event.toolName}</span>
-          </span>
-        )}
-      </div>
-      <ToolPreview name={event.toolName} input={(event.input ?? {}) as Record<string, unknown>} />
-      <div className="flex flex-wrap gap-2">
+    <Card size="sm" className="gap-3 bg-amber-500/5 ring-amber-500/30">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm font-normal text-amber-200">
+          <ShieldAlert className="size-4 shrink-0" />
+          {event.title ? (
+            <span>
+              {agent} wants to: <span className="font-semibold">{event.title}</span>
+            </span>
+          ) : (
+            <span>
+              {agent} wants to use <span className="font-semibold">{event.toolName}</span>
+            </span>
+          )}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ToolPreview name={event.toolName} input={(event.input ?? {}) as Record<string, unknown>} />
+      </CardContent>
+      <CardFooter className="flex-wrap gap-2 border-amber-500/20 bg-transparent">
         {options.map((o) => (
-          <button
+          <Button
             key={o.id}
-            type="button"
-            disabled={busy}
+            size="sm"
+            disabled={busy !== null}
+            variant={o === primary ? "default" : o.kind === "deny" ? "outline" : "secondary"}
             onClick={() => void respond(o)}
-            className={`flex items-center gap-1 rounded-md px-3 py-1 text-sm disabled:opacity-50 ${
-              o === primary
-                ? "bg-emerald-600 font-medium text-white hover:bg-emerald-500"
-                : "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
-            }`}
           >
-            {o.kind === "allow" ? <Check size={14} /> : <X size={14} />} {o.label}
-          </button>
+            {busy === o.id ? <Spinner /> : o.kind === "allow" ? <Check /> : <X />} {o.label}
+          </Button>
         ))}
-      </div>
-    </div>
+      </CardFooter>
+    </Card>
   );
 }
 
@@ -379,115 +447,149 @@ function WorktreeToggle({ thread }: { thread: Thread }) {
     await run({ type: "thread.setWorktree", threadId: thread.id, enabled });
     setBusy(false);
   };
-  if (thread.worktree)
+  if (thread.worktree) {
+    const where = `Works in its own checkout: ${thread.worktree.path}${thread.worktree.baseBranch ? ` (from ${thread.worktree.baseBranch})` : ""}`;
     return (
-      <button
-        type="button"
-        disabled={!canChange || busy}
-        onClick={() => void toggle(false)}
-        title={`Works in its own checkout: ${thread.worktree.path}${thread.worktree.baseBranch ? ` (from ${thread.worktree.baseBranch})` : ""}${canChange ? ". Click to work in the project folder instead." : ""}`}
-        className="flex max-w-52 items-center gap-1.5 rounded-md border border-violet-800/70 bg-violet-950/40 px-2 py-1 font-mono text-xs text-violet-200 enabled:hover:bg-violet-900/40"
-      >
-        {busy ? (
-          <Loader2 size={12} className="shrink-0 animate-spin" />
-        ) : (
-          <GitBranch size={12} className="shrink-0" />
-        )}
-        <span className="truncate">{thread.worktree.branch}</span>
-      </button>
+      <Hint text={canChange ? `${where}. Click to work in the project folder instead.` : where}>
+        <span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!canChange || busy}
+            onClick={() => void toggle(false)}
+            className="max-w-52 border-violet-500/40 bg-violet-500/10 font-mono text-violet-200 disabled:opacity-100 dark:bg-violet-500/10"
+          >
+            {busy ? <Spinner /> : <GitBranch />}
+            <span className="truncate">{thread.worktree.branch}</span>
+          </Button>
+        </span>
+      </Hint>
     );
+  }
   if (!canChange) return null;
   return (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={() => void toggle(true)}
-      title="Give this thread its own Git worktree and branch, so its changes don't touch your project folder or other threads"
-      className="flex items-center gap-1.5 rounded-md border border-dashed border-neutral-700 px-2.5 py-1 text-xs text-neutral-400 hover:border-neutral-500 hover:text-neutral-200 disabled:opacity-50"
-    >
-      {busy ? <Loader2 size={13} className="animate-spin" /> : <GitBranch size={13} />} Worktree
-    </button>
+    <Hint text="Give this thread its own Git worktree and branch, so its changes don't touch your project folder or other threads">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        onClick={() => void toggle(true)}
+        className="border-dashed text-muted-foreground"
+      >
+        {busy ? <Spinner /> : <GitBranch />} Worktree
+      </Button>
+    </Hint>
   );
 }
 
-/** Agent (changeable until the first message) and model (changeable while idle). */
+/** The agent, changeable until the first message. */
 function AgentPicker({ thread }: { thread: Thread }) {
   const providers = useRig((s) => s.providers);
   const status = providers.find((p) => p.id === thread.provider);
-  const running = thread.status === "running";
-  const canSwitch = thread.lastSeq === 0 && !running;
-  const [model, setModel] = useState(thread.model ?? "");
-  useEffect(() => setModel(thread.model ?? ""), [thread.model]);
+  const canSwitch = thread.lastSeq === 0 && thread.status !== "running";
 
-  const saveModel = () => {
-    const next = model.trim() || null;
-    if (next !== thread.model)
-      void run({ type: "thread.setModel", threadId: thread.id, model: next });
-  };
-  const listId = `models-${thread.id}`;
-
-  return (
-    <div className="flex items-center gap-1.5">
-      {canSwitch && <ProviderIcon id={thread.provider} size={16} />}
-      {canSwitch ? (
-        <select
-          aria-label="Agent"
-          value={thread.provider}
-          onChange={async (e) => {
-            const provider = e.target.value as Thread["provider"];
-            const t = await run<Thread>({
-              type: "thread.setProvider",
-              threadId: thread.id,
-              provider,
-            });
-            if (t) rememberProvider(provider);
-          }}
-          className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-neutral-500"
-        >
-          {providers.length === 0 && <option value={thread.provider}>{thread.provider}</option>}
-          {providers
-            .filter((p) => p.supported)
-            .map((p) => (
-              <option key={p.id} value={p.id} disabled={!p.ready && p.id !== thread.provider}>
-                {displayName(p, p.id)}
-                {p.ready ? "" : " (needs setup)"}
-              </option>
-            ))}
-        </select>
-      ) : (
-        <span
-          title="The agent can't change after the conversation starts"
-          className="flex items-center gap-1.5 rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-200"
-        >
+  if (!canSwitch)
+    return (
+      <Hint text="The agent can't change after the conversation starts">
+        <span className="flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem]">
           <ProviderIcon id={thread.provider} size={14} />
           {displayName(status, thread.provider)}
         </span>
-      )}
-      <input
-        aria-label="Model"
-        list={listId}
-        value={model}
-        disabled={running}
-        placeholder="Default model"
-        onChange={(e) => setModel(e.target.value)}
-        onBlur={saveModel}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-          if (e.key === "Escape") {
-            setModel(thread.model ?? "");
-            e.currentTarget.blur();
-          }
-        }}
-        className="w-36 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-200 outline-none placeholder:font-sans placeholder:text-neutral-500 focus:border-neutral-500 disabled:opacity-50"
-      />
-      <datalist id={listId}>
-        {status?.models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
+      </Hint>
+    );
+
+  const options = providers.filter((p) => p.supported);
+  return (
+    <Select
+      value={thread.provider}
+      onValueChange={async (value) => {
+        const provider = value as Thread["provider"];
+        const t = await run<Thread>({ type: "thread.setProvider", threadId: thread.id, provider });
+        if (t) rememberProvider(provider);
+      }}
+    >
+      <SelectTrigger size="sm" aria-label="Agent" className="text-[0.8rem]">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" align="end">
+        {(options.length ? options : status ? [status] : []).map((p) => (
+          <SelectItem key={p.id} value={p.id} disabled={!p.ready && p.id !== thread.provider}>
+            <ProviderIcon id={p.id} size={14} />
+            {displayName(p, p.id)}
+            {!p.ready && <span className="text-xs text-muted-foreground">needs setup</span>}
+          </SelectItem>
         ))}
-      </datalist>
-    </div>
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** Model for the thread: pick a suggestion or type any model id. Changeable while idle. */
+function ModelPicker({ thread }: { thread: Thread }) {
+  const models = useRig((s) => s.providers.find((p) => p.id === thread.provider)?.models);
+  const running = thread.status === "running";
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const choose = (model: string | null) => {
+    setOpen(false);
+    setQuery("");
+    if (model !== thread.model) void run({ type: "thread.setModel", threadId: thread.id, model });
+  };
+  const list = models ?? [];
+  const current = list.find((m) => m.id === thread.model);
+  const typed = query.trim();
+  const custom = typed && !list.some((m) => m.id === typed);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={running}
+          aria-label="Model"
+          className="max-w-44 justify-between font-normal"
+        >
+          <span className={cn("truncate", !thread.model && "text-muted-foreground")}>
+            {current?.label ?? thread.model ?? "Default model"}
+          </span>
+          <ChevronsUpDown className="text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 p-0">
+        <Command>
+          <CommandInput
+            placeholder="Search or type a model id"
+            value={query}
+            onValueChange={setQuery}
+          />
+          <CommandList>
+            <CommandEmpty>No suggestions for this agent.</CommandEmpty>
+            {custom && (
+              <CommandGroup>
+                <CommandItem value={`custom:${typed}`} onSelect={() => choose(typed)}>
+                  Use <span className="font-mono">{typed}</span>
+                </CommandItem>
+              </CommandGroup>
+            )}
+            <CommandGroup heading="Models">
+              <CommandItem value="default model" onSelect={() => choose(null)}>
+                Default model
+                {!thread.model && <Check className="ml-auto" />}
+              </CommandItem>
+              {list.map((m) => (
+                <CommandItem key={m.id} value={`${m.label} ${m.id}`} onSelect={() => choose(m.id)}>
+                  <span className="truncate">{m.label}</span>
+                  <span className="truncate font-mono text-xs text-muted-foreground">{m.id}</span>
+                  {thread.model === m.id && <Check className="ml-auto" />}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -498,23 +600,27 @@ function ModeToggle({ thread, agent }: { thread: Thread; agent: string }) {
     useRig((s) => s.providers.find((p) => p.id === thread.provider)?.capabilities.approvals) !==
     "none";
   return (
-    <button
-      type="button"
-      title={
+    <Hint
+      text={
         auto
-          ? `${agent} runs edits and commands without asking`
+          ? `${agent} runs edits and commands without asking. Click to ask first.`
           : perTool
-            ? `${agent} asks before editing files or running commands`
-            : `${agent} can read your project but not change it`
+            ? `${agent} asks before editing files or running commands. Click to auto-approve.`
+            : `${agent} can read your project but not change it. Click to auto-approve.`
       }
-      onClick={() =>
-        run({ type: "thread.setMode", threadId: thread.id, mode: auto ? "ask" : "auto" })
-      }
-      className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${auto ? "border-amber-700 text-amber-300" : "border-neutral-700 text-neutral-300"}`}
     >
-      {auto ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
-      {auto ? "Auto-approve" : perTool ? "Ask first" : "Read-only"}
-    </button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          run({ type: "thread.setMode", threadId: thread.id, mode: auto ? "ask" : "auto" })
+        }
+        className={cn(auto && "border-amber-500/50 text-amber-300 hover:text-amber-200")}
+      >
+        {auto ? <ShieldAlert /> : <ShieldCheck />}
+        {auto ? "Auto-approve" : perTool ? "Ask first" : "Read-only"}
+      </Button>
+    </Hint>
   );
 }
 
@@ -539,9 +645,9 @@ function Composer({ thread, agent }: { thread: Thread; agent: string }) {
   };
 
   return (
-    <div className="border-t border-neutral-800 px-5 py-3">
-      <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-xl border border-neutral-700 bg-neutral-900 p-2 focus-within:border-neutral-500">
-        <textarea
+    <div className="px-5 pt-2 pb-4">
+      <InputGroup className="mx-auto max-w-3xl rounded-xl bg-card shadow-sm dark:bg-card">
+        <InputGroupTextarea
           ref={input}
           rows={1}
           value={text}
@@ -555,29 +661,35 @@ function Composer({ thread, agent }: { thread: Thread; agent: string }) {
           placeholder={
             running ? `${agent} is working…` : `Ask ${agent} to build, fix, or explain something`
           }
-          className="field-sizing-content max-h-60 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-neutral-600"
+          className="field-sizing-content max-h-60 min-h-10"
         />
-        {running ? (
-          <button
-            type="button"
-            title="Stop"
-            onClick={() => run({ type: "turn.interrupt", threadId: thread.id })}
-            className="rounded-lg bg-neutral-200 p-2 text-neutral-900 hover:bg-white"
-          >
-            <Square size={14} fill="currentColor" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            title="Send (Enter)"
-            disabled={!text.trim() || !connected}
-            onClick={() => void send()}
-            className="rounded-lg bg-neutral-100 p-2 text-neutral-900 disabled:opacity-30"
-          >
-            <ArrowUp size={14} />
-          </button>
-        )}
-      </div>
+        <InputGroupAddon align="block-end" className="justify-between">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <ProviderIcon id={thread.provider} size={12} />
+            {running ? "Working…" : "Enter to send, Shift+Enter for a new line"}
+          </span>
+          {running ? (
+            <InputGroupButton
+              variant="secondary"
+              size="icon-sm"
+              aria-label="Stop"
+              onClick={() => run({ type: "turn.interrupt", threadId: thread.id })}
+            >
+              <Square fill="currentColor" />
+            </InputGroupButton>
+          ) : (
+            <InputGroupButton
+              variant="default"
+              size="icon-sm"
+              aria-label="Send"
+              disabled={!text.trim() || !connected}
+              onClick={() => void send()}
+            >
+              <ArrowUp />
+            </InputGroupButton>
+          )}
+        </InputGroupAddon>
+      </InputGroup>
     </div>
   );
 }

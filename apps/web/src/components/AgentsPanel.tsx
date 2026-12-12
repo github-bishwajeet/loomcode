@@ -1,6 +1,10 @@
 import type { ProviderStatus } from "@rigcode/contracts";
 import { CheckCircle2, CircleDashed, RefreshCw, XCircle } from "lucide-react";
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 import { request } from "../lib/connection";
 import { displayName } from "../lib/providers";
 import { showToast, useRig } from "../store";
@@ -27,29 +31,26 @@ export function AgentsPanel() {
       <div className="mx-auto max-w-2xl px-6 py-8">
         <div className="mb-6 flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold text-neutral-100">Agents</h1>
-            <p className="mt-1 text-sm text-neutral-400">
+            <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
               Rig drives the coding agents installed on this Mac, using their own sign-in. Pick one
               when you start a thread.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={refreshing}
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 py-1 text-sm text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
-          >
-            <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} /> Check again
-          </button>
+          <Button variant="outline" onClick={refresh} disabled={refreshing} className="shrink-0">
+            {refreshing ? <Spinner /> : <RefreshCw />} Check again
+          </Button>
         </div>
         {providers.length === 0 ? (
-          <p className="text-sm text-neutral-500">Looking for installed agents…</p>
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner /> Looking for installed agents…
+          </p>
         ) : (
-          <ul className="space-y-2">
+          <div className="space-y-2">
             {providers.map((p) => (
               <AgentRow key={p.id} p={p} />
             ))}
-          </ul>
+          </div>
         )}
       </div>
     </div>
@@ -58,37 +59,46 @@ export function AgentsPanel() {
 
 function AgentRow({ p }: { p: ProviderStatus }) {
   const state = p.ready
-    ? { icon: <CheckCircle2 size={15} className="text-emerald-400" />, text: "Ready" }
+    ? {
+        icon: <CheckCircle2 />,
+        text: "Ready",
+        className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+      }
     : !p.supported
       ? {
-          icon: <CircleDashed size={15} className="text-neutral-500" />,
+          icon: <CircleDashed />,
           text: p.installed ? "Installed, support coming soon" : "Support coming soon",
+          className: "text-muted-foreground",
         }
-      : { icon: <XCircle size={15} className="text-amber-400" />, text: "Needs setup" };
+      : {
+          icon: <XCircle />,
+          text: "Needs setup",
+          className: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+        };
   const showFix = p.fix && (p.supported || p.installed);
 
   return (
-    <li className="rounded-lg border border-neutral-800 bg-neutral-900/50 p-3">
+    <Card size="sm" className="gap-0 px-4 py-3">
       <div className="flex items-center gap-3">
         <ProviderIcon id={p.id} size={18} />
-        <span className="font-medium text-neutral-100">{displayName(p, p.id)}</span>
-        {p.version && <span className="font-mono text-xs text-neutral-500">{p.version}</span>}
-        <span className="ml-auto flex items-center gap-1.5 text-sm text-neutral-300">
+        <span className="font-medium text-foreground">{displayName(p, p.id)}</span>
+        {p.version && <span className="font-mono text-xs text-muted-foreground">{p.version}</span>}
+        <Badge variant="outline" className={`ml-auto ${state.className}`}>
           {state.icon} {state.text}
-        </span>
+        </Badge>
       </div>
       {(p.detail || showFix) && (
         <div className="mt-2 space-y-1.5 pl-[30px] text-sm">
-          {p.detail && p.supported && <p className="text-neutral-400">{p.detail}</p>}
+          {p.detail && p.supported && <p className="text-muted-foreground">{p.detail}</p>}
           {showFix && <FixCommand text={p.fix as string} />}
           {p.capabilities.approvals === "none" && p.supported && (
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-muted-foreground">
               This agent can't ask before each action, so threads run read-only or fully
               auto-approved.
             </p>
           )}
         </div>
       )}
-    </li>
+    </Card>
   );
 }

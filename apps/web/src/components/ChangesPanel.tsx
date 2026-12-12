@@ -14,14 +14,22 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequestArrow,
-  Loader2,
   RefreshCw,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
 import { showToast } from "../store";
+import { confirmAction } from "./confirm";
 import { UnifiedDiff } from "./Diff";
+import { IconButton } from "./IconButton";
 
 const KIND: Record<GitFile["kind"], { letter: string; className: string; label: string }> = {
   modified: { letter: "M", className: "text-amber-400", label: "Modified" },
@@ -111,12 +119,22 @@ export function ChangesPanel({
     if (!threadId && kind !== "abort") return;
     if (
       kind === "merge" &&
-      !confirm(
-        `Merge ${wt?.ahead} commit${wt?.ahead === 1 ? "" : "s"} from ${wt?.branch} into ${wt?.base} in your project folder?`,
-      )
+      !(await confirmAction({
+        title: `Merge into ${wt?.base}?`,
+        description: `${wt?.ahead} commit${wt?.ahead === 1 ? "" : "s"} from ${wt?.branch} are merged into ${wt?.base} in your project folder.`,
+        confirmLabel: "Merge",
+      }))
     )
       return;
-    if (kind === "abort" && !confirm("Abort the merge? Changes from the merge are discarded."))
+    if (
+      kind === "abort" &&
+      !(await confirmAction({
+        title: "Abort the merge?",
+        description: "Changes from the merge are discarded.",
+        confirmLabel: "Abort merge",
+        destructive: true,
+      }))
+    )
       return;
     setBusy(kind);
     try {
@@ -183,16 +201,16 @@ export function ChangesPanel({
     });
 
   return (
-    <aside className="flex w-[26rem] max-w-[45%] shrink-0 flex-col border-l border-neutral-800 bg-neutral-900/40">
-      <div className="titlebar flex items-center gap-2 border-b border-neutral-800 px-3 py-2.5">
-        <span className="text-sm font-medium text-neutral-200">Changes</span>
+    <aside className="flex w-[26rem] max-w-[45%] shrink-0 flex-col border-l bg-sidebar">
+      <div className="titlebar flex items-center gap-2 border-b px-3 py-2">
+        <span className="text-sm font-medium">Changes</span>
         {status?.isRepo && (
-          <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs text-neutral-500">
+          <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs text-muted-foreground">
             <GitBranch size={12} className="shrink-0" />
             {status.detached ? "detached HEAD" : (status.branch ?? "")}
             {status.ahead > 0 && (
               <span
-                className="flex items-center text-neutral-400"
+                className="flex items-center text-muted-foreground"
                 title={`${status.ahead} commits not pushed`}
               >
                 <ArrowUp size={11} />
@@ -201,7 +219,7 @@ export function ChangesPanel({
             )}
             {status.behind > 0 && (
               <span
-                className="flex items-center text-neutral-400"
+                className="flex items-center text-muted-foreground"
                 title={`${status.behind} commits to pull`}
               >
                 <ArrowDown size={11} />
@@ -211,38 +229,32 @@ export function ChangesPanel({
           </span>
         )}
         <span className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            title="Refresh"
+          <IconButton
+            label="Refresh"
             onClick={() => void refresh()}
-            className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+            className="text-muted-foreground"
           >
-            {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-          </button>
-          <button
-            type="button"
-            title="Close"
-            onClick={onClose}
-            className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
-          >
-            <X size={14} />
-          </button>
+            {loading ? <Spinner /> : <RefreshCw />}
+          </IconButton>
+          <IconButton label="Close" onClick={onClose} className="text-muted-foreground">
+            <X />
+          </IconButton>
         </span>
       </div>
 
       {wt && (
-        <div className="space-y-2 border-b border-neutral-800 px-3 py-2.5 text-xs">
+        <div className="space-y-2 border-b border-border px-3 py-2.5 text-xs">
           {wt.base ? (
-            <p className="text-neutral-400">
+            <p className="text-muted-foreground">
               {wt.ahead === 0 ? (
                 <>
-                  Nothing to merge into <b className="font-medium text-neutral-200">{wt.base}</b>
+                  Nothing to merge into <b className="font-medium text-foreground">{wt.base}</b>
                 </>
               ) : (
                 <>
-                  <b className="font-medium text-neutral-200">{wt.ahead}</b> commit
+                  <b className="font-medium text-foreground">{wt.ahead}</b> commit
                   {wt.ahead === 1 ? "" : "s"} to merge into{" "}
-                  <b className="font-medium text-neutral-200">{wt.base}</b>
+                  <b className="font-medium text-foreground">{wt.base}</b>
                 </>
               )}
               {wt.behind > 0 && (
@@ -253,7 +265,7 @@ export function ChangesPanel({
               )}
             </p>
           ) : (
-            <p className="text-neutral-500">
+            <p className="text-muted-foreground">
               The branch this thread started from is gone, so there's nothing to merge into.
             </p>
           )}
@@ -298,35 +310,41 @@ export function ChangesPanel({
       )}
 
       {merging && (
-        <div className="flex items-start gap-2 border-b border-neutral-800 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+        <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           <p className="flex-1">
             {conflicts > 0
               ? `Merge in progress with ${conflicts} conflicted file${conflicts === 1 ? "" : "s"}. Ask the agent to fix the conflict markers, then commit.`
               : "Merge in progress. Commit to finish it."}
           </p>
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="xs"
             disabled={!!busy || agentRunning}
             onClick={() => void gitAction("abort")}
-            className="shrink-0 rounded border border-amber-700/60 px-2 py-0.5 hover:bg-amber-900/40 disabled:opacity-40"
+            className="shrink-0 border-amber-500/40"
           >
-            {busy === "abort" ? "Aborting…" : "Abort merge"}
-          </button>
+            {busy === "abort" && <Spinner />} Abort merge
+          </Button>
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea className="min-h-0 flex-1">
         {error ? (
-          <p className="p-4 text-sm text-red-300">{error}</p>
+          <p className="p-4 text-sm text-destructive">{error}</p>
         ) : !status ? (
-          <p className="p-4 text-sm text-neutral-500">Loading…</p>
+          <p className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+            <Spinner /> Loading…
+          </p>
         ) : !status.isRepo ? (
-          <p className="p-4 text-sm text-neutral-500">
+          <p className="p-4 text-sm text-muted-foreground">
             This project isn't a Git repository. Run{" "}
-            <code className="text-neutral-300">git init</code> in it to track changes here.
+            <code className="rounded bg-muted px-1 py-0.5 text-foreground/80">git init</code> in it
+            to track changes here.
           </p>
         ) : files.length === 0 ? (
-          <p className="p-4 text-sm text-neutral-500">No changes. The working tree is clean.</p>
+          <p className="p-4 text-sm text-muted-foreground">
+            No changes. The working tree is clean.
+          </p>
         ) : (
           <ul className="py-1">
             {files.map((f) => (
@@ -345,17 +363,21 @@ export function ChangesPanel({
             ))}
           </ul>
         )}
-      </div>
+      </ScrollArea>
 
       {status?.isRepo && files.length > 0 && (
-        <div className="space-y-2 border-t border-neutral-800 p-3">
+        <div className="space-y-2 border-t border-border p-3">
           {conflicts > 0 && !merging && (
-            <p className="text-xs text-red-300">Resolve the merge conflicts before committing.</p>
+            <p className="text-xs text-destructive">
+              Resolve the merge conflicts before committing.
+            </p>
           )}
           {agentRunning && (
-            <p className="text-xs text-neutral-500">Commit is available when the agent finishes.</p>
+            <p className="text-xs text-muted-foreground">
+              Commit is available when the agent finishes.
+            </p>
           )}
-          <textarea
+          <Textarea
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
@@ -366,19 +388,10 @@ export function ChangesPanel({
             }}
             rows={2}
             placeholder="Commit message"
-            className="w-full resize-none rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm outline-none placeholder:text-neutral-600 focus:border-neutral-500"
+            className="min-h-0 resize-none"
           />
-          <button
-            type="button"
-            disabled={!canCommit}
-            onClick={() => void commit()}
-            className="flex w-full items-center justify-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-sm font-medium text-neutral-900 disabled:opacity-40"
-          >
-            {committing ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <GitCommitHorizontal size={14} />
-            )}
+          <Button disabled={!canCommit} onClick={() => void commit()} className="w-full">
+            {committing ? <Spinner /> : <GitCommitHorizontal />}
             {merging
               ? "Commit merge"
               : chosen.length === 1
@@ -386,8 +399,8 @@ export function ChangesPanel({
                 : chosen.length === files.length
                   ? `Commit all ${chosen.length} files`
                   : `Commit ${chosen.length} files`}
-          </button>
-          <p className="text-center text-[11px] text-neutral-600">
+          </Button>
+          <p className="text-center text-[11px] text-muted-foreground/70">
             Commits locally. Rig never pushes.
           </p>
         </div>
@@ -431,32 +444,30 @@ function FileRow(props: {
   const slash = file.path.lastIndexOf("/");
   return (
     <li>
-      <div className="group flex items-center gap-2 px-3 py-1 text-sm hover:bg-neutral-800/50">
-        <input
-          type="checkbox"
+      <div className="group flex items-center gap-2 px-3 py-1 text-sm hover:bg-sidebar-accent/60">
+        <Checkbox
           checked={checked}
           disabled={lockChecked}
-          onChange={onToggle}
+          onCheckedChange={onToggle}
           aria-label={`Include ${file.path} in the commit`}
-          className="accent-neutral-300"
         />
         <button
           type="button"
           onClick={onOpen}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <ChevronRight
             size={12}
-            className={`shrink-0 text-neutral-600 transition ${open ? "rotate-90" : ""}`}
+            className={cn("shrink-0 text-muted-foreground/70 transition", open && "rotate-90")}
           />
           <span
-            className="truncate text-neutral-200"
+            className="truncate text-foreground"
             title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
           >
             {file.path.slice(slash + 1)}
           </span>
           {slash > 0 && (
-            <span className="truncate font-mono text-xs text-neutral-600">
+            <span className="truncate font-mono text-xs text-muted-foreground/70">
               {file.path.slice(0, slash)}
             </span>
           )}
@@ -471,13 +482,15 @@ function FileRow(props: {
       {open && (
         <div className="px-3 pb-2">
           {error ? (
-            <p className="text-xs text-red-300">{error}</p>
+            <p className="text-xs text-destructive">{error}</p>
           ) : !diff ? (
-            <p className="text-xs text-neutral-500">Loading diff…</p>
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Spinner className="size-3" /> Loading diff…
+            </p>
           ) : diff.binary ? (
-            <p className="text-xs text-neutral-500">Binary file, no text diff.</p>
+            <p className="text-xs text-muted-foreground">Binary file, no text diff.</p>
           ) : file.kind === "deleted" && !diff.diff ? (
-            <p className="text-xs text-neutral-500">File deleted.</p>
+            <p className="text-xs text-muted-foreground">File deleted.</p>
           ) : (
             <>
               <UnifiedDiff
@@ -492,7 +505,9 @@ function FileRow(props: {
                 }
               />
               {diff.truncated && (
-                <p className="mt-1 text-xs text-neutral-500">Diff truncated (file too large).</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Diff truncated (file too large).
+                </p>
               )}
             </>
           )}
@@ -512,15 +527,23 @@ function ActionButton(props: {
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      title={props.why}
-      disabled={props.disabled}
-      onClick={props.onClick}
-      className={`flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 disabled:opacity-40 ${props.primary ? "border-violet-500/50 bg-violet-500/15 text-violet-100 hover:bg-violet-500/25" : "border-neutral-700 text-neutral-300 hover:bg-neutral-800"}`}
-    >
-      {props.busy ? <Loader2 size={13} className="animate-spin" /> : props.icon}
-      <span className="truncate">{props.label}</span>
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {/* The span keeps the tooltip working while the button is disabled. */}
+        <span className="min-w-0">
+          <Button
+            size="xs"
+            variant={props.primary ? "default" : "outline"}
+            disabled={props.disabled}
+            onClick={props.onClick}
+            className="max-w-full"
+          >
+            {props.busy ? <Spinner /> : props.icon}
+            <span className="truncate">{props.label}</span>
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">{props.why}</TooltipContent>
+    </Tooltip>
   );
 }

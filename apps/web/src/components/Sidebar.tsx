@@ -1,33 +1,56 @@
-import type { Thread, ThreadSearchHit } from "@rigcode/contracts";
+import type { Project, Thread, ThreadSearchHit } from "@rigcode/contracts";
 import {
   Archive,
   ArchiveRestore,
   Bot,
   ChevronRight,
+  FolderMinus,
   FolderPlus,
   GitBranch,
+  MoreHorizontal,
+  Pencil,
   Plus,
   Search,
   Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import { Kbd } from "@/components/ui/kbd";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
 import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
+import { confirmAction } from "./confirm";
+import { IconButton } from "./IconButton";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 
 export function Sidebar() {
   const projects = useRig((s) => s.projects);
-  const threads = useRig((s) => s.threads);
   const view = useRig((s) => s.view);
   const providers = useRig((s) => s.providers);
   const notReady = providers.filter((p) => p.supported && !p.ready).length;
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
-  const [showArchived, setShowArchived] = useState<Record<string, boolean>>({});
   const searchRef = useRef<HTMLInputElement>(null);
 
   // ⌘K / Ctrl+K focuses search from anywhere.
@@ -43,27 +66,21 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const newThread = async (projectId: string) => {
-    const t = await createThread(projectId, providers);
-    if (t) selectThread(t.id);
-  };
-
   const sortedProjects = Object.values(projects).sort((a, b) => a.createdAt - b.createdAt);
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/50">
-      <div className="titlebar titlebar-mac-inset flex items-center justify-between px-3 py-3">
-        <div className="flex items-center gap-2 font-semibold text-neutral-100">
+    <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
+      <div className="titlebar titlebar-mac-inset flex items-center justify-between px-3 py-2.5">
+        <div className="flex items-center gap-2 font-semibold tracking-tight">
           <img src="/icon.svg" alt="" className="size-5" /> Rig
         </div>
-        <button
-          type="button"
-          title="Add project"
+        <IconButton
+          label={adding ? "Close" : "Add project"}
           onClick={() => setAdding((v) => !v)}
-          className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+          className="text-muted-foreground"
         >
-          {adding ? <X size={16} /> : <FolderPlus size={16} />}
-        </button>
+          {adding ? <X /> : <FolderPlus />}
+        </IconButton>
       </div>
       {adding && (
         <div className="px-3 pb-3">
@@ -71,9 +88,11 @@ export function Sidebar() {
         </div>
       )}
       <div className="px-2 pb-2">
-        <div className="flex items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-950/60 px-2 focus-within:border-neutral-600">
-          <Search size={13} className="shrink-0 text-neutral-500" />
-          <input
+        <InputGroup className="h-7">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
             ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -85,111 +104,145 @@ export function Sidebar() {
             }}
             placeholder="Search threads"
             aria-label="Search threads"
-            className="min-w-0 flex-1 bg-transparent py-1 text-sm outline-none placeholder:text-neutral-600"
           />
-          {query ? (
-            <button
-              type="button"
-              title="Clear search"
-              onClick={() => setQuery("")}
-              className="text-neutral-500 hover:text-neutral-200"
-            >
-              <X size={13} />
-            </button>
-          ) : (
-            <kbd className="font-sans text-[10px] text-neutral-600">⌘K</kbd>
-          )}
-        </div>
+          <InputGroupAddon align="inline-end">
+            {query ? (
+              <InputGroupButton
+                size="icon-xs"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+              >
+                <X />
+              </InputGroupButton>
+            ) : (
+              <Kbd>⌘K</Kbd>
+            )}
+          </InputGroupAddon>
+        </InputGroup>
       </div>
-      <nav className="flex-1 overflow-y-auto px-2 pb-4">
-        {query.trim() ? (
-          <SearchResults query={query.trim()} onPick={() => setQuery("")} />
-        ) : (
-          sortedProjects.map((p) => {
-            const all = Object.values(threads)
-              .filter((t) => t.projectId === p.id)
-              .sort((a, b) => b.updatedAt - a.updatedAt);
-            const list = all.filter((t) => !t.archivedAt);
-            const archived = all.filter((t) => t.archivedAt);
-            const open = !!showArchived[p.id];
-            return (
-              <div key={p.id} className="mb-3">
-                <div className="group flex items-center justify-between px-1 py-1">
-                  <span
-                    className="truncate text-xs font-medium tracking-wide text-neutral-500 uppercase"
-                    title={p.path}
-                  >
-                    {p.name}
-                  </span>
-                  <span className="flex opacity-0 group-hover:opacity-100">
-                    <button
-                      type="button"
-                      title="New thread"
-                      onClick={() => newThread(p.id)}
-                      className="rounded p-0.5 text-neutral-400 hover:text-neutral-100"
-                    >
-                      <Plus size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Remove project from Rig (files are not touched)"
-                      onClick={() =>
-                        confirm(
-                          `Remove "${p.name}" and its threads from Rig? Your files are not touched.`,
-                        ) && run({ type: "project.remove", projectId: p.id })
-                      }
-                      className="rounded p-0.5 text-neutral-500 hover:text-red-400"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </span>
-                </div>
-                {list.map((t) => (
-                  <ThreadRow key={t.id} thread={t} />
-                ))}
-                {list.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={() => newThread(p.id)}
-                    className="px-2 py-1 text-sm text-neutral-500 hover:text-neutral-300"
-                  >
-                    + New thread
-                  </button>
-                )}
-                {archived.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setShowArchived((s) => ({ ...s, [p.id]: !open }))}
-                      className="flex items-center gap-1 px-2 py-1 text-xs text-neutral-500 hover:text-neutral-300"
-                    >
-                      <ChevronRight size={12} className={`transition ${open ? "rotate-90" : ""}`} />
-                      Archived ({archived.length})
-                    </button>
-                    {open && archived.map((t) => <ThreadRow key={t.id} thread={t} />)}
-                  </>
-                )}
-              </div>
-            );
-          })
-        )}
-      </nav>
-      <div className="border-t border-neutral-800 p-2">
-        <button
-          type="button"
-          onClick={() => set({ view: "agents" })}
-          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm ${view === "agents" ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-200"}`}
-        >
-          <Bot size={15} /> Agents
-          {notReady > 0 && (
-            <span
-              className="ml-auto size-1.5 rounded-full bg-amber-400"
-              title="An agent needs attention"
-            />
+      <ScrollArea className="min-h-0 flex-1">
+        <nav className="px-2 pb-4">
+          {query.trim() ? (
+            <SearchResults query={query.trim()} onPick={() => setQuery("")} />
+          ) : (
+            sortedProjects.map((p) => <ProjectGroup key={p.id} project={p} />)
           )}
-        </button>
+        </nav>
+      </ScrollArea>
+      <div className="border-t p-2">
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "agents" })}
+          className={cn(
+            "w-full justify-start text-muted-foreground",
+            view === "agents" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <Bot /> Agents
+          {notReady > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="ml-auto size-1.5 rounded-full bg-amber-400" />
+              </TooltipTrigger>
+              <TooltipContent side="right">An agent needs setup</TooltipContent>
+            </Tooltip>
+          )}
+        </Button>
       </div>
     </aside>
+  );
+}
+
+function ProjectGroup({ project: p }: { project: Project }) {
+  const threads = useRig((s) => s.threads);
+  const providers = useRig((s) => s.providers);
+  const all = Object.values(threads)
+    .filter((t) => t.projectId === p.id)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const list = all.filter((t) => !t.archivedAt);
+  const archived = all.filter((t) => t.archivedAt);
+
+  const newThread = async () => {
+    const t = await createThread(p.id, providers);
+    if (t) selectThread(t.id);
+  };
+
+  const remove = async () => {
+    const ok = await confirmAction({
+      title: `Remove "${p.name}" from Rig?`,
+      description: "Its threads are removed from Rig. Your files are not touched.",
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (ok) void run({ type: "project.remove", projectId: p.id });
+  };
+
+  return (
+    <div className="mb-3">
+      <div className="group flex h-7 items-center justify-between pr-0.5 pl-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="truncate text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              {p.name}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="right">{p.path}</TooltipContent>
+        </Tooltip>
+        <span className="flex opacity-0 transition-opacity group-hover:opacity-100 has-[[data-state=open]]:opacity-100">
+          <IconButton label="New thread" size="icon-xs" onClick={newThread}>
+            <Plus />
+          </IconButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-xs" aria-label="Project actions">
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={newThread}>
+                <Plus /> New thread
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={remove}>
+                <FolderMinus /> Remove from Rig
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </div>
+      {list.map((t) => (
+        <ThreadRow key={t.id} thread={t} />
+      ))}
+      {list.length === 0 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={newThread}
+          className="w-full justify-start text-muted-foreground"
+        >
+          <Plus /> New thread
+        </Button>
+      )}
+      {archived.length > 0 && (
+        <Collapsible>
+          <CollapsibleTrigger asChild>
+            <Button
+              variant="ghost"
+              size="xs"
+              className="group/arch w-full justify-start text-muted-foreground"
+            >
+              <ChevronRight className="transition-transform group-data-[state=open]/arch:rotate-90" />
+              Archived ({archived.length})
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            {archived.map((t) => (
+              <ThreadRow key={t.id} thread={t} />
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </div>
   );
 }
 
@@ -198,73 +251,98 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
   const providerName = useRig((s) => s.providers.find((p) => p.id === t.provider)?.name);
   const [editing, setEditing] = useState(false);
   const archived = !!t.archivedAt;
+  const running = t.status === "running";
 
   const remove = async () => {
-    const extra = t.worktree
-      ? " Its worktree folder is removed if it has no uncommitted changes; the branch is kept."
-      : "";
-    if (!confirm(`Delete "${t.title}"?${extra}`)) return;
+    const ok = await confirmAction({
+      title: `Delete "${t.title}"?`,
+      description: t.worktree
+        ? "Its worktree folder is removed if it has no uncommitted changes. The branch is kept."
+        : "The conversation is deleted from Rig. Your files are not touched.",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!ok) return;
     const r = await run<{ note: string | null }>({ type: "thread.delete", threadId: t.id });
     if (r?.note) showToast(r.note, "info");
   };
 
   return (
     <div
-      className={`group flex items-center rounded-md ${selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800/60"} ${archived ? "opacity-60" : ""}`}
+      className={cn(
+        "group flex h-8 items-center rounded-md text-sm transition-colors",
+        selected
+          ? "bg-sidebar-accent text-sidebar-accent-foreground"
+          : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60",
+        archived && "opacity-60",
+      )}
     >
       {editing ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">
+        <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
           <span className="size-1.5 shrink-0" />
-          <RenameInput thread={t} onDone={() => setEditing(false)} className="flex-1 text-sm" />
+          <RenameInput thread={t} onDone={() => setEditing(false)} className="h-6 flex-1" />
         </div>
       ) : (
         <button
           type="button"
           onClick={() => selectThread(t.id)}
           onDoubleClick={() => setEditing(true)}
-          title="Double-click to rename"
-          className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <span
-            className={`size-1.5 shrink-0 rounded-full ${t.status === "running" ? "animate-pulse bg-emerald-400" : "bg-transparent"}`}
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              running ? "animate-pulse bg-emerald-400" : "bg-transparent",
+            )}
           />
           <span className="min-w-0 flex-1 truncate">{t.title}</span>
           {t.worktree && (
-            <span title={`Worktree: ${t.worktree.branch}`} className="shrink-0 text-violet-300/80">
-              <GitBranch size={11} />
-            </span>
+            <GitBranch
+              aria-label={`Worktree: ${t.worktree.branch}`}
+              className="size-3 shrink-0 text-violet-300/80"
+            />
           )}
           <ProviderIcon id={t.provider} size={12} title={providerName ?? t.provider} />
         </button>
       )}
       {!editing && (
-        <span className="mr-1 flex opacity-0 group-hover:opacity-100">
-          <button
-            type="button"
-            title={
-              archived
-                ? "Unarchive"
-                : t.status === "running"
-                  ? "Stop the agent to archive"
-                  : "Archive"
-            }
-            disabled={!archived && t.status === "running"}
-            onClick={() =>
-              void run({ type: "thread.setArchived", threadId: t.id, archived: !archived })
-            }
-            className="rounded p-1 text-neutral-500 hover:text-neutral-200 disabled:opacity-40"
-          >
-            {archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
-          </button>
-          <button
-            type="button"
-            title="Delete thread"
-            onClick={() => void remove()}
-            className="rounded p-1 text-neutral-500 hover:text-red-400"
-          >
-            <Trash2 size={13} />
-          </button>
-        </span>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Thread actions"
+              className="mr-0.5 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={() => setEditing(true)}>
+              <Pencil /> Rename
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!archived && running}
+              onSelect={() =>
+                void run({ type: "thread.setArchived", threadId: t.id, archived: !archived })
+              }
+            >
+              {archived ? (
+                <>
+                  <ArchiveRestore /> Unarchive
+                </>
+              ) : (
+                <>
+                  <Archive /> {running ? "Stop the agent to archive" : "Archive"}
+                </>
+              )}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={remove}>
+              <Trash2 /> Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </div>
   );
@@ -311,8 +389,14 @@ function SearchResults({ query, onPick }: { query: string; onPick: () => void })
 
   if (!rows.length)
     return (
-      <p className="px-2 py-3 text-sm text-neutral-500">
-        {hits === null ? "Searching…" : `No threads match "${query}".`}
+      <p className="flex items-center gap-2 px-2 py-3 text-sm text-muted-foreground">
+        {hits === null ? (
+          <>
+            <Spinner /> Searching…
+          </>
+        ) : (
+          `No threads match "${query}".`
+        )}
       </p>
     );
   return (
@@ -325,22 +409,27 @@ function SearchResults({ query, onPick }: { query: string; onPick: () => void })
               selectThread(t.id, hit?.seq);
               onPick();
             }}
-            className="w-full rounded-md px-2 py-1.5 text-left hover:bg-neutral-800/60"
+            className="w-full rounded-md px-2 py-1.5 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
           >
-            <span className="flex items-center gap-2 text-sm text-neutral-200">
+            <span className="flex items-center gap-2 text-sm">
+              <ProviderIcon id={t.provider} size={12} />
               <span className="min-w-0 flex-1 truncate">{t.title}</span>
               {t.archivedAt && (
-                <span className="shrink-0 text-[10px] text-neutral-500">Archived</span>
+                <span className="shrink-0 text-[10px] text-muted-foreground">Archived</span>
               )}
             </span>
-            <span className="block truncate text-xs text-neutral-500">
+            <span className="block truncate pl-5 text-xs text-muted-foreground">
               {projects[t.projectId]?.name}
               {hit && <> · {hit.snippet}</>}
             </span>
           </button>
         </li>
       ))}
-      {hits === null && <li className="px-2 py-1 text-xs text-neutral-600">Searching messages…</li>}
+      {hits === null && (
+        <li className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+          <Spinner className="size-3" /> Searching messages…
+        </li>
+      )}
     </ul>
   );
 }

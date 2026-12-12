@@ -1,6 +1,8 @@
 import type { ProviderId, ProviderStatus, SystemCheck } from "@rigcode/contracts";
-import { CheckCircle2, ExternalLink, Loader2, XCircle } from "lucide-react";
+import { CheckCircle2, ExternalLink, XCircle } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { request } from "../../lib/connection";
 import { displayName } from "../../lib/providers";
 import { useRig } from "../../store";
@@ -68,7 +70,7 @@ export function SetupGuide() {
       onClose={agentReady ? close : undefined}
       footer={
         <>
-          <p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-neutral-400">
+          <p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-muted-foreground">
             {allGood ? (
               <>
                 <CheckCircle2 size={15} className="shrink-0 text-emerald-400" /> Everything's ready.
@@ -80,40 +82,30 @@ export function SetupGuide() {
               </>
             ) : (
               <>
-                <Loader2 size={14} className="shrink-0 animate-spin" /> Checking again every few
-                seconds…
+                <Spinner className="shrink-0" /> Checking again every few seconds…
               </>
             )}
           </p>
           {!agentReady && (
-            <button
-              type="button"
-              onClick={close}
-              className="rounded-md px-3 py-1.5 text-sm text-neutral-400 hover:text-neutral-200"
-            >
+            <Button variant="ghost" onClick={close}>
               Skip for now
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            disabled={!agentReady}
-            onClick={close}
-            className="rounded-md bg-neutral-100 px-4 py-1.5 text-sm font-medium text-neutral-900 disabled:opacity-30"
-          >
+          <Button disabled={!agentReady} onClick={close}>
             Continue
-          </button>
+          </Button>
         </>
       }
     >
       <div className="p-6">
         <img src="/icon.svg" alt="" className="mb-3 size-10" />
-        <h2 className="text-lg font-semibold text-neutral-100">Set up Rig</h2>
-        <p className="mt-1 text-sm text-neutral-400">
+        <h2 className="text-lg font-semibold tracking-tight">Set up Rig</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
           Rig drives the coding agents on this Mac with their own sign-in. You need one agent that's
           installed and signed in, and Git for diffs. Finish a step and this page notices by itself.
         </p>
 
-        <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+        <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Coding agent, at least one
         </h3>
         <ul className="space-y-2">
@@ -122,13 +114,13 @@ export function SetupGuide() {
           ))}
         </ul>
         {agents.some((p) => !p.ready && p.fix?.startsWith("npm ")) && (
-          <p className="mt-2 text-xs text-neutral-500">
+          <p className="mt-2 text-xs text-muted-foreground">
             The npm commands need Node.js. If Terminal says npm isn't found, install Node from
             nodejs.org first.
           </p>
         )}
 
-        <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+        <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Git
         </h3>
         <ul>
@@ -187,24 +179,24 @@ function Step({
   note?: string;
 }) {
   return (
-    <li className="list-none rounded-lg border border-neutral-800 bg-neutral-900/40 px-3 py-2.5">
+    <li className="list-none rounded-lg border bg-card/60 px-3 py-2.5">
       <div className="flex items-center gap-2.5">
         {ok === null ? (
-          <Loader2 size={15} className="shrink-0 animate-spin text-neutral-500" />
+          <Spinner className="size-4 shrink-0 text-muted-foreground" />
         ) : ok ? (
           <CheckCircle2 size={15} className="shrink-0 text-emerald-400" />
         ) : (
           <XCircle size={15} className="shrink-0 text-amber-400" />
         )}
         {badge}
-        <span className="text-sm font-medium text-neutral-100">{title}</span>
-        <span className="min-w-0 truncate text-sm text-neutral-500">{detail}</span>
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="min-w-0 truncate text-sm text-muted-foreground">{detail}</span>
         {guide && (
           <a
             href={guide}
             target="_blank"
             rel="noreferrer"
-            className="ml-auto flex shrink-0 items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
+            className="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             {guideLabel} <ExternalLink size={11} />
           </a>
@@ -213,7 +205,7 @@ function Step({
       {fix && (
         <div className="mt-1.5 space-y-1 pl-6">
           <FixCommand text={fix} />
-          {note && <p className="text-xs text-neutral-500">{note}</p>}
+          {note && <p className="text-xs text-muted-foreground">{note}</p>}
         </div>
       )}
     </li>

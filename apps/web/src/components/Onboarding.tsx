@@ -1,16 +1,32 @@
+import type { ProviderId } from "@rigcode/contracts";
+import { Card, CardContent } from "@/components/ui/card";
 import { AddProject } from "./AddProject";
+import { ProviderIcon } from "./ProviderIcon";
+
+const AGENTS: ProviderId[] = ["claude", "codex", "gemini", "opencode", "cursor"];
 
 export function Onboarding() {
   return (
     <div className="flex flex-1 items-center justify-center p-8">
-      <div className="w-full max-w-lg">
-        <img src="/icon.svg" alt="" className="mb-4 size-10" />
-        <h1 className="mb-1 text-2xl font-semibold text-neutral-100">Welcome to Rig</h1>
-        <p className="mb-6 text-neutral-400">
-          Point Rig at a project folder. Your coding agent works inside it, and you approve file
-          edits and commands before they run.
-        </p>
-        <AddProject autoFocus />
+      <div className="w-full max-w-md">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <img src="/icon.svg" alt="" className="mb-5 size-14" />
+          <h1 className="text-2xl font-semibold tracking-tight">Welcome to Rig</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Point Rig at a project folder. Your coding agent works inside it, and you approve file
+            edits and commands before they run.
+          </p>
+          <div className="mt-4 flex items-center gap-3 opacity-80">
+            {AGENTS.map((id) => (
+              <ProviderIcon key={id} id={id} size={18} />
+            ))}
+          </div>
+        </div>
+        <Card>
+          <CardContent>
+            <AddProject autoFocus />
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

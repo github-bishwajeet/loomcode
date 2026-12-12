@@ -1,4 +1,5 @@
 import type { Project, ProviderStatus, ServerInfo, Thread, ThreadEvent } from "@rigcode/contracts";
+import { toast } from "sonner";
 import { create } from "zustand";
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
@@ -16,7 +17,6 @@ type State = {
   selectedThreadId: string | null;
   /** Main area: the selected thread, or the agents status page. */
   view: "thread" | "agents";
-  toast: { text: string; kind: "error" | "info" } | null;
   /** Message to scroll to once the thread is shown (from a search hit). */
   focus: { threadId: string; seq: number } | null;
 };
@@ -31,7 +31,6 @@ export const useRig = create<State>(() => ({
   streaming: {},
   selectedThreadId: localStorage.getItem("rig.selectedThread"),
   view: "thread",
-  toast: null,
   focus: null,
 }));
 
@@ -56,9 +55,7 @@ export function selectThread(id: string | null, focusSeq?: number) {
   });
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function showToast(message: string, kind: "error" | "info" = "error") {
-  clearTimeout(toastTimer);
-  set({ toast: { text: message, kind } });
-  toastTimer = setTimeout(() => set({ toast: null }), 5000);
+  if (kind === "error") toast.error(message);
+  else toast(message);
 }

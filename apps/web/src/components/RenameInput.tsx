@@ -1,5 +1,7 @@
 import type { Thread } from "@rigcode/contracts";
 import { useEffect, useRef, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { run } from "../lib/connection";
 
 /** Inline title editor: Enter or leaving the field saves, Escape cancels. */
@@ -30,7 +32,7 @@ export function RenameInput({
   };
 
   return (
-    <input
+    <Input
       ref={ref}
       value={value}
       maxLength={200}
@@ -43,7 +45,7 @@ export function RenameInput({
         e.stopPropagation();
       }}
       onClick={(e) => e.stopPropagation()}
-      className={`min-w-0 rounded border border-neutral-600 bg-neutral-950 px-1 outline-none focus:border-neutral-400 ${className ?? ""}`}
+      className={cn("min-w-0 px-1.5 text-sm", className)}
     />
   );
 }

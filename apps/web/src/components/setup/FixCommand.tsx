@@ -1,7 +1,9 @@
 import { Check, Clipboard, SquareTerminal } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { desktop } from "../../lib/desktop";
 import { showToast } from "../../store";
+import { IconButton } from "../IconButton";
 
 /** A command that fixes something, with Copy and (in the Mac app) Run in Terminal. */
 export function FixCommand({ text }: { text: string }) {
@@ -25,26 +27,16 @@ export function FixCommand({ text }: { text: string }) {
 
   return (
     <div className="flex items-center gap-2">
-      <code className="min-w-0 flex-1 truncate rounded bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-300 select-all">
+      <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1 font-mono text-xs text-foreground/80 select-all">
         {text}
       </code>
-      <button
-        type="button"
-        title="Copy, then run it in Terminal"
-        aria-label="Copy command"
-        onClick={copy}
-        className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
-      >
-        {copied ? <Check size={13} className="text-emerald-400" /> : <Clipboard size={13} />}
-      </button>
+      <IconButton label={copied ? "Copied" : "Copy command"} size="icon-xs" onClick={copy}>
+        {copied ? <Check className="text-emerald-400" /> : <Clipboard />}
+      </IconButton>
       {canRun && (
-        <button
-          type="button"
-          onClick={runIt}
-          className="flex shrink-0 items-center gap-1 rounded-md border border-neutral-700 px-2 py-0.5 text-xs text-neutral-200 hover:bg-neutral-800"
-        >
-          <SquareTerminal size={12} /> Run in Terminal
-        </button>
+        <Button variant="outline" size="xs" onClick={runIt} className="shrink-0">
+          <SquareTerminal /> Run in Terminal
+        </Button>
       )}
     </div>
   );
