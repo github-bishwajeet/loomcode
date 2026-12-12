@@ -145,26 +145,26 @@ export function ThreadView({ thread }: { thread: Thread }) {
     <div className="flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Controls wrap onto a second line when the window (or Changes panel) leaves too little room. */}
-        <header className="titlebar flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-b px-5 py-2.5">
+        <header className="titlebar flex min-h-[52px] flex-wrap items-center justify-end gap-x-2 gap-y-2 border-b px-5 py-2">
           <div className="min-w-48 flex-1 basis-48">
             {renaming ? (
               <RenameInput
                 thread={thread}
                 onDone={() => setRenaming(false)}
-                className="h-7 w-full font-medium"
+                className="h-7 w-full text-sm font-medium"
               />
             ) : (
               <button
                 type="button"
                 title="Click to rename"
                 onClick={() => setRenaming(true)}
-                className="block max-w-full truncate rounded text-left font-medium outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="block max-w-full truncate rounded text-left text-sm font-medium outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 {thread.title}
               </button>
             )}
             <div
-              className="truncate font-mono text-xs text-muted-foreground"
+              className="truncate font-mono text-2xs text-muted-foreground"
               title={thread.worktree?.path ?? cwd}
             >
               {thread.worktree?.path ?? cwd}
@@ -184,7 +184,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
             >
               <GitBranch /> Changes
               {changeCount ? (
-                <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px]">
+                <Badge variant="secondary" className="h-4 min-w-4 px-1 text-3xs">
                   {changeCount}
                 </Badge>
               ) : null}
@@ -193,7 +193,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
         </header>
 
         {thread.archivedAt && (
-          <div className="flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 text-xs text-muted-foreground">
+          <div className="flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 text-2xs text-muted-foreground">
             This thread is archived. Sending a message brings it back.
             <Button
               variant="outline"
@@ -214,7 +214,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           }}
           className="flex-1 overflow-y-auto"
         >
-          <div className="mx-auto max-w-3xl space-y-3 px-5 py-6">
+          <div className="mx-auto max-w-3xl space-y-3 px-5 py-6 text-sm">
             {events.length === 0 && !running && (
               <div className="flex flex-col items-center gap-3 pt-20 text-center">
                 <ProviderIcon id={thread.provider} size={28} className="opacity-90" />
@@ -286,7 +286,7 @@ function EventItem(props: {
     case "user.message":
       return (
         <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-2xl bg-secondary px-4 py-2 whitespace-pre-wrap text-secondary-foreground">
+          <div className="max-w-[85%] rounded-2xl bg-secondary px-3.5 py-2 leading-relaxed whitespace-pre-wrap text-secondary-foreground">
             {e.text}
           </div>
         </div>
@@ -319,7 +319,7 @@ function EventItem(props: {
               ? "Allowed"
               : "Denied";
         return (
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          <div className="flex items-center gap-1 text-2xs text-muted-foreground">
             {answer.decision === "allow" ? (
               <Check className="size-3 text-emerald-400" />
             ) : (
@@ -336,7 +336,7 @@ function EventItem(props: {
       return (
         <div
           className={cn(
-            "flex items-start gap-2 text-sm",
+            "flex items-start gap-2 text-xs",
             e.level === "warning" ? "text-amber-300" : "text-muted-foreground",
           )}
         >
@@ -345,8 +345,8 @@ function EventItem(props: {
       );
     case "reasoning.text":
       return (
-        <Collapsible className="text-sm text-muted-foreground">
-          <CollapsibleTrigger className="group/think flex cursor-pointer items-center gap-1.5 rounded outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+        <Collapsible className="text-muted-foreground">
+          <CollapsibleTrigger className="group/think flex cursor-pointer items-center gap-1.5 rounded text-xs outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
             <ChevronRight className="size-3 transition-transform group-data-[state=open]/think:rotate-90" />
             <Brain className="size-3.5" /> Thinking
           </CollapsibleTrigger>
@@ -358,7 +358,7 @@ function EventItem(props: {
     case "turn.completed":
       if (e.outcome === "success")
         return (
-          <div className="text-xs text-muted-foreground/70">
+          <div className="text-2xs text-muted-foreground/70 tabular-nums">
             {formatDone(e.durationMs, e.costUsd)}
           </div>
         );
@@ -405,7 +405,7 @@ function ApprovalCard({
   return (
     <Card size="sm" className="gap-3 bg-amber-500/5 ring-amber-500/30">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-sm font-normal text-amber-200">
+        <CardTitle className="flex items-center gap-2 text-[13px] font-normal text-amber-200">
           <ShieldAlert className="size-4 shrink-0" />
           {event.title ? (
             <span>
@@ -491,7 +491,7 @@ function AgentPicker({ thread }: { thread: Thread }) {
   if (!canSwitch)
     return (
       <Hint text="The agent can't change after the conversation starts">
-        <span className="flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem]">
+        <span className="flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium">
           <ProviderIcon id={thread.provider} size={14} />
           {displayName(status, thread.provider)}
         </span>
@@ -508,7 +508,7 @@ function AgentPicker({ thread }: { thread: Thread }) {
         if (t) rememberProvider(provider);
       }}
     >
-      <SelectTrigger size="sm" aria-label="Agent" className="text-[0.8rem]">
+      <SelectTrigger size="sm" aria-label="Agent" className="text-xs font-medium">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" align="end">
@@ -661,10 +661,10 @@ function Composer({ thread, agent }: { thread: Thread; agent: string }) {
           placeholder={
             running ? `${agent} is working…` : `Ask ${agent} to build, fix, or explain something`
           }
-          className="field-sizing-content max-h-60 min-h-10"
+          className="field-sizing-content max-h-60 min-h-16 text-sm"
         />
         <InputGroupAddon align="block-end" className="justify-between">
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <ProviderIcon id={thread.provider} size={12} />
             {running ? "Working…" : "Enter to send, Shift+Enter for a new line"}
           </span>

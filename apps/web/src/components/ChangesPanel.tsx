@@ -202,7 +202,7 @@ export function ChangesPanel({
 
   return (
     <aside className="flex w-[26rem] max-w-[45%] shrink-0 flex-col border-l bg-sidebar">
-      <div className="titlebar flex items-center gap-2 border-b px-3 py-2">
+      <div className="titlebar flex h-[52px] shrink-0 items-center gap-2 border-b px-3">
         <span className="text-sm font-medium">Changes</span>
         {status?.isRepo && (
           <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs text-muted-foreground">
@@ -400,7 +400,7 @@ export function ChangesPanel({
                   ? `Commit all ${chosen.length} files`
                   : `Commit ${chosen.length} files`}
           </Button>
-          <p className="text-center text-[11px] text-muted-foreground/70">
+          <p className="text-center text-2xs text-muted-foreground/70">
             Commits locally. Rig never pushes.
           </p>
         </div>
@@ -444,7 +444,7 @@ function FileRow(props: {
   const slash = file.path.lastIndexOf("/");
   return (
     <li>
-      <div className="group flex items-center gap-2 px-3 py-1 text-sm hover:bg-sidebar-accent/60">
+      <div className="group flex h-7 items-center gap-2 px-3 text-[13px] hover:bg-sidebar-accent/60">
         <Checkbox
           checked={checked}
           disabled={lockChecked}

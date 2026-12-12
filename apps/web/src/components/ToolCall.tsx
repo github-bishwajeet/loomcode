@@ -107,14 +107,14 @@ export function ToolCall({
       onOpenChange={setOpen}
       className="overflow-hidden rounded-lg border bg-card/60 transition-colors hover:bg-card"
     >
-      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset">
+      <CollapsibleTrigger className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset">
         <ChevronRight
           size={14}
           className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
         />
         <span className="shrink-0 text-muted-foreground">{icon(name)}</span>
         <span className="shrink-0 font-medium">{name}</span>
-        <span className="truncate font-mono text-xs text-muted-foreground">
+        <span className="truncate font-mono text-2xs text-muted-foreground">
           {summary(name, input, cwd)}
         </span>
         <span

@@ -71,8 +71,8 @@ export function Sidebar() {
 
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
-      <div className="titlebar titlebar-mac-inset flex items-center justify-between px-3 py-2.5">
-        <div className="flex items-center gap-2 font-semibold tracking-tight">
+      <div className="titlebar titlebar-mac-inset flex h-[52px] shrink-0 items-center justify-between px-3">
+        <div className="flex items-center gap-2 text-sm font-semibold">
           <img src="/icon.svg" alt="" className="size-5" /> Rig
         </div>
         <IconButton
@@ -89,7 +89,7 @@ export function Sidebar() {
         </div>
       )}
       <div className="px-2 pb-2">
-        <InputGroup className="h-7">
+        <InputGroup className="h-8 text-[13px]">
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
@@ -105,6 +105,7 @@ export function Sidebar() {
             }}
             placeholder="Search threads"
             aria-label="Search threads"
+            className="text-[13px] md:text-[13px]"
           />
           <InputGroupAddon align="inline-end">
             {query ? (
@@ -122,7 +123,7 @@ export function Sidebar() {
         </InputGroup>
       </div>
       <ScrollArea className="min-h-0 flex-1">
-        <nav className="px-2 pb-4">
+        <nav className="px-2 pt-1 pb-4">
           {query.trim() ? (
             <SearchResults query={query.trim()} onPick={() => setQuery("")} />
           ) : (
@@ -135,7 +136,7 @@ export function Sidebar() {
           variant="ghost"
           onClick={() => set({ view: "agents" })}
           className={cn(
-            "w-full justify-start text-muted-foreground",
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
             view === "agents" && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
@@ -181,10 +182,10 @@ function ProjectGroup({ project: p }: { project: Project }) {
 
   return (
     <div className="mb-3">
-      <div className="group flex h-7 items-center justify-between pr-0.5 pl-2">
+      <div className="group flex h-7 items-center justify-between pr-1 pl-2.5">
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="truncate text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            <span className="truncate text-xs font-medium text-sidebar-foreground/60">
               {p.name}
             </span>
           </TooltipTrigger>
@@ -220,7 +221,7 @@ function ProjectGroup({ project: p }: { project: Project }) {
           variant="ghost"
           size="sm"
           onClick={newThread}
-          className="w-full justify-start text-muted-foreground"
+          className="w-full justify-start px-2.5 text-[13px] text-muted-foreground"
         >
           <Plus /> New thread
         </Button>
@@ -272,15 +273,15 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
   return (
     <div
       className={cn(
-        "group flex h-8 items-center rounded-md text-sm transition-colors",
+        "group flex h-8 items-center rounded-lg text-[13px] font-medium transition-colors",
         selected
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
-          : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60",
+          : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
         archived && "opacity-60",
       )}
     >
       {editing ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 px-2.5">
           <span className="size-1.5 shrink-0" />
           <RenameInput thread={t} onDone={() => setEditing(false)} className="h-6 flex-1" />
         </div>
@@ -289,7 +290,7 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
           type="button"
           onClick={() => selectThread(t.id)}
           onDoubleClick={() => setEditing(true)}
-          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <span
             className={cn(
@@ -411,16 +412,16 @@ function SearchResults({ query, onPick }: { query: string; onPick: () => void })
               selectThread(t.id, hit?.seq);
               onPick();
             }}
-            className="w-full rounded-md px-2 py-1.5 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="w-full rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
           >
-            <span className="flex items-center gap-2 text-sm">
+            <span className="flex items-center gap-2 text-[13px] font-medium">
               <ProviderIcon id={t.provider} size={12} />
               <span className="min-w-0 flex-1 truncate">{t.title}</span>
               {t.archivedAt && (
-                <span className="shrink-0 text-[10px] text-muted-foreground">Archived</span>
+                <span className="shrink-0 text-3xs text-muted-foreground">Archived</span>
               )}
             </span>
-            <span className="block truncate pl-5 text-xs text-muted-foreground">
+            <span className="block truncate pl-5 text-2xs text-muted-foreground">
               {projects[t.projectId]?.name}
               {hit && <> · {hit.snippet}</>}
             </span>

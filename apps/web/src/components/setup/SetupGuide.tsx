@@ -70,7 +70,7 @@ export function SetupGuide() {
       onClose={agentReady ? close : undefined}
       footer={
         <>
-          <p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-muted-foreground">
+          <p className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
             {allGood ? (
               <>
                 <CheckCircle2 size={15} className="shrink-0 text-emerald-400" /> Everything's ready.
@@ -99,13 +99,13 @@ export function SetupGuide() {
     >
       <div className="p-6">
         <img src="/icon.svg" alt="" className="mb-3 size-10" />
-        <h2 className="text-lg font-semibold tracking-tight">Set up Rig</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <h2 className="text-lg font-semibold">Set up Rig</h2>
+        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
           Rig drives the coding agents on this Mac with their own sign-in. You need one agent that's
           installed and signed in, and Git for diffs. Finish a step and this page notices by itself.
         </p>
 
-        <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+        <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">
           Coding agent, at least one
         </h3>
         <ul className="space-y-2">
@@ -120,9 +120,7 @@ export function SetupGuide() {
           </p>
         )}
 
-        <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-          Git
-        </h3>
+        <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">Git</h3>
         <ul>
           <Step
             ok={git?.ok ?? null}
@@ -189,8 +187,8 @@ function Step({
           <XCircle size={15} className="shrink-0 text-amber-400" />
         )}
         {badge}
-        <span className="text-sm font-medium text-foreground">{title}</span>
-        <span className="min-w-0 truncate text-sm text-muted-foreground">{detail}</span>
+        <span className="text-[13px] font-medium text-foreground">{title}</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{detail}</span>
         {guide && (
           <a
             href={guide}

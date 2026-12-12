@@ -49,7 +49,7 @@ export function FolderAccess({
       width="sm:max-w-lg"
       footer={
         <>
-          <p className="flex flex-1 items-center gap-2 text-sm text-muted-foreground">
+          <p className="flex flex-1 items-center gap-2 text-xs text-muted-foreground">
             <Spinner /> Waiting for access…
           </p>
           <Button variant="ghost" onClick={onCancel}>
@@ -61,12 +61,12 @@ export function FolderAccess({
       <div className="p-6">
         <FolderLock size={28} className="mb-3 text-amber-400" />
         <h2 className="text-lg font-semibold text-foreground">Allow Rig to open this folder</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
           macOS is blocking Rig from reading{" "}
           <code className="font-mono text-xs break-all text-foreground">{path}</code>. Folders in
           Desktop, Documents, Downloads, iCloud Drive and external drives need your OK first.
         </p>
-        <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-foreground/80">
+        <ol className="mt-4 list-decimal space-y-2 pl-5 text-[13px] text-foreground/80">
           <li>Open Files &amp; Folders in System Settings.</li>
           <li>
             Find <b>Rig</b> and turn on the folder your project is in. If Rig isn't listed, use Full

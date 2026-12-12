@@ -54,14 +54,14 @@ function Main() {
   return (
     <div className="flex h-full flex-col">
       {status !== "connected" && (
-        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200">
+        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
           <WifiOff className="size-3.5" /> Lost connection to the Rig server. Reconnecting…
         </div>
       )}
       {server.warnings.map((w) => (
         <div
           key={w}
-          className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200"
+          className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200"
         >
           <AlertTriangle className="size-3.5" /> {w}
         </div>
@@ -69,13 +69,15 @@ function Main() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="flex min-w-0 flex-1 flex-col bg-background">
-          {(view === "agents" || !thread) && desktop && <div className="titlebar h-11 shrink-0" />}
+          {(view === "agents" || !thread) && desktop && (
+            <div className="titlebar h-[52px] shrink-0" />
+          )}
           {view === "agents" ? (
             <AgentsPanel />
           ) : thread ? (
             <ThreadView key={thread.id} thread={thread} />
           ) : hasProjects ? (
-            <div className="flex flex-1 items-center justify-center text-muted-foreground">
+            <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
               Pick a thread, or start a new one from the sidebar.
             </div>
           ) : (

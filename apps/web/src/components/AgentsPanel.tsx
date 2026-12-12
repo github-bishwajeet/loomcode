@@ -31,8 +31,8 @@ export function AgentsPanel() {
       <div className="mx-auto max-w-2xl px-6 py-8">
         <div className="mb-6 flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <h1 className="text-lg font-semibold">Agents</h1>
+            <p className="mt-1 text-[13px] text-muted-foreground">
               Rig drives the coding agents installed on this Mac, using their own sign-in. Pick one
               when you start a thread.
             </p>
@@ -81,14 +81,14 @@ function AgentRow({ p }: { p: ProviderStatus }) {
     <Card size="sm" className="gap-0 px-4 py-3">
       <div className="flex items-center gap-3">
         <ProviderIcon id={p.id} size={18} />
-        <span className="font-medium text-foreground">{displayName(p, p.id)}</span>
-        {p.version && <span className="font-mono text-xs text-muted-foreground">{p.version}</span>}
+        <span className="text-sm font-medium text-foreground">{displayName(p, p.id)}</span>
+        {p.version && <span className="font-mono text-2xs text-muted-foreground">{p.version}</span>}
         <Badge variant="outline" className={`ml-auto ${state.className}`}>
           {state.icon} {state.text}
         </Badge>
       </div>
       {(p.detail || showFix) && (
-        <div className="mt-2 space-y-1.5 pl-[30px] text-sm">
+        <div className="mt-2 space-y-1.5 pl-[30px] text-xs">
           {p.detail && p.supported && <p className="text-muted-foreground">{p.detail}</p>}
           {showFix && <FixCommand text={p.fix as string} />}
           {p.capabilities.approvals === "none" && p.supported && (
