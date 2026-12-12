@@ -48,6 +48,12 @@ const MIGRATIONS: string[] = [
    ALTER TABLE threads ADD COLUMN worktree_base TEXT;`,
   // v4: archived threads (hidden from the list, kept with their history)
   `ALTER TABLE threads ADD COLUMN archived_at INTEGER;`,
+  // v5: lifetime token/cost totals (session_* track the agent's cumulative counters)
+  `ALTER TABLE threads ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+   ALTER TABLE threads ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE threads ADD COLUMN usage_session_id TEXT;
+   ALTER TABLE threads ADD COLUMN usage_session_cost REAL NOT NULL DEFAULT 0;
+   ALTER TABLE threads ADD COLUMN usage_session_tokens INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 type ThreadRow = {
@@ -64,6 +70,11 @@ type ThreadRow = {
   mode: string;
   status: string;
   last_seq: number;
+  cost_usd: number | null;
+  tokens: number | null;
+  usage_session_id: string | null;
+  usage_session_cost: number | null;
+  usage_session_tokens: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -83,6 +94,8 @@ const toThread = (r: ThreadRow): Thread => ({
   mode: r.mode as ApprovalMode,
   status: r.status as ThreadStatus,
   lastSeq: r.last_seq,
+  costUsd: r.cost_usd ?? 0,
+  tokens: r.tokens ?? 0,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -122,6 +135,56 @@ export class Store {
         this.db.exec(MIGRATIONS[v] as string);
         this.db.exec(`PRAGMA user_version = ${v + 1}`);
       });
+    }
+    // Threads that predate v5 still have $0 totals — fill from stored turn.completed events.
+    this.backfillUsage();
+  }
+
+  /** Fill zeroed lifetime totals from event history (Claude costs are session-cumulative). */
+  private backfillUsage() {
+    const ids = this.db
+      .prepare(
+        "SELECT id FROM threads WHERE COALESCE(cost_usd, 0) = 0 AND COALESCE(tokens, 0) = 0",
+      )
+      .all() as { id: string }[];
+    for (const { id } of ids) {
+      const rows = this.db
+        .prepare(
+          "SELECT payload FROM events WHERE thread_id = ? AND type = 'turn.completed' ORDER BY seq",
+        )
+        .all(id) as { payload: string }[];
+      if (!rows.length) continue;
+      let totalCost = 0;
+      let totalTok = 0;
+      let sessionCost = 0;
+      let sessionTok = 0;
+      for (const row of rows) {
+        const body = JSON.parse(row.payload) as { costUsd?: number; tokens?: number };
+        const c = body.costUsd ?? 0;
+        const tok = body.tokens ?? 0;
+        // A drop means a new session started (cumulative counter reset).
+        if (c + tok > 0 && c < sessionCost - 1e-9) {
+          totalCost += sessionCost;
+          totalTok += sessionTok;
+          sessionCost = c;
+          sessionTok = tok;
+        } else {
+          sessionCost = Math.max(sessionCost, c);
+          sessionTok = Math.max(sessionTok, tok);
+        }
+      }
+      totalCost += sessionCost;
+      totalTok += sessionTok;
+      if (!(totalCost > 0 || totalTok > 0)) continue;
+      this.db
+        .prepare(
+          `UPDATE threads SET
+            cost_usd = ?, tokens = ?,
+            usage_session_id = session_id,
+            usage_session_cost = ?, usage_session_tokens = ?
+          WHERE id = ?`,
+        )
+        .run(totalCost, totalTok, sessionCost, sessionTok, id);
     }
   }
 
@@ -255,8 +318,46 @@ export class Store {
           "INSERT INTO events (thread_id, seq, type, payload, created_at) VALUES (?, ?, ?, ?, ?)",
         )
         .run(threadId, last_seq, body.type, JSON.stringify(body), createdAt);
+      if (body.type === "turn.completed") this.applyUsage(threadId, body.costUsd, body.tokens);
       return { ...body, seq: last_seq, threadId, createdAt } as ThreadEvent;
     });
+  }
+
+  /**
+   * Agents like Claude report session-cumulative cost/tokens. We store the last
+   * values per session and only add the delta to the lifetime totals.
+   */
+  private applyUsage(threadId: string, costUsd?: number, tokens?: number) {
+    const cost = costUsd ?? 0;
+    const tok = tokens ?? 0;
+    if (!(cost > 0 || tok > 0)) return;
+    const row = this.db
+      .prepare(
+        "SELECT session_id, usage_session_id, usage_session_cost, usage_session_tokens FROM threads WHERE id = ?",
+      )
+      .get(threadId) as
+      | {
+          session_id: string | null;
+          usage_session_id: string | null;
+          usage_session_cost: number | null;
+          usage_session_tokens: number | null;
+        }
+      | undefined;
+    if (!row) return;
+    const sameSession = row.session_id != null && row.session_id === row.usage_session_id;
+    const dCost = sameSession ? Math.max(0, cost - (row.usage_session_cost ?? 0)) : cost;
+    const dTok = sameSession ? Math.max(0, tok - (row.usage_session_tokens ?? 0)) : tok;
+    this.db
+      .prepare(
+        `UPDATE threads SET
+          cost_usd = COALESCE(cost_usd, 0) + ?,
+          tokens = COALESCE(tokens, 0) + ?,
+          usage_session_id = ?,
+          usage_session_cost = ?,
+          usage_session_tokens = ?
+        WHERE id = ?`,
+      )
+      .run(dCost, dTok, row.session_id, cost, tok, threadId);
   }
 
   eventsAfter(threadId: string, afterSeq: number): ThreadEvent[] {

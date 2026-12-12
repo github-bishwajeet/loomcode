@@ -6,8 +6,8 @@ import {
   type Thread,
   type ThreadEvent,
 } from "@rigcode/contracts";
-import { ArrowUp, File, ImagePlus, ListPlus, Slash, Square, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, File, ListPlus, Paperclip, Slash, Square, X } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   InputGroup,
   InputGroupAddon,
@@ -18,8 +18,9 @@ import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
 import { get, type Queued, selectThread, set, showToast, useRig } from "../store";
+import { PrBadge } from "./GitHubSection";
 import { PlanPanel } from "./PlanPanel";
-import { ProviderIcon } from "./ProviderIcon";
+import { AgentModelPicker, ModeToggle, WorktreeToggle } from "./ThreadControls";
 
 const NO_QUEUE: Queued[] = [];
 
@@ -109,8 +110,14 @@ function activeToken(text: string, caret: number) {
   return null;
 }
 
-export function Composer(props: { thread: Thread; agent: string; events: ThreadEvent[] }) {
-  const { thread, agent, events } = props;
+export function Composer(props: {
+  thread: Thread;
+  agent: string;
+  events: ThreadEvent[];
+  /** Extra controls under the composer (e.g. Terminal / Changes). */
+  footer?: ReactNode;
+}) {
+  const { thread, agent, events, footer } = props;
   const [text, setText] = useState("");
   const [images, setImages] = useState<ImageUpload[]>([]);
   const [caret, setCaret] = useState(0);
@@ -274,11 +281,11 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
   const empty = !text.trim() && !images.length;
 
   return (
-    <div className="px-5 pt-2 pb-4">
+    <div className="px-5 pt-1 pb-3">
       <PlanPanel events={events} running={running} />
-      <div className="relative mx-auto max-w-3xl">
+      <div className="relative mx-auto w-full max-w-[46rem]">
         {open && suggestions.length > 0 && (
-          <div className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border bg-popover p-1 shadow-lg">
+          <div className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-[20px] border border-border/60 bg-popover p-1 shadow-lg">
             {suggestions.map((s, i) => (
               <button
                 key={s.id}
@@ -287,7 +294,7 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
                 onMouseEnter={() => setHighlight(i)}
                 onClick={() => s.apply()}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs",
+                  "flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs",
                   i === active && "bg-accent text-accent-foreground",
                 )}
               >
@@ -347,12 +354,16 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
             void addFiles(e.dataTransfer.files);
           }}
           className={cn(
-            "rounded-xl bg-card shadow-sm dark:bg-card",
-            dragging && "ring-2 ring-ring/60",
+            "rounded-2xl border border-black/8 bg-card/80 shadow-[0_1px_2px_rgb(0_0_0/5%)] backdrop-blur-md dark:border-white/5 dark:bg-[#111]/80 dark:shadow-none dark:inset-shadow-[0_1px_0_rgb(255_255_255/3%)]",
+            // Soft neutral focus, matching T3 — override InputGroup's blue ring.
+            "has-[[data-slot=input-group-control]:focus-visible]:[&:not(:has([popover]_[data-slot=input-group-control]:focus-visible))]:border-foreground/15",
+            "has-[[data-slot=input-group-control]:focus-visible]:[&:not(:has([popover]_[data-slot=input-group-control]:focus-visible))]:ring-2",
+            "has-[[data-slot=input-group-control]:focus-visible]:[&:not(:has([popover]_[data-slot=input-group-control]:focus-visible))]:ring-foreground/5",
+            dragging && "ring-2 ring-foreground/10",
           )}
         >
           {images.length > 0 && (
-            <InputGroupAddon align="block-start" className="flex-wrap gap-2">
+            <InputGroupAddon align="block-start" className="flex-wrap gap-2 px-3 pt-3">
               {images.map((img, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: two pastes can share a name
                 <div key={`${img.name}-${i}`} className="group/img relative">
@@ -375,7 +386,7 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
           )}
           <InputGroupTextarea
             ref={input}
-            rows={1}
+            rows={2}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -392,17 +403,16 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
             }}
             placeholder={
               running
-                ? `Queue a message for when ${agent} is done`
-                : `Ask ${agent} anything. @ to mention a file, / for commands`
+                ? `Queue a follow-up for when ${agent} is done`
+                : "Ask anything. @ files, / commands"
             }
-            className="field-sizing-content max-h-60 min-h-16 text-sm"
+            className="field-sizing-content max-h-60 min-h-[3.25rem] px-4 pt-3 pb-1 text-sm leading-relaxed"
           />
-          <InputGroupAddon align="block-end" className="justify-between">
-            <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-              <ProviderIcon id={thread.provider} size={12} />
-              {running ? `${agent} is replying. Stop interrupts it.` : "Enter to send"}
-            </span>
-            <span className="flex items-center gap-1">
+          <InputGroupAddon
+            align="block-end"
+            className="items-center justify-between gap-1 px-2 pb-2"
+          >
+            <span className="flex shrink-0 items-center">
               <input
                 ref={picker}
                 type="file"
@@ -416,20 +426,27 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
               />
               <InputGroupButton
                 size="icon-sm"
-                aria-label="Attach images"
-                title="Attach images"
+                variant="ghost"
+                aria-label="Attach files"
+                title="Attach files"
                 onClick={() => picker.current?.click()}
+                className="size-7 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground sm:h-6 sm:w-6"
               >
-                <ImagePlus />
+                <Paperclip className="size-3.5" />
               </InputGroupButton>
+            </span>
+            <span className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 sm:flex-nowrap">
+              <AgentModelPicker thread={thread} events={events} />
+              <ModeToggle thread={thread} agent={agent} />
               {running && empty ? (
                 <InputGroupButton
-                  variant="secondary"
+                  variant="destructive"
                   size="icon-sm"
                   aria-label="Stop"
                   onClick={() => run({ type: "turn.interrupt", threadId: thread.id })}
+                  className="ml-1.5 size-7 rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 hover:bg-destructive hover:text-white sm:size-7"
                 >
-                  <Square fill="currentColor" />
+                  <Square fill="currentColor" className="size-3" />
                 </InputGroupButton>
               ) : (
                 <InputGroupButton
@@ -439,13 +456,28 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
                   title={running ? "Send when the agent is done" : undefined}
                   disabled={empty || !connected}
                   onClick={() => void submit()}
+                  className={cn(
+                    "ml-1.5 size-7 rounded-full shadow-xs transition-all duration-150 enabled:shadow-primary/24 enabled:hover:scale-105 disabled:bg-foreground/12 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none disabled:hover:scale-100",
+                  )}
                 >
-                  {running ? <ListPlus /> : <ArrowUp />}
+                  {running ? <ListPlus className="size-3.5" /> : <ArrowUp className="size-3.5" />}
                 </InputGroupButton>
               )}
             </span>
           </InputGroupAddon>
         </InputGroup>
+
+        <div className="relative flex w-full min-w-0 flex-wrap items-center gap-1 px-1 pt-2 text-xs text-muted-foreground">
+          <WorktreeToggle thread={thread} />
+          <PrBadge
+            projectId={thread.projectId}
+            threadId={thread.worktree ? thread.id : undefined}
+            running={running}
+          />
+          <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
+            {footer}
+          </span>
+        </div>
       </div>
     </div>
   );

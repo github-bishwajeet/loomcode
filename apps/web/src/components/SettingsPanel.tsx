@@ -1,6 +1,6 @@
 import type { ApprovalMode, ProviderId } from "@rigcode/contracts";
 import { FolderOpen, Monitor, Moon, RotateCw, Sun } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -15,7 +15,14 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { desktop } from "../lib/desktop";
 import { displayName } from "../lib/providers";
-import { notificationsAllowed, setSetting, type Theme, useSettings } from "../lib/settings";
+import {
+  notificationsAllowed,
+  setSetting,
+  type Theme,
+  type UserMessageSide,
+  useSettings,
+} from "../lib/settings";
+import { listSpeechVoices, speakText } from "../lib/speech";
 import { SHORTCUTS } from "../lib/shortcuts";
 import { useRig } from "../store";
 import { ProviderIcon } from "./ProviderIcon";
@@ -40,6 +47,85 @@ function Row(props: { label: string; hint?: string; children: ReactNode }) {
       </div>
       <div className="shrink-0">{props.children}</div>
     </div>
+  );
+}
+
+function ReadAloudSettings() {
+  const s = useSettings();
+  const [voices, setVoices] = useState(() => listSpeechVoices());
+
+  useEffect(() => {
+    if (typeof speechSynthesis === "undefined") return;
+    const refresh = () => setVoices(listSpeechVoices());
+    refresh();
+    speechSynthesis.addEventListener("voiceschanged", refresh);
+    return () => speechSynthesis.removeEventListener("voiceschanged", refresh);
+  }, []);
+
+  const preview = () => {
+    speakText("Hi — this is how Rig will read replies aloud.", {
+      voiceURI: s.readAloudVoice,
+      rate: s.readAloudRate,
+    });
+  };
+
+  if (typeof speechSynthesis === "undefined") {
+    return (
+      <Row label="Voice" hint="Read aloud isn't available in this browser.">
+        <span className="text-xs text-muted-foreground">Unavailable</span>
+      </Row>
+    );
+  }
+
+  return (
+    <>
+      <Row
+        label="Voice"
+        hint="Prefers natural system voices. Pick Enhanced/Premium ones in macOS if you hear a robotic tone."
+      >
+        <Select
+          value={s.readAloudVoice ?? "auto"}
+          onValueChange={(v) => setSetting("readAloudVoice", v === "auto" ? null : v)}
+        >
+          <SelectTrigger size="sm" className="w-56">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">Most natural (auto)</SelectItem>
+            {voices.map((v) => (
+              <SelectItem key={v.voiceURI} value={v.voiceURI}>
+                {v.name}
+                {v.lang ? ` · ${v.lang}` : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Row>
+      <Row label="Speed" hint="A touch slower usually sounds more human.">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={String(s.readAloudRate)}
+          onValueChange={(v) => v && setSetting("readAloudRate", Number(v))}
+        >
+          <ToggleGroupItem value="0.9" className="px-3">
+            Slow
+          </ToggleGroupItem>
+          <ToggleGroupItem value="0.96" className="px-3">
+            Natural
+          </ToggleGroupItem>
+          <ToggleGroupItem value="1.05" className="px-3">
+            Fast
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </Row>
+      <Row label="Preview">
+        <Button variant="outline" size="sm" onClick={preview}>
+          Play sample
+        </Button>
+      </Row>
+    </>
   );
 }
 
@@ -122,6 +208,26 @@ export function SettingsPanel() {
               </ToggleGroupItem>
             </ToggleGroup>
           </Row>
+          <Row label="Your messages" hint="Where your chat bubbles sit in a thread.">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={s.userMessageSide}
+              onValueChange={(v) => v && setSetting("userMessageSide", v as UserMessageSide)}
+            >
+              <ToggleGroupItem value="left" className="px-3">
+                Left
+              </ToggleGroupItem>
+              <ToggleGroupItem value="right" className="px-3">
+                Right
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </Row>
+        </Section>
+
+        <Section title="Read aloud">
+          <ReadAloudSettings />
         </Section>
 
         <Section title="Notifications">
@@ -160,7 +266,10 @@ export function SettingsPanel() {
         </Section>
 
         <Section title="About">
-          <Row label={`Rig ${server?.version ?? ""}`} hint="Updates download on their own.">
+          <Row
+            label={`Rig Beta${server?.version ? ` ${server.version}` : ""}`}
+            hint="Beta build — updates download on their own."
+          >
             {desktop?.updates && (
               <Button
                 variant="outline"

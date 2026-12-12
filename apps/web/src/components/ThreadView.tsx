@@ -1,6 +1,7 @@
 import {
   type ApprovalOption,
   DEFAULT_APPROVAL_OPTIONS,
+  type ProviderStatus,
   type Thread,
   type ThreadEvent,
 } from "@rigcode/contracts";
@@ -8,13 +9,14 @@ import {
   Brain,
   Check,
   ChevronRight,
-  ChevronsUpDown,
   CircleAlert,
+  Copy,
   GitBranch,
   Info,
   ShieldAlert,
-  ShieldCheck,
   SquareTerminal,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -23,35 +25,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSettings } from "@/lib/settings";
+import { speakText } from "@/lib/speech";
+import { thinkingWord } from "@/lib/thinking-words";
 import { cn } from "@/lib/utils";
-import { loadThread, run } from "../lib/connection";
-import { displayName, rememberProvider } from "../lib/providers";
-import { set, useRig } from "../store";
+import { loadThread, request, run } from "../lib/connection";
+import { set, showToast, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
-import { PrBadge } from "./GitHubSection";
+import { IconButton } from "./IconButton";
 import { Markdown } from "./Markdown";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { TerminalPanel } from "./TerminalPanel";
+import { AgentModelPicker, Hint } from "./ThreadControls";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
@@ -65,16 +53,6 @@ function useAgentName(thread: Thread) {
   const name = useRig((s) => s.providers.find((p) => p.id === thread.provider)?.name);
   if (thread.provider === "claude") return "Claude";
   return name?.replace(/ \(simulated\)$/, "") ?? thread.provider;
-}
-
-/** Wraps a control in a tooltip. Disabled buttons need a span around them for it to show. */
-function Hint({ text, children }: { text: string; children: React.ReactElement }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent className="max-w-72">{text}</TooltipContent>
-    </Tooltip>
-  );
 }
 
 export function ThreadView({ thread }: { thread: Thread }) {
@@ -177,73 +155,42 @@ export function ThreadView({ thread }: { thread: Thread }) {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* Controls wrap onto a second line when the window (or Changes panel) leaves too little room. */}
-        <header className="titlebar flex min-h-[52px] flex-wrap items-center justify-end gap-x-2 gap-y-2 border-b px-5 py-2">
-          <div className="min-w-48 flex-1 basis-48">
-            {renaming ? (
-              <RenameInput
-                thread={thread}
-                onDone={() => setRenaming(false)}
-                className="h-7 w-full text-sm font-medium"
-              />
-            ) : (
-              <button
-                type="button"
-                title="Click to rename"
-                onClick={() => setRenaming(true)}
-                className="block max-w-full truncate rounded text-left text-sm font-medium outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {thread.title}
-              </button>
-            )}
-            <div
-              className="truncate font-mono text-2xs text-muted-foreground"
-              title={thread.worktree?.path ?? cwd}
-            >
-              {thread.worktree?.path ?? cwd}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="titlebar pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-background after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-gradient-to-b after:from-background after:via-background/45 after:to-transparent after:content-['']">
+          <div className="pointer-events-auto flex h-full items-center gap-2 px-5">
+            <div className="flex min-w-0 flex-1 items-center gap-1 text-xs">
+              {project && (
+                <>
+                  <span className="truncate text-foreground/55" title={project.path}>
+                    {project.name}
+                  </span>
+                  <span className="shrink-0 text-muted-foreground/45" aria-hidden>
+                    /
+                  </span>
+                </>
+              )}
+              {renaming ? (
+                <RenameInput
+                  thread={thread}
+                  onDone={() => setRenaming(false)}
+                  className="h-6 min-w-0 flex-1 text-xs font-medium text-foreground/70"
+                />
+              ) : (
+                <button
+                  type="button"
+                  title="Click to rename"
+                  onClick={() => setRenaming(true)}
+                  className="min-w-0 truncate rounded-sm text-left font-medium text-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+                >
+                  {thread.title}
+                </button>
+              )}
             </div>
           </div>
-          <WorktreeToggle thread={thread} />
-          <AgentPicker thread={thread} />
-          <ModelPicker thread={thread} />
-          <ModeToggle thread={thread} agent={agent} />
-          <PrBadge
-            projectId={thread.projectId}
-            threadId={thread.worktree ? thread.id : undefined}
-            running={running}
-          />
-          <Hint text="A shell in this thread's folder (⌘J)">
-            <Button
-              variant="outline"
-              size="sm"
-              aria-pressed={showTerminal}
-              onClick={toggleTerminal}
-              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-            >
-              <SquareTerminal /> Terminal
-            </Button>
-          </Hint>
-          <Hint text="Show changed files and commit">
-            <Button
-              variant="outline"
-              size="sm"
-              aria-pressed={showChanges}
-              onClick={toggleChanges}
-              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-            >
-              <GitBranch /> Changes
-              {changeCount ? (
-                <Badge variant="secondary" className="h-4 min-w-4 px-1 text-3xs">
-                  {changeCount}
-                </Badge>
-              ) : null}
-            </Button>
-          </Hint>
         </header>
 
         {thread.archivedAt && (
-          <div className="flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 text-2xs text-muted-foreground">
+          <div className="relative z-20 flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 pt-12 text-2xs text-muted-foreground">
             This thread is archived. Sending a message brings it back.
             <Button
               variant="outline"
@@ -262,12 +209,22 @@ export function ThreadView({ thread }: { thread: Thread }) {
             const el = e.currentTarget;
             pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           }}
-          className="flex-1 overflow-y-auto"
+          className={cn(
+            "flex-1 overflow-y-auto",
+            !thread.archivedAt && "pt-12",
+            events.length === 0 && !running && "flex flex-col",
+          )}
         >
-          <div ref={content} className="mx-auto max-w-[46rem] space-y-4 px-5 py-6 text-sm">
+          <div
+            ref={content}
+            className={cn(
+              "mx-auto max-w-[46rem] space-y-4 px-5 py-6 text-sm",
+              events.length === 0 && !running && "my-auto w-full",
+            )}
+          >
             {events.length === 0 && !running && (
-              <div className="flex flex-col items-center gap-3 pt-20 text-center">
-                <ProviderIcon id={thread.provider} size={28} className="opacity-90" />
+              <div className="flex flex-col items-center gap-3 text-center">
+                <AgentModelPicker thread={thread} events={events} variant="hero" />
                 <p className="text-muted-foreground">
                   Ask {agent} to do something in {project?.name}.
                 </p>
@@ -305,7 +262,44 @@ export function ThreadView({ thread }: { thread: Thread }) {
           </div>
         </div>
 
-        <Composer thread={thread} agent={agent} events={events} />
+        <Composer
+          thread={thread}
+          agent={agent}
+          events={events}
+          footer={
+            <>
+              <Hint text="A shell in this thread's folder (⌘J)">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={showTerminal}
+                  onClick={toggleTerminal}
+                  className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                >
+                  <SquareTerminal className="size-3.5" />
+                  <span className="hidden sm:inline">Terminal</span>
+                </Button>
+              </Hint>
+              <Hint text="Show changed files and commit">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={showChanges}
+                  onClick={toggleChanges}
+                  className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                >
+                  <GitBranch className="size-3.5" />
+                  <span className="hidden sm:inline">Changes</span>
+                  {changeCount ? (
+                    <Badge variant="secondary" className="h-4 min-w-4 px-1 text-3xs">
+                      {changeCount}
+                    </Badge>
+                  ) : null}
+                </Button>
+              </Hint>
+            </>
+          }
+        />
         {showTerminal && (
           <TerminalPanel
             projectId={thread.projectId}
@@ -385,7 +379,9 @@ function LiveReply({ threadId }: { threadId: string }) {
 
 /**
  * What the agent is doing while nothing is streaming: its live thinking when the provider shares
- * it, otherwise "<agent> is thinking". Hidden while a tool runs, since its card shows that.
+ * it, otherwise a cycling status verb. After 1 minute, swaps to "taking longer than normal".
+ * After 2 minutes, re-checks the Rig connection and that provider's readiness. Hidden while a
+ * tool runs, since its card shows that.
  */
 function Activity(props: {
   thread: Thread;
@@ -395,28 +391,113 @@ function Activity(props: {
 }) {
   const { thread, agent, events, results } = props;
   const thinking = useRig((s) => s.thinking[thread.id] ?? "");
+  const connStatus = useRig((s) => s.status);
   const last = events[events.length - 1];
   const since = useMemo(() => {
     for (let i = events.length - 1; i >= 0; i--)
       if (events[i]?.type === "user.message") return events[i]?.createdAt ?? Date.now();
     return Date.now();
   }, [events]);
+  /** True when the agent hasn't produced any reply/tool/reasoning since the last user message. */
+  const noAgentOutput = useMemo(() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (!e) continue;
+      if (e.type === "user.message") return true;
+      if (
+        e.type === "assistant.text" ||
+        e.type === "tool.call" ||
+        e.type === "reasoning.text" ||
+        e.type === "session.init"
+      )
+        return false;
+    }
+    return true;
+  }, [events]);
   const [now, setNow] = useState(Date.now);
+  const [healthChecking, setHealthChecking] = useState(false);
+  const [healthIssue, setHealthIssue] = useState<string | null>(null);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
+  const seconds = Math.max(0, Math.round((now - since) / 1000));
+  const overdue = seconds >= 120;
+  useEffect(() => {
+    if (!overdue) {
+      setHealthChecking(false);
+      setHealthIssue(null);
+      return;
+    }
+    let cancelled = false;
+    const check = async () => {
+      setHealthChecking(true);
+      if (connStatus !== "connected") {
+        if (!cancelled) {
+          setHealthIssue("Connection lost — reconnecting…");
+          setHealthChecking(false);
+        }
+        return;
+      }
+      try {
+        const providers = await request<ProviderStatus[]>({
+          type: "providers.list",
+          refresh: true,
+        });
+        if (cancelled) return;
+        const p = providers.find((x) => x.id === thread.provider);
+        if (!p?.ready) {
+          setHealthIssue(p?.detail ?? `${agent} isn't ready right now`);
+        } else if (noAgentOutput && !thinking.trim()) {
+          setHealthIssue(
+            `${agent} hasn't responded yet — Stop and try again if it looks stuck`,
+          );
+        } else {
+          setHealthIssue(null);
+        }
+      } catch {
+        if (!cancelled) setHealthIssue("Couldn't reach the Rig server");
+      } finally {
+        if (!cancelled) setHealthChecking(false);
+      }
+    };
+    void check();
+    const t = setInterval(() => void check(), 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [overdue, thread.provider, agent, connStatus, noAgentOutput, thinking]);
   if (last?.type === "tool.call" && !results.has(last.toolUseId)) return null;
   if (last?.type === "approval.requested") return null;
-  const seconds = Math.max(0, Math.round((now - since) / 1000));
   const tail = thinking.trim().split("\n").filter(Boolean).slice(-3).join("\n");
+  const liveIssue =
+    overdue && connStatus !== "connected" ? "Connection lost — reconnecting…" : healthIssue;
+  const word = thinkingWord(seconds);
+  const label = tail
+    ? "Thinking"
+    : seconds >= 60
+      ? "Taking longer than normal"
+      : word.charAt(0).toUpperCase() + word.slice(1);
   return (
     <div className="space-y-1.5 text-muted-foreground">
-      <div className="flex items-center gap-2 text-xs">
-        <ProviderIcon id={thread.provider} size={14} className="rig-pulse" />
-        <span className="rig-shimmer">{tail ? "Thinking" : `${agent} is thinking`}</span>
-        {seconds >= 2 && <span className="text-muted-foreground/60 tabular-nums">{seconds}s</span>}
+      <div className="flex flex-nowrap items-center gap-1.5 text-xs whitespace-nowrap">
+        <ProviderIcon id={thread.provider} size={14} className="rig-pulse shrink-0" />
+        <span className="rig-shimmer">{label}</span>
+        {seconds >= 2 && (
+          <span className="tabular-nums text-muted-foreground/60">· {formatElapsed(seconds)}</span>
+        )}
       </div>
+      {overdue && (healthChecking || liveIssue) && (
+        <div
+          className={cn(
+            "text-2xs",
+            liveIssue ? "text-amber-300/90" : "text-muted-foreground/70",
+          )}
+        >
+          {liveIssue ?? "Checking connection…"}
+        </div>
+      )}
       {tail && (
         <div className="line-clamp-3 border-l pl-3 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground/80">
           {tail}
@@ -426,11 +507,117 @@ function Activity(props: {
   );
 }
 
-function formatDone(durationMs?: number, costUsd?: number) {
-  let s = "Done";
-  if (durationMs) s += ` · ${(durationMs / 1000).toFixed(1)}s`;
+/** Live elapsed time: "12s", "2m 32s", "1h 5m". */
+function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h > 0) return s > 0 ? `${h}h ${m}m ${s}s` : m > 0 ? `${h}h ${m}m` : `${h}h`;
+  return s > 0 ? `${m}m ${s}s` : `${m}m`;
+}
+
+/** Turn duration for the completion line: "7.7s", "45s", "2m 5s". */
+function formatCompletedIn(durationMs: number): string {
+  const sec = durationMs / 1000;
+  if (sec < 60) return `${sec < 10 ? sec.toFixed(1) : Math.round(sec)}s`;
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return s > 0 ? `${m}m ${s}s` : `${m}m`;
+}
+
+function formatDone(durationMs?: number, costUsd?: number, tokens?: number) {
+  let s = durationMs ? `Completed in ${formatCompletedIn(durationMs)}` : "Completed";
+  if (tokens) s += ` · ${tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tok`;
   if (costUsd) s += ` · $${costUsd.toFixed(3)}`;
   return s;
+}
+
+/** Plain text for speech / clipboard from markdown-ish assistant replies. */
+function plainAssistantText(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*]\([^)]+\)/g, " ")
+    .replace(/\[([^\]]+)]\([^)]+\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[*_~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function AssistantMessage({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const [reading, setReading] = useState(false);
+  const voiceURI = useSettings((s) => s.readAloudVoice);
+  const rate = useSettings((s) => s.readAloudRate);
+  const stopRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopRef.current?.();
+      stopRef.current = null;
+    };
+  }, []);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      showToast("Couldn't copy.");
+    }
+  };
+
+  const toggleRead = () => {
+    if (typeof speechSynthesis === "undefined") {
+      showToast("Read aloud isn't available here.");
+      return;
+    }
+    if (reading) {
+      stopRef.current?.();
+      stopRef.current = null;
+      setReading(false);
+      return;
+    }
+    const spoken = plainAssistantText(text);
+    if (!spoken) return;
+    setReading(true);
+    stopRef.current = speakText(spoken, {
+      voiceURI,
+      rate,
+      onDone: () => {
+        stopRef.current = null;
+        setReading(false);
+      },
+    });
+  };
+
+  return (
+    <div>
+      <Markdown text={text} />
+      <div className="mt-1 flex items-center gap-0.5 opacity-50 hover:opacity-80">
+        <IconButton
+          label={copied ? "Copied" : "Copy"}
+          size="icon-xs"
+          onClick={() => void copy()}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+        </IconButton>
+        <IconButton
+          label={reading ? "Stop reading" : "Read aloud"}
+          size="icon-xs"
+          onClick={toggleRead}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          {reading ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+        </IconButton>
+      </div>
+    </div>
+  );
 }
 
 const EventItem = memo(function EventItem(props: {
@@ -441,13 +628,25 @@ const EventItem = memo(function EventItem(props: {
   agent: string;
 }) {
   const { event: e, resolved, running, threadId, agent } = props;
+  const userSide = useSettings((s) => s.userMessageSide);
   switch (e.type) {
-    case "user.message":
+    case "user.message": {
+      const right = userSide === "right";
       return (
-        <div className="flex justify-end">
-          <div className="flex max-w-[85%] flex-col items-end gap-1.5">
+        <div className={cn("flex", right ? "justify-end" : "justify-start")}>
+          <div
+            className={cn(
+              "flex max-w-[85%] flex-col gap-1.5",
+              right ? "items-end" : "items-start",
+            )}
+          >
             {e.images?.length ? (
-              <div className="flex flex-wrap justify-end gap-1.5">
+              <div
+                className={cn(
+                  "flex flex-wrap gap-1.5",
+                  right ? "justify-end" : "justify-start",
+                )}
+              >
                 {e.images.map((img) => (
                   <a
                     key={img.id}
@@ -473,12 +672,9 @@ const EventItem = memo(function EventItem(props: {
           </div>
         </div>
       );
+    }
     case "assistant.text":
-      return (
-        <div>
-          <Markdown text={e.text} />
-        </div>
-      );
+      return <AssistantMessage text={e.text} />;
     case "tool.call": // shown by <ToolGroup>
       return null;
     case "approval.requested": {
@@ -534,7 +730,7 @@ const EventItem = memo(function EventItem(props: {
       if (e.outcome === "success")
         return (
           <div className="text-2xs text-muted-foreground/70 tabular-nums">
-            {formatDone(e.durationMs, e.costUsd)}
+            {formatDone(e.durationMs, e.costUsd, e.tokens)}
           </div>
         );
       if (e.outcome === "error")
@@ -610,191 +806,5 @@ function ApprovalCard({
         ))}
       </CardFooter>
     </Card>
-  );
-}
-
-/** Opt-in isolated Git worktree, only before the first message; afterwards shows the branch. */
-function WorktreeToggle({ thread }: { thread: Thread }) {
-  const [busy, setBusy] = useState(false);
-  const canChange = thread.lastSeq === 0 && thread.status !== "running";
-  const toggle = async (enabled: boolean) => {
-    setBusy(true);
-    await run({ type: "thread.setWorktree", threadId: thread.id, enabled });
-    setBusy(false);
-  };
-  if (thread.worktree) {
-    const where = `Works in its own checkout: ${thread.worktree.path}${thread.worktree.baseBranch ? ` (from ${thread.worktree.baseBranch})` : ""}`;
-    return (
-      <Hint text={canChange ? `${where}. Click to work in the project folder instead.` : where}>
-        <span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!canChange || busy}
-            onClick={() => void toggle(false)}
-            className="max-w-52 border-violet-500/40 bg-violet-500/10 font-mono text-violet-200 disabled:opacity-100 dark:bg-violet-500/10"
-          >
-            {busy ? <Spinner /> : <GitBranch />}
-            <span className="truncate">{thread.worktree.branch}</span>
-          </Button>
-        </span>
-      </Hint>
-    );
-  }
-  if (!canChange) return null;
-  return (
-    <Hint text="Give this thread its own Git worktree and branch, so its changes don't touch your project folder or other threads">
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={busy}
-        onClick={() => void toggle(true)}
-        className="border-dashed text-muted-foreground"
-      >
-        {busy ? <Spinner /> : <GitBranch />} Worktree
-      </Button>
-    </Hint>
-  );
-}
-
-/** The agent, changeable until the first message. */
-function AgentPicker({ thread }: { thread: Thread }) {
-  const providers = useRig((s) => s.providers);
-  const status = providers.find((p) => p.id === thread.provider);
-  const canSwitch = thread.lastSeq === 0 && thread.status !== "running";
-
-  if (!canSwitch)
-    return (
-      <Hint text="The agent can't change after the conversation starts">
-        <span className="flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium">
-          <ProviderIcon id={thread.provider} size={14} />
-          {displayName(status, thread.provider)}
-        </span>
-      </Hint>
-    );
-
-  const options = providers.filter((p) => p.supported);
-  return (
-    <Select
-      value={thread.provider}
-      onValueChange={async (value) => {
-        const provider = value as Thread["provider"];
-        const t = await run<Thread>({ type: "thread.setProvider", threadId: thread.id, provider });
-        if (t) rememberProvider(provider);
-      }}
-    >
-      <SelectTrigger size="sm" aria-label="Agent" className="text-xs font-medium">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent position="popper" align="end">
-        {(options.length ? options : status ? [status] : []).map((p) => (
-          <SelectItem key={p.id} value={p.id} disabled={!p.ready && p.id !== thread.provider}>
-            <ProviderIcon id={p.id} size={14} />
-            {displayName(p, p.id)}
-            {!p.ready && <span className="text-xs text-muted-foreground">needs setup</span>}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-/** Model for the thread: pick a suggestion or type any model id. Changeable while idle. */
-function ModelPicker({ thread }: { thread: Thread }) {
-  const models = useRig((s) => s.providers.find((p) => p.id === thread.provider)?.models);
-  const running = thread.status === "running";
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-
-  const choose = (model: string | null) => {
-    setOpen(false);
-    setQuery("");
-    if (model !== thread.model) void run({ type: "thread.setModel", threadId: thread.id, model });
-  };
-  const list = models ?? [];
-  const current = list.find((m) => m.id === thread.model);
-  const typed = query.trim();
-  const custom = typed && !list.some((m) => m.id === typed);
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={running}
-          aria-label="Model"
-          className="max-w-44 justify-between font-normal"
-        >
-          <span className={cn("truncate", !thread.model && "text-muted-foreground")}>
-            {current?.label ?? thread.model ?? "Default model"}
-          </span>
-          <ChevronsUpDown className="text-muted-foreground" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 p-0">
-        <Command>
-          <CommandInput
-            placeholder="Search or type a model id"
-            value={query}
-            onValueChange={setQuery}
-          />
-          <CommandList>
-            <CommandEmpty>No suggestions for this agent.</CommandEmpty>
-            {custom && (
-              <CommandGroup>
-                <CommandItem value={`custom:${typed}`} onSelect={() => choose(typed)}>
-                  Use <span className="font-mono">{typed}</span>
-                </CommandItem>
-              </CommandGroup>
-            )}
-            <CommandGroup heading="Models">
-              <CommandItem value="default model" onSelect={() => choose(null)}>
-                Default model
-                {!thread.model && <Check className="ml-auto" />}
-              </CommandItem>
-              {list.map((m) => (
-                <CommandItem key={m.id} value={`${m.label} ${m.id}`} onSelect={() => choose(m.id)}>
-                  <span className="truncate">{m.label}</span>
-                  <span className="truncate font-mono text-xs text-muted-foreground">{m.id}</span>
-                  {thread.model === m.id && <Check className="ml-auto" />}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function ModeToggle({ thread, agent }: { thread: Thread; agent: string }) {
-  const auto = thread.mode === "auto";
-  // Agents that can't ask per action (Cursor) run either read-only or fully automatic.
-  const perTool =
-    useRig((s) => s.providers.find((p) => p.id === thread.provider)?.capabilities.approvals) !==
-    "none";
-  return (
-    <Hint
-      text={
-        auto
-          ? `${agent} runs edits and commands without asking. Click to ask first.`
-          : perTool
-            ? `${agent} asks before editing files or running commands. Click to auto-approve.`
-            : `${agent} can read your project but not change it. Click to auto-approve.`
-      }
-    >
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() =>
-          run({ type: "thread.setMode", threadId: thread.id, mode: auto ? "ask" : "auto" })
-        }
-        className={cn(auto && "border-amber-500/50 text-amber-300 hover:text-amber-200")}
-      >
-        {auto ? <ShieldAlert /> : <ShieldCheck />}
-        {auto ? "Auto-approve" : perTool ? "Ask first" : "Read-only"}
-      </Button>
-    </Hint>
   );
 }

@@ -151,6 +151,7 @@ function AgentStep({ p }: { p: ProviderStatus }) {
       badge={<ProviderIcon id={p.id} size={16} />}
       detail={detail}
       fix={p.ready ? null : p.fix}
+      providerId={p.id}
       guide={p.ready ? undefined : INSTALL_GUIDES[p.id]}
       guideLabel={p.installed ? "Setup guide" : "Install guide"}
     />
@@ -163,6 +164,7 @@ function Step({
   badge,
   detail,
   fix,
+  providerId,
   guide,
   guideLabel = "Install guide",
   note,
@@ -172,6 +174,7 @@ function Step({
   badge?: React.ReactNode;
   detail: string;
   fix: string | null;
+  providerId?: ProviderId;
   guide?: string;
   guideLabel?: string;
   note?: string;
@@ -202,7 +205,7 @@ function Step({
       </div>
       {fix && (
         <div className="mt-1.5 space-y-1 pl-6">
-          <FixCommand text={fix} />
+          <FixCommand text={fix} providerId={providerId} />
           {note && <p className="text-xs text-muted-foreground">{note}</p>}
         </div>
       )}

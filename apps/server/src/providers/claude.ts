@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   type PermissionUpdate,
@@ -8,6 +9,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { findBinary, runQuick } from "../agents/detect.js";
+import { jwtExpiredAt } from "./auth.js";
 import type { Detection, ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
 
 const MAX_RESULT_CHARS = 20_000;
@@ -225,7 +227,21 @@ export function* translate(
       }
       return;
     }
-    case "result":
+    case "result": {
+      // modelUsage is session-cumulative (preferred); usage is main-loop / per-turn.
+      let tokens = 0;
+      const raw = m as SDKMessage & {
+        modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number }>;
+        model_usage?: Record<string, { inputTokens?: number; outputTokens?: number }>;
+      };
+      const models = raw.modelUsage ?? raw.model_usage;
+      if (models) {
+        for (const u of Object.values(models)) {
+          tokens += (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+        }
+      } else if (m.usage) {
+        tokens = (m.usage.input_tokens ?? 0) + (m.usage.output_tokens ?? 0);
+      }
       yield {
         kind: "event",
         body: {
@@ -233,10 +249,12 @@ export function* translate(
           outcome: m.subtype === "success" && !m.is_error ? "success" : "error",
           message: m.subtype === "success" ? undefined : m.subtype.replaceAll("_", " "),
           costUsd: m.total_cost_usd,
+          ...(tokens > 0 ? { tokens } : {}),
           durationMs: m.duration_ms,
         },
       };
       return;
+    }
   }
 }
 
@@ -283,6 +301,174 @@ const THIRD_PARTY_ENV = [
   "CLAUDE_CODE_USE_FOUNDRY",
 ];
 
+const BEDROCK_KEY_FIX =
+  "Generate a new Amazon Bedrock API key and set AWS_BEARER_TOKEN_BEDROCK in ~/.claude/settings.json";
+
+const BEDROCK_TOKEN_UPDATE = {
+  label: "Bedrock API key",
+  envKey: "AWS_BEARER_TOKEN_BEDROCK",
+} as const;
+
+type ClaudeAuthStatus = {
+  loggedIn?: boolean;
+  authMethod?: string;
+  apiProvider?: string;
+  loginExpiresAt?: string | null;
+};
+
+function claudeSettingsPath(): string {
+  return join(homedir(), ".claude", "settings.json");
+}
+
+/** Env from process + ~/.claude/settings.json (Claude Code stores Bedrock keys there). */
+function claudeSettingsEnv(): Record<string, string> {
+  try {
+    const raw = readFileSync(claudeSettingsPath(), "utf8");
+    const env = (JSON.parse(raw) as { env?: Record<string, unknown> }).env ?? {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(env)) if (typeof v === "string") out[k] = v;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function readClaudeSettingsFile(): Record<string, unknown> {
+  try {
+    return JSON.parse(readFileSync(claudeSettingsPath(), "utf8")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function writeClaudeSettingsEnv(env: Record<string, unknown>): void {
+  const path = claudeSettingsPath();
+  mkdirSync(dirname(path), { recursive: true });
+  const data = readClaudeSettingsFile();
+  data.env = env;
+  writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+}
+
+/**
+ * Writes `key` into `~/.claude/settings.json` → `env`. Refuses when the same key is set in the
+ * process environment (that would keep winning over the file).
+ */
+export function updateClaudeSettingsEnv(key: string, value: string): void {
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error("Token can't be empty.");
+  if (process.env[key]?.trim())
+    throw new Error(
+      `${key} is set in the environment, which overrides ~/.claude/settings.json. Unset it there first, then try again.`,
+    );
+  const data = readClaudeSettingsFile();
+  const prev =
+    data.env && typeof data.env === "object" && !Array.isArray(data.env)
+      ? { ...(data.env as Record<string, unknown>) }
+      : {};
+  prev[key] = trimmed;
+  writeClaudeSettingsEnv(prev);
+}
+
+/**
+ * Probes a Bedrock bearer token, then writes it to Claude settings only if auth succeeds.
+ */
+export async function updateClaudeBedrockToken(token: string): Promise<void> {
+  const trimmed = token.trim();
+  if (!trimmed) throw new Error("Token can't be empty.");
+  const settings = claudeSettingsEnv();
+  const region = claudeEnv(settings, "AWS_REGION") || "us-east-1";
+  const model =
+    claudeEnv(settings, "ANTHROPIC_DEFAULT_HAIKU_MODEL") ||
+    "anthropic.claude-3-haiku-20240307-v1:0";
+  const probe = await probeBedrockBearer(trimmed, region, model);
+  if (probe === "expired")
+    throw new Error("That Bedrock API key is invalid or expired. Generate a new one and try again.");
+  if (probe === "unknown")
+    throw new Error("Couldn't verify this key — check the network and try again.");
+  updateClaudeSettingsEnv("AWS_BEARER_TOKEN_BEDROCK", trimmed);
+}
+
+/** Reads `key` from `~/.claude/settings.json` → `env` (not process env). */
+export function readClaudeSettingsEnv(key: string): string | null {
+  const data = readClaudeSettingsFile();
+  const env =
+    data.env && typeof data.env === "object" && !Array.isArray(data.env)
+      ? (data.env as Record<string, unknown>)
+      : {};
+  const v = env[key];
+  return typeof v === "string" && v.trim() ? v : null;
+}
+
+/** Removes `key` from `~/.claude/settings.json` → `env`. */
+export function clearClaudeSettingsEnv(key: string): void {
+  if (process.env[key]?.trim())
+    throw new Error(
+      `${key} is set in the environment, which overrides ~/.claude/settings.json. Unset it there first, then try again.`,
+    );
+  const data = readClaudeSettingsFile();
+  const prev =
+    data.env && typeof data.env === "object" && !Array.isArray(data.env)
+      ? { ...(data.env as Record<string, unknown>) }
+      : {};
+  if (!(key in prev)) throw new Error(`No ${key} in ~/.claude/settings.json.`);
+  delete prev[key];
+  writeClaudeSettingsEnv(prev);
+}
+
+function claudeEnv(settings: Record<string, string>, key: string): string | undefined {
+  const fromProc = process.env[key];
+  if (fromProc) return fromProc;
+  return settings[key];
+}
+
+function isOn(v: string | undefined): boolean {
+  return v === "1" || v === "true";
+}
+
+function loginExpiresPast(expiresAt: string | null | undefined, nowMs = Date.now()): boolean {
+  if (!expiresAt) return false;
+  const t = Date.parse(expiresAt);
+  return Number.isFinite(t) && t <= nowMs;
+}
+
+/**
+ * Checks a Bedrock bearer token without printing it: JWT `exp` first, then a short invoke.
+ * `claude auth status` stays `loggedIn: true` after short-term Bedrock keys expire.
+ */
+async function probeBedrockBearer(
+  token: string,
+  region: string,
+  model: string,
+): Promise<"ok" | "expired" | "unknown"> {
+  const jwt = jwtExpiredAt(token);
+  if (jwt === true) return "expired";
+  try {
+    const res = await fetch(
+      `https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(model)}/invoke`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          anthropic_version: "bedrock-2023-05-31",
+          max_tokens: 1,
+          messages: [{ role: "user", content: "ping" }],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    if (res.status === 401 || res.status === 403) return "expired";
+    // Auth accepted; model/body errors still mean the key works.
+    if (res.ok || res.status === 400 || res.status === 404 || res.status === 424) return "ok";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function detectClaude(): Promise<Detection> {
   const base = { ok: true, installed: true, version: null, fix: null };
   const managed = managedClaudeBinary();
@@ -297,7 +483,9 @@ export async function detectClaude(): Promise<Detection> {
     };
   if (process.env.ANTHROPIC_API_KEY)
     return { ...base, signedIn: true, detail: "ANTHROPIC_API_KEY is set" };
-  const viaEnv = THIRD_PARTY_ENV.find((k) => process.env[k] === "1" || process.env[k] === "true");
+
+  const settings = claudeSettingsEnv();
+  const viaEnv = THIRD_PARTY_ENV.find((k) => isOn(claudeEnv(settings, k)));
   const onPath = findBinary(["claude"]);
   const bin = onPath ?? claudeExecutable();
   // Without a `claude` on PATH, sign in with the copy bundled inside Rig.
@@ -311,34 +499,121 @@ export async function detectClaude(): Promise<Detection> {
         : "Could not check sign-in. Sign in with the command below, or set ANTHROPIC_API_KEY.",
       fix: viaEnv ? null : "claude auth login",
     };
+
   const r = await runQuick(bin, ["auth", "status"], 15_000);
+  const combined = `${r.stdout}\n${r.stderr}`;
+  let status: ClaudeAuthStatus | null = null;
   try {
-    const s = JSON.parse(r.stdout) as {
-      loggedIn?: boolean;
-      authMethod?: string;
-      apiProvider?: string;
-    };
-    if (s.loggedIn)
-      return {
-        ...base,
-        signedIn: true,
-        detail: `Signed in (${s.apiProvider ?? s.authMethod ?? "claude"})`,
-      };
-    if (viaEnv) return { ...base, signedIn: true, detail: `${viaEnv} is set` };
+    status = JSON.parse(r.stdout) as ClaudeAuthStatus;
+  } catch {
+    status = null;
+  }
+
+  if (status && loginExpiresPast(status.loginExpiresAt))
     return {
       ...base,
       ok: false,
       signedIn: false,
-      detail: "Not signed in",
+      detail: "Login expired — sign in again",
       fix: signIn,
     };
-  } catch {
+
+  const bedrock =
+    status?.apiProvider === "bedrock" ||
+    isOn(claudeEnv(settings, "CLAUDE_CODE_USE_BEDROCK")) ||
+    Boolean(claudeEnv(settings, "AWS_BEARER_TOKEN_BEDROCK"));
+
+  if (bedrock) {
+    const token = claudeEnv(settings, "AWS_BEARER_TOKEN_BEDROCK");
+    const region = claudeEnv(settings, "AWS_REGION") || "us-east-1";
+    const model =
+      claudeEnv(settings, "ANTHROPIC_DEFAULT_HAIKU_MODEL") ||
+      "anthropic.claude-3-haiku-20240307-v1:0";
+    // Bearer keys live in settings (or the env); Manage can refresh them when not env-only.
+    const tokenUpdate = process.env.AWS_BEARER_TOKEN_BEDROCK?.trim()
+      ? null
+      : BEDROCK_TOKEN_UPDATE;
+    if (token) {
+      const probe = await probeBedrockBearer(token, region, model);
+      if (probe === "expired")
+        return {
+          ...base,
+          ok: false,
+          signedIn: false,
+          detail: "Bedrock API key expired",
+          fix: BEDROCK_KEY_FIX,
+          tokenUpdate,
+        };
+      if (probe === "ok")
+        return {
+          ...base,
+          signedIn: true,
+          detail: "Signed in (bedrock)",
+          tokenUpdate,
+        };
+      // Network blip: don't claim Ready for an expiring bearer key we couldn't check.
+      return {
+        ...base,
+        ok: false,
+        signedIn: null,
+        detail: "Could not verify Bedrock API key — check the network, or regenerate it",
+        fix: BEDROCK_KEY_FIX,
+        tokenUpdate,
+      };
+    }
+    // Bedrock via the AWS credential chain (no bearer token in settings).
+    if (status?.loggedIn)
+      return {
+        ...base,
+        signedIn: true,
+        detail: "Signed in (bedrock)",
+        // Still offer Manage so they can switch to a bearer key if they want.
+        tokenUpdate,
+      };
+    return {
+      ...base,
+      ok: false,
+      signedIn: false,
+      detail: "Bedrock is enabled but no API key is set",
+      fix: BEDROCK_KEY_FIX,
+      tokenUpdate,
+    };
+  }
+
+  if (status?.loggedIn)
+    return {
+      ...base,
+      signedIn: true,
+      detail: `Signed in (${status.apiProvider ?? status.authMethod ?? "claude"})`,
+    };
+
+  if (viaEnv && !bedrock) return { ...base, signedIn: true, detail: `${viaEnv} is set` };
+
+  if (!status) {
+    if (/expired|invalid.?token|not.?logged|unauthori[sz]ed/i.test(combined))
+      return {
+        ...base,
+        ok: false,
+        signedIn: false,
+        detail: "Login expired — sign in again",
+        fix: signIn,
+      };
     return {
       ...base,
       signedIn: viaEnv ? true : null,
       detail: viaEnv ? `${viaEnv} is set` : "Could not read `claude auth status` output",
     };
   }
+
+  return {
+    ...base,
+    ok: false,
+    signedIn: false,
+    detail: /expired|invalid.?token/i.test(combined)
+      ? "Login expired — sign in again"
+      : "Not signed in",
+    fix: signIn,
+  };
 }
 
 export const claudeProvider: ProviderAdapter = {
@@ -348,9 +623,9 @@ export const claudeProvider: ProviderAdapter = {
   detect: detectClaude,
   // Aliases resolve to the latest model of each family, also on Bedrock and Vertex.
   listModels: async () => [
-    { id: "opus", label: "Opus (latest)" },
-    { id: "sonnet", label: "Sonnet (latest)" },
-    { id: "haiku", label: "Haiku (latest)" },
+    { id: "opus", label: "Opus" },
+    { id: "sonnet", label: "Sonnet" },
+    { id: "haiku", label: "Haiku" },
   ],
   async *runTurn(input: TurnInput) {
     const abortController = new AbortController();
@@ -402,7 +677,17 @@ export const claudeProvider: ProviderAdapter = {
       if (input.signal.aborted) return; // orchestrator records the interruption
       const detail = stderr.join("").trim().split("\n").slice(-5).join("\n");
       const message = err instanceof Error ? err.message : String(err);
-      throw new Error(detail ? `${message}\n${detail}` : message);
+      const raw = detail ? `${message}\n${detail}` : message;
+      if (
+        /not.?logged.?in|authentication|unauthori[sz]ed|\b401\b|invalid.?api.?key|expired|oauth/i.test(
+          raw,
+        )
+      ) {
+        throw new Error(
+          `Claude is not signed in (or its login expired). Run \`claude auth login\` in Terminal, then try again.\n\n${raw}`,
+        );
+      }
+      throw new Error(raw);
     }
   },
 };

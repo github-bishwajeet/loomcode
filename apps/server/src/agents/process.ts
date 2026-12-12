@@ -14,6 +14,12 @@ export type AgentProcessOptions = {
   onLine: (line: string) => void;
   /** Called for lines over MAX_LINE_BYTES or other stream problems. */
   onWarning?: (message: string) => void;
+  /**
+   * stdin handling. Default `"pipe"` (JSON-RPC agents write commands).
+   * Use `"ignore"` for CLIs that take the prompt as an argv and hang if stdin
+   * stays an open pipe (e.g. cursor-agent print mode).
+   */
+  stdin?: "pipe" | "ignore";
 };
 
 /** Every live agent process group, so the server can kill them all on exit. */
@@ -35,10 +41,11 @@ export class AgentProcess {
 
   constructor(opts: AgentProcessOptions) {
     this.command = opts.command;
+    const stdin = opts.stdin ?? "pipe";
     this.child = spawn(opts.command, opts.args, {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: [stdin, "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
     this.exited = new Promise<ExitInfo>((resolve) => {

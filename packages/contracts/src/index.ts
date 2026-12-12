@@ -19,6 +19,14 @@ export type ProviderCapabilities = {
 
 export type ModelOption = { id: string; label: string };
 
+/** Rig can write this API token into the agent's local settings (Manage → Update token). */
+export type ProviderTokenUpdate = {
+  /** Short label for the dialog, e.g. "Bedrock API key". */
+  label: string;
+  /** Env key stored in the agent's settings file. */
+  envKey: string;
+};
+
 /** What Rig knows about one agent on this machine. */
 export type ProviderStatus = {
   id: ProviderId;
@@ -35,6 +43,10 @@ export type ProviderStatus = {
   detail: string | null;
   /** Command or step that fixes the problem. */
   fix: string | null;
+  /** When set, Manage can update this token in the agent's settings. */
+  tokenUpdate: ProviderTokenUpdate | null;
+  /** Terminal command to sign out, when the agent supports it. */
+  logout: string | null;
   capabilities: ProviderCapabilities;
   /** Suggested models; any other id can still be typed in. Empty = unknown. */
   models: ModelOption[];
@@ -175,6 +187,10 @@ export const Thread = z.object({
   mode: ApprovalMode,
   status: ThreadStatus,
   lastSeq: z.number(),
+  /** Lifetime estimated spend for this thread (USD). */
+  costUsd: z.number().default(0),
+  /** Lifetime token count (input + output) for this thread. */
+  tokens: z.number().int().default(0),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -244,7 +260,16 @@ export const EventBody = z.discriminatedUnion("type", [
     type: z.literal("turn.completed"),
     outcome: z.enum(["success", "error", "interrupted"]),
     message: z.string().optional(),
+    /**
+     * Session-cumulative estimated spend (USD) when the agent reports that way (Claude);
+     * otherwise the cost of this turn. The store converts to a lifetime thread total.
+     */
     costUsd: z.number().optional(),
+    /**
+     * Session-cumulative input+output tokens when the agent reports that way;
+     * otherwise this turn's tokens.
+     */
+    tokens: z.number().int().optional(),
     durationMs: z.number().optional(),
   }),
 ]);
@@ -257,8 +282,15 @@ export type ThreadEvent = EventBody & { seq: number; threadId: string; createdAt
 // ---------- Client -> Server commands ----------
 
 export const Command = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("project.add"), path: z.string().min(1) }),
+  z.object({
+    type: z.literal("project.add"),
+    path: z.string().min(1),
+    /** Create the folder if it doesn't exist (localhost / paste-a-name flow). */
+    create: z.boolean().optional(),
+  }),
   z.object({ type: z.literal("project.remove"), projectId: z.string() }),
+  /** Opens the project folder in Finder (macOS) / the system file manager. Returns { ok: true }. */
+  z.object({ type: z.literal("project.reveal"), projectId: z.string() }),
   z.object({
     type: z.literal("thread.create"),
     projectId: z.string(),
@@ -343,6 +375,37 @@ export const Command = z.discriminatedUnion("type", [
   }),
   /** Re-detects installed agents. Returns ProviderStatus[]. */
   z.object({ type: z.literal("providers.list"), refresh: z.boolean().optional() }),
+  /**
+   * Runs an allowlisted install/upgrade or sign-in command for an agent inside Rig
+   * (with live progress). Sign-in opens the browser and waits. Returns { ok: true } or throws.
+   */
+  z.object({ type: z.literal("providers.install"), providerId: ProviderId }),
+  /**
+   * Opens macOS Terminal and runs this agent's allowlisted fix (or logout) command.
+   * Returns { ok: true } or throws. Prefer this over copying when the desktop bridge is missing.
+   */
+  z.object({
+    type: z.literal("providers.runInTerminal"),
+    providerId: ProviderId,
+    /** Defaults to the agent's `fix` command; use `logout` for Manage → Sign out. */
+    which: z.enum(["fix", "logout"]).optional(),
+  }),
+  /** Writes an API token into the agent's local settings (e.g. Bedrock bearer in Claude). */
+  z.object({
+    type: z.literal("providers.updateToken"),
+    providerId: ProviderId,
+    token: z.string().min(1).max(16_384),
+  }),
+  /** Clears a stored API token from the agent's local settings. */
+  z.object({
+    type: z.literal("providers.revokeToken"),
+    providerId: ProviderId,
+  }),
+  /** Reads the stored API token for Manage → Update key. Returns { token: string | null }. */
+  z.object({
+    type: z.literal("providers.readToken"),
+    providerId: ProviderId,
+  }),
   /** Checks the tools Rig itself needs (Git). Returns SystemCheck[]. */
   z.object({ type: z.literal("system.check") }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
@@ -398,6 +461,17 @@ export type ServerMessage =
       server: ServerInfo;
     }
   | { type: "providers"; providers: ProviderStatus[] }
+  /** Live progress while `providers.install` runs. */
+  | {
+      type: "providers.installProgress";
+      providerId: ProviderId;
+      status: "running" | "done" | "error";
+      /** 0–100; omit or null while indeterminate. */
+      percent?: number | null;
+      /** Latest installer line for the UI. */
+      line?: string;
+      error?: string;
+    }
   | { type: "project.upserted"; project: Project }
   | { type: "project.removed"; projectId: string }
   | { type: "thread.upserted"; thread: Thread }

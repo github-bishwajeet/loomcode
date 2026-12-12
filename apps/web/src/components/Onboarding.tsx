@@ -1,6 +1,7 @@
 import type { ProviderId } from "@rigcode/contracts";
 import { Card, CardContent } from "@/components/ui/card";
 import { AddProject } from "./AddProject";
+import { BetaBadge } from "./BetaBadge";
 import { ProviderIcon } from "./ProviderIcon";
 
 const AGENTS: ProviderId[] = ["claude", "codex", "gemini", "opencode", "cursor"];
@@ -11,7 +12,9 @@ export function Onboarding() {
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
           <img src="/icon.svg" alt="" className="mb-5 size-14" />
-          <h1 className="text-2xl font-semibold tracking-tight">Welcome to Rig</h1>
+          <h1 className="flex items-baseline justify-center gap-1.5 text-2xl font-semibold tracking-tight">
+            Welcome to Rig <BetaBadge />
+          </h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Point Rig at a project folder. Your coding agent works inside it, and you approve file
             edits and commands before they run.

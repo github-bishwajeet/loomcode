@@ -11,8 +11,9 @@ const fakeDetect = async () => ({
 
 /**
  * Deterministic provider for tests and offline UI work (RIG_PROVIDER=fake).
- * Prompt keywords: "tool" → asks approval for a Write; "slow" → waits until interrupted;
- * "fail" → throws; "choose" → approval with agent-provided options.
+ * Prompt keywords: "tool" → asks approval for a Write; "slow" → waits until interrupted
+ * (after a session event); "mute" → waits with no output at all; "fail" → throws;
+ * "choose" → approval with agent-provided options.
  */
 export const fakeProvider: ProviderAdapter = {
   id: "fake",
@@ -24,6 +25,13 @@ export const fakeProvider: ProviderAdapter = {
     { id: "fake-small", label: "Fake Small" },
   ],
   async *runTurn(input: TurnInput): AsyncGenerator<ProviderOutput> {
+    if (input.prompt.includes("mute")) {
+      if (!input.signal.aborted)
+        await new Promise<void>((resolve) =>
+          input.signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      return;
+    }
     yield {
       kind: "session",
       sessionId: input.sessionId ?? "fake-session",
@@ -79,7 +87,13 @@ export const fakeProvider: ProviderAdapter = {
     yield { kind: "event", body: { type: "assistant.text", text: reply } };
     yield {
       kind: "event",
-      body: { type: "turn.completed", outcome: "success", costUsd: 0, durationMs: 1 },
+      body: {
+        type: "turn.completed",
+        outcome: "success",
+        costUsd: 0.012,
+        tokens: 1500,
+        durationMs: 1,
+      },
     };
   },
 };

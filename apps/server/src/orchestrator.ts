@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   type ApprovalOption,
   type Command,
@@ -30,6 +30,7 @@ import {
   updateFromBase,
 } from "./git.js";
 import { createPr, githubStatus, push } from "./github.js";
+import { isAuthFailure, rewriteAuthError } from "./providers/auth.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type {
   ApprovalAnswer,
@@ -53,11 +54,18 @@ type RunningTurn = {
   done: Promise<void>;
   /** Set when the watchdog stopped the turn. */
   stalled: boolean;
+  /** Wall-clock start; used for "Completed in …" when the provider omits durationMs. */
+  startedAt: number;
 };
 
 export type OrchestratorOptions = {
   /** Stop a turn when the agent is silent this long (not counting time waiting on the user). */
   idleTimeoutMs?: number;
+  /**
+   * Stop a turn that never produced any output (delta/event/session) within this long.
+   * Shorter than idleTimeoutMs so a hung agent launch fails fast.
+   */
+  firstOutputTimeoutMs?: number;
   /** Most turns that may run at once across all threads. */
   maxRunning?: number;
   /** Where per-thread worktrees are created. */
@@ -86,6 +94,7 @@ export class Orchestrator {
   /** Per thread: actions the user chose to always allow (ApprovalRequest.always keys). */
   private alwaysAllowed = new Map<string, Set<string>>();
   private idleTimeoutMs: number;
+  private firstOutputTimeoutMs: number;
   private maxRunning: number;
   private worktreeRoot: string;
 
@@ -96,6 +105,9 @@ export class Orchestrator {
     opts: OrchestratorOptions = {},
   ) {
     this.idleTimeoutMs = opts.idleTimeoutMs ?? envNumber("RIG_AGENT_IDLE_TIMEOUT_MS", 30 * 60_000);
+    this.firstOutputTimeoutMs =
+      opts.firstOutputTimeoutMs ??
+      envNumber("RIG_AGENT_FIRST_OUTPUT_TIMEOUT_MS", 5 * 60_000);
     this.maxRunning = opts.maxRunning ?? envNumber("RIG_MAX_RUNNING_TURNS", 8);
     this.worktreeRoot = opts.worktreeRoot ?? join(dataDir(), "worktrees");
     this.terminals = new Terminals(broadcast);
@@ -121,13 +133,24 @@ export class Orchestrator {
   async handle(cmd: Command): Promise<unknown> {
     switch (cmd.type) {
       case "project.add":
-        return this.addProject(cmd.path);
+        return this.addProject(cmd.path, cmd.create === true);
       case "project.remove": {
         for (const t of this.store.listThreads().filter((t) => t.projectId === cmd.projectId))
           await this.deleteThread(t.id);
         this.store.removeProject(cmd.projectId);
         this.broadcast({ type: "project.removed", projectId: cmd.projectId });
         return;
+      }
+      case "project.reveal": {
+        const project = this.store.getProject(cmd.projectId);
+        if (!project) throw new UserError("Project not found");
+        const { revealInFileManager } = await import("./reveal.js");
+        try {
+          await revealInFileManager(project.path);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+        return { ok: true as const };
       }
       case "thread.create": {
         if (!this.store.getProject(cmd.projectId)) throw new UserError("Project not found");
@@ -214,6 +237,111 @@ export class Orchestrator {
         this.broadcast({ type: "providers", providers });
         return providers;
       }
+      case "providers.install": {
+        const status = this.providers.status(cmd.providerId);
+        if (!status?.supported)
+          throw new UserError("This agent isn't supported in this version of Rig.");
+        const command = status.fix;
+        const { isInAppSetupCommand, isInAppSignInCommand, runProviderInstall } = await import(
+          "./providers/install.js"
+        );
+        if (!isInAppSetupCommand(command))
+          throw new UserError(
+            "This step isn't something Rig can run automatically yet. Check the setup guide.",
+          );
+        try {
+          await runProviderInstall(cmd.providerId, command, (p) =>
+            this.broadcast({
+              type: "providers.installProgress",
+              providerId: cmd.providerId,
+              ...p,
+            }),
+          );
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+        const providers = await this.providers.refresh();
+        this.broadcast({ type: "providers", providers });
+        const next = providers.find((p) => p.id === cmd.providerId);
+        if (isInAppSignInCommand(command) && next && next.signedIn === false)
+          throw new UserError("Sign-in didn't finish. Try again and complete it in the browser.");
+        return { ok: true as const };
+      }
+      case "providers.runInTerminal": {
+        const status = this.providers.status(cmd.providerId);
+        if (!status?.supported)
+          throw new UserError("This agent isn't supported in this version of Rig.");
+        const which = cmd.which ?? "fix";
+        const command = which === "logout" ? status.logout : status.fix;
+        const { isTerminalSetupCommand, openSetupInTerminal } = await import(
+          "./providers/install.js"
+        );
+        if (!isTerminalSetupCommand(command))
+          throw new UserError(
+            which === "logout"
+              ? "Sign-out for this agent isn't available in Terminal from Rig."
+              : "This step isn't something Rig can open in Terminal.",
+          );
+        try {
+          await openSetupInTerminal(command);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+        return { ok: true as const };
+      }
+      case "providers.updateToken": {
+        const status = this.providers.status(cmd.providerId);
+        if (!status?.tokenUpdate)
+          throw new UserError("This agent doesn't support updating a token from Rig.");
+        if (cmd.providerId === "claude" && status.tokenUpdate.envKey === "AWS_BEARER_TOKEN_BEDROCK") {
+          const { updateClaudeBedrockToken } = await import("./providers/claude.js");
+          try {
+            await updateClaudeBedrockToken(cmd.token);
+          } catch (err) {
+            throw new UserError((err as Error).message);
+          }
+        } else if (cmd.providerId === "claude") {
+          const { updateClaudeSettingsEnv } = await import("./providers/claude.js");
+          try {
+            updateClaudeSettingsEnv(status.tokenUpdate.envKey, cmd.token);
+          } catch (err) {
+            throw new UserError((err as Error).message);
+          }
+        } else {
+          throw new UserError("Updating tokens for this agent isn't supported yet.");
+        }
+        const providers = await this.providers.refresh();
+        this.broadcast({ type: "providers", providers });
+        return providers;
+      }
+      case "providers.revokeToken": {
+        const status = this.providers.status(cmd.providerId);
+        if (!status?.tokenUpdate)
+          throw new UserError("This agent doesn't support revoking a token from Rig.");
+        if (cmd.providerId === "claude") {
+          const { clearClaudeSettingsEnv } = await import("./providers/claude.js");
+          try {
+            clearClaudeSettingsEnv(status.tokenUpdate.envKey);
+          } catch (err) {
+            throw new UserError((err as Error).message);
+          }
+        } else {
+          throw new UserError("Revoking tokens for this agent isn't supported yet.");
+        }
+        const providers = await this.providers.refresh();
+        this.broadcast({ type: "providers", providers });
+        return providers;
+      }
+      case "providers.readToken": {
+        const status = this.providers.status(cmd.providerId);
+        if (!status?.tokenUpdate)
+          throw new UserError("This agent doesn't support reading a token from Rig.");
+        if (cmd.providerId === "claude") {
+          const { readClaudeSettingsEnv } = await import("./providers/claude.js");
+          return { token: readClaudeSettingsEnv(status.tokenUpdate.envKey) };
+        }
+        throw new UserError("Reading tokens for this agent isn't supported yet.");
+      }
       case "system.check":
         return systemChecks();
       case "thread.delete":
@@ -297,13 +425,31 @@ export class Orchestrator {
 
   // ---------- internals ----------
 
-  private addProject(rawPath: string) {
-    let path = resolve(rawPath.trim().replace(/^~(?=$|\/)/, homedir()));
+  private addProject(rawPath: string, create = false) {
+    const typed = rawPath.trim();
+    if (!typed) throw new UserError("Pick a folder or paste its full path");
+    // Expand ~; resolve relative names from the home directory — not the server's cwd
+    // (often apps/server in dev), which made short names like "cursor" look like
+    // .../apps/server/cursor and fail with a confusing "not found".
+    const expanded = typed.replace(/^~(?=$|\/)/, homedir());
+    let path = isAbsolute(expanded) ? resolve(expanded) : resolve(homedir(), expanded);
     let isDir = false;
     try {
       isDir = statSync(path).isDirectory();
     } catch {}
-    if (!isDir) throw new UserError(`Folder not found: ${path}`);
+    if (!isDir) {
+      if (!create) {
+        const hint = isAbsolute(expanded)
+          ? path
+          : `${path} (from "${typed}" — paste a full path like ~/Documents/my-app, or create a new folder)`;
+        throw new UserError(`Folder not found: ${hint}`);
+      }
+      try {
+        mkdirSync(path, { recursive: true });
+      } catch (e) {
+        throw new UserError(`Couldn't create folder ${path}: ${(e as Error).message}`);
+      }
+    }
     // macOS can let Rig see a folder but not read inside it (Desktop, Documents, Downloads,
     // external drives) until the user allows it in System Settings.
     try {
@@ -479,6 +625,7 @@ export class Orchestrator {
     const project = this.store.getProject(thread.projectId);
     if (!project) throw new UserError("Project not found");
     if (this.running.has(threadId)) throw new UserError("A turn is already running in this thread");
+    this.requireUsableProvider(thread.provider);
     const adapter = this.providers.adapter(thread.provider);
     if (!adapter) throw new UserError(`${thread.provider} isn't supported in this version of Rig`);
     if (this.running.size >= this.maxRunning)
@@ -516,6 +663,7 @@ export class Orchestrator {
       approvals: new Map(),
       done: Promise.resolve(),
       stalled: false,
+      startedAt: Date.now(),
     };
     this.running.set(threadId, turn);
     turn.done = this.runTurn(
@@ -543,14 +691,17 @@ export class Orchestrator {
     let completion: Extract<EventBody, { type: "turn.completed" }> | null = null;
 
     // Watchdog: stop the turn if the agent goes silent. Time spent waiting on the user doesn't count.
+    // Before the first output, use a shorter timeout so a hung launch doesn't sit for half an hour.
+    let sawOutput = false;
     let watchdog: NodeJS.Timeout | undefined;
     const arm = () => {
       clearTimeout(watchdog);
+      const ms = sawOutput ? this.idleTimeoutMs : this.firstOutputTimeoutMs;
       watchdog = setTimeout(() => {
         if (turn.approvals.size > 0) return arm();
         turn.stalled = true;
         turn.abort.abort();
-      }, this.idleTimeoutMs);
+      }, ms);
     };
     arm();
 
@@ -648,6 +799,7 @@ export class Orchestrator {
         signal: turn.abort.signal,
         requestApproval,
       })) {
+        sawOutput = true;
         arm();
         if (out.kind === "delta")
           this.broadcast({
@@ -685,12 +837,18 @@ export class Orchestrator {
     } finally {
       clearTimeout(watchdog);
       for (const p of [...turn.approvals.values()]) p.settle(pick(p.options, "deny"));
-      if (turn.stalled)
+      if (turn.stalled) {
+        const mins = Math.round(
+          (sawOutput ? this.idleTimeoutMs : this.firstOutputTimeoutMs) / 60_000,
+        );
         completion = {
           type: "turn.completed",
           outcome: "error",
-          message: `The agent stopped responding for ${Math.round(this.idleTimeoutMs / 60_000) || 1} min, so Rig stopped this turn.`,
+          message: sawOutput
+            ? `The agent stopped responding for ${mins || 1} min, so Rig stopped this turn.`
+            : `The agent never responded (${mins || 1} min), so Rig stopped this turn.`,
         };
+      }
       completion ??= turn.abort.signal.aborted
         ? { type: "turn.completed", outcome: "interrupted", message: "Stopped by user." }
         : {
@@ -698,10 +856,34 @@ export class Orchestrator {
             outcome: "error",
             message: "The agent ended without a result.",
           };
+      // Auth may have expired mid-session: re-check and rewrite the error so the UI can show a fix.
+      if (
+        completion.outcome === "error" &&
+        completion.message &&
+        isAuthFailure(completion.message)
+      ) {
+        try {
+          const list = await this.providers.refresh();
+          this.broadcast({ type: "providers", providers: list });
+          const status = list.find((p) => p.id === thread.provider);
+          if (status)
+            completion.message = rewriteAuthError(status.name, status.fix, completion.message);
+        } catch {
+          // Detection can fail offline; the original error still reaches the thread.
+        }
+      }
+      // ACP agents (OpenCode, Gemini) don't report duration — fill from wall clock.
+      if (completion.durationMs == null) {
+        completion = {
+          ...completion,
+          durationMs: Math.max(0, Date.now() - turn.startedAt),
+        };
+      }
       this.running.delete(threadId);
       if (this.store.getThread(threadId)) {
-        this.emitThread(this.store.updateThread(threadId, { status: "idle" }));
+        // Append first so cost/token totals land before the idle upsert reaches the UI.
         this.append(threadId, completion);
+        this.emitThread(this.store.updateThread(threadId, { status: "idle" }));
       }
     }
   }

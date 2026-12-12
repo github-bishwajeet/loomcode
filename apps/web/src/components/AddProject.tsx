@@ -1,6 +1,6 @@
 import type { Project } from "@rigcode/contracts";
 import { FolderOpen } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -10,26 +10,52 @@ import { createThread } from "../lib/providers";
 import { get, selectThread, showToast } from "../store";
 import { FolderAccess, isFolderAccessError } from "./setup/FolderAccess";
 
+/** Shorten home for toasts: /Users/jeet/Documents/x → ~/Documents/x */
+function friendlyPath(path: string): string {
+  return path.replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~");
+}
+
 /** Adds a project by folder path and opens a first thread in it. */
 export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?: () => void }) {
-  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   // A folder macOS won't let Rig read yet; the access guide retries it.
   const [blocked, setBlocked] = useState<string | null>(null);
+  const pickRef = useRef<HTMLButtonElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
-  const opened = async (project: Project) => {
+  // Stay mounted under the sidebar reveal animation — focus when the panel opens.
+  useEffect(() => {
+    if (!autoFocus) return;
+    const el = desktop ? pickRef.current : nameRef.current;
+    const id = window.setTimeout(() => el?.focus(), 40);
+    return () => window.clearTimeout(id);
+  }, [autoFocus]);
+
+  const opened = async (project: Project, kind: "created" | "added" = "added") => {
     setBlocked(null);
+    showToast(
+      kind === "created"
+        ? `Created ${friendlyPath(project.path)}`
+        : `Added ${friendlyPath(project.path)}`,
+      "info",
+    );
     const thread = await createThread(project.id, get().providers);
     if (thread) selectThread(thread.id);
-    setPath("");
+    setName("");
     onDone?.();
   };
 
-  const add = async (folder: string) => {
+  const add = async (folder: string, create = false) => {
     if (!folder.trim()) return;
     setBusy(true);
     try {
-      await opened(await request<Project>({ type: "project.add", path: folder }));
+      const project = await request<Project>({
+        type: "project.add",
+        path: folder,
+        ...(create ? { create } : {}),
+      });
+      await opened(project, create ? "created" : "added");
     } catch (err) {
       if (isFolderAccessError(err)) setBlocked(folder);
       else showToast((err as Error).message);
@@ -38,12 +64,15 @@ export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?
   };
 
   const accessGuide = blocked && (
-    <FolderAccess path={blocked} onAdded={opened} onCancel={() => setBlocked(null)} />
+    <FolderAccess path={blocked} onAdded={(p) => void opened(p)} onCancel={() => setBlocked(null)} />
   );
 
-  const submit = (e: React.FormEvent) => {
+  /** Browser has no native picker — create ~/Documents/<name> instead. */
+  const submitCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    void add(path);
+    const folder = name.trim().replace(/[/\\]/g, "-");
+    if (!folder) return;
+    void add(`~/Documents/${folder}`, true);
   };
 
   const pick = async () => {
@@ -55,35 +84,33 @@ export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?
     return (
       <div className="space-y-2">
         {accessGuide}
-        <Button autoFocus={autoFocus} disabled={busy} onClick={pick} className="w-full">
+        <Button ref={pickRef} disabled={busy} onClick={pick} className="w-full">
           {busy ? <Spinner /> : <FolderOpen />} Choose a project folder…
         </Button>
-        <form onSubmit={submit}>
-          <Input
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            placeholder="or paste a path: ~/code/my-app"
-            aria-label="Project folder path"
-            className="font-mono text-xs"
-          />
-        </form>
       </div>
     );
 
   return (
-    <form onSubmit={submit} className="flex gap-2">
+    <div className="space-y-2">
       {accessGuide}
-      <Input
-        autoFocus={autoFocus}
-        value={path}
-        onChange={(e) => setPath(e.target.value)}
-        placeholder="~/code/my-app"
-        aria-label="Project folder path"
-        className="font-mono"
-      />
-      <Button type="submit" disabled={busy || !path.trim()}>
-        {busy && <Spinner />} Add
-      </Button>
-    </form>
+      <form onSubmit={submitCreate} className="space-y-2">
+        <p className="text-2xs text-muted-foreground">
+          Creates a new folder in Documents. Localhost has no folder picker.
+        </p>
+        <div className="flex gap-2">
+          <Input
+            ref={nameRef}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="my-app"
+            aria-label="New folder name"
+          />
+          <Button type="submit" disabled={busy || !name.trim()}>
+            {busy ? <Spinner /> : null}
+            Create
+          </Button>
+        </div>
+      </form>
+    </div>
   );
 }

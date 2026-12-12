@@ -2,6 +2,15 @@ import type { Command, ServerLocation, ServerMessage, ThreadEvent } from "@rigco
 import { get, mergeEvents, selectThread, set, showToast } from "../store";
 import { notify } from "./settings";
 
+export type InstallProgressMsg = Extract<ServerMessage, { type: "providers.installProgress" }>;
+const installListeners = new Set<(msg: InstallProgressMsg) => void>();
+
+/** Live install/upgrade progress from `providers.install`. */
+export function onInstallProgress(fn: (msg: InstallProgressMsg) => void) {
+  installListeners.add(fn);
+  return () => installListeners.delete(fn);
+}
+
 let ws: WebSocket | null = null;
 let retryMs = 500;
 let nextId = 0;
@@ -230,8 +239,23 @@ function onMessage(msg: ServerMessage) {
       if (list && contiguousSeq(list) < seq && !loading.has(threadId)) void loadThread(threadId);
       return;
     }
-    case "providers":
+    case "providers": {
+      const prev = get().providers;
       set({ providers: msg.providers });
+      // Surface a sign-out that happened in the background (expired token, revoked login).
+      for (const next of msg.providers) {
+        if (!next.supported || next.ready || next.signedIn !== false) continue;
+        const before = prev.find((p) => p.id === next.id);
+        if (!before?.ready && before?.signedIn !== true) continue;
+        showToast(
+          `${next.name} is no longer signed in${next.fix ? `. Run: ${next.fix}` : "."}`,
+          "error",
+        );
+      }
+      return;
+    }
+    case "providers.installProgress":
+      for (const fn of installListeners) fn(msg);
       return;
     case "delta":
       queueDelta(msg.threadId, msg.text, msg.reasoning === true);

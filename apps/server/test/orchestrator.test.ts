@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -152,9 +152,35 @@ describe("orchestrator", () => {
     await expect(
       o.orch.handle({ type: "project.add", path: "/definitely/not/here" }),
     ).rejects.toThrow(/not found/);
+    // Relative names resolve from $HOME, not the server cwd.
+    await expect(o.orch.handle({ type: "project.add", path: "cursor" })).rejects.toThrow(
+      /full path/,
+    );
     const a = await o.orch.handle({ type: "project.add", path: o.dir });
     const b = await o.orch.handle({ type: "project.add", path: `${o.dir}/` });
     expect(a).toEqual(b);
+  });
+
+  it("creates a missing folder when create is set", async () => {
+    const o = setup();
+    const path = join(o.dir, "brand-new");
+    const project = (await o.orch.handle({
+      type: "project.add",
+      path,
+      create: true,
+    })) as { id: string; path: string };
+    expect(project.path).toBe(realpathSync(path));
+    expect(statSync(path).isDirectory()).toBe(true);
+  });
+
+  it("accumulates token and cost usage on the thread", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
+    await waitIdle(o.orch, t.id);
+    const after = o.store.getThread(t.id)!;
+    expect(after.tokens).toBeGreaterThan(0);
+    expect(after.costUsd).toBeGreaterThan(0);
   });
 
   it.skipIf(process.getuid?.() === 0)(
@@ -371,6 +397,18 @@ describe("limits", () => {
       type: "turn.completed",
       outcome: "error",
       message: expect.stringMatching(/stopped responding/),
+    });
+  });
+
+  it("stops sooner when the agent never produces any output", async () => {
+    const o = setup({ firstOutputTimeoutMs: 40, idleTimeoutMs: 60_000 });
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "mute" });
+    await waitIdle(o.orch, t.id);
+    expect(o.store.eventsAfter(t.id, 0).at(-1)).toMatchObject({
+      type: "turn.completed",
+      outcome: "error",
+      message: expect.stringMatching(/never responded/),
     });
   });
 

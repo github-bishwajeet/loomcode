@@ -317,11 +317,11 @@ export function PrBadge(props: { projectId: string; threadId?: string; running: 
   if (!pr) return null;
   return (
     <Button
-      variant="outline"
+      variant="ghost"
       size="sm"
       title={`${pr.title} (opens GitHub)`}
       onClick={() => open(pr.url)}
-      className="gap-1.5"
+      className="h-7 gap-1.5 border-transparent px-2 text-xs font-normal text-muted-foreground shadow-none hover:bg-accent hover:text-foreground"
     >
       <PrIcon pr={pr} />#{pr.number}
       <PrChecks pr={pr} className="text-xs" />

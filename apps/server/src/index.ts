@@ -16,6 +16,7 @@ import {
 } from "./lifecycle.js";
 import { Orchestrator } from "./orchestrator.js";
 import { geminiProvider, opencodeProvider } from "./providers/acp.js";
+import { providersFingerprint } from "./providers/auth.js";
 import { claudeProvider } from "./providers/claude.js";
 import { codexProvider } from "./providers/codex.js";
 import { cursorProvider } from "./providers/cursor.js";
@@ -92,7 +93,20 @@ const { app, injectWebSocket, broadcast } = createHttpApp({
 orchestrator = new Orchestrator(store, providers, broadcast);
 orchestrator.recover();
 // Detect installed agents in the background; clients get the result when it's ready.
-void providers.refresh().then((list) => broadcast({ type: "providers", providers: list }));
+let lastProviders = "";
+const publishProviders = async () => {
+  const list = await providers.refresh();
+  const next = providersFingerprint(list);
+  if (next === lastProviders) return list;
+  lastProviders = next;
+  broadcast({ type: "providers", providers: list });
+  return list;
+};
+void publishProviders();
+// Re-check sign-in periodically so an expired login shows up without clicking "Check again".
+const AUTH_POLL_MS = 90_000;
+const authPoll = setInterval(() => void publishProviders().catch(() => {}), AUTH_POLL_MS);
+authPoll.unref?.();
 
 let port = await findFreePort(DEFAULT_PORT);
 if (port !== DEFAULT_PORT) log(`Port ${DEFAULT_PORT} is busy, using ${port} instead.`);
@@ -124,6 +138,7 @@ const shutdown = async (signal: string) => {
   shuttingDown = true;
   log(`${signal} received, stopping…`);
   const force = setTimeout(() => process.exit(1), 5000);
+  clearInterval(authPoll);
   await orchestrator.shutdown();
   removeServerFile();
   server.close();

@@ -5,17 +5,26 @@ import {
   Bot,
   ChevronRight,
   FolderMinus,
+  FolderOpen,
   FolderPlus,
   GitBranch,
   MoreHorizontal,
-  Pencil,
+  FilePlus2,
+  MoreVertical,
+  ChevronLeft,
   Plus,
   Search,
   Settings,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -38,6 +47,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
+import {
+  clampSidebarWidth,
+  readSidebarOpen,
+  readSidebarWidth,
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  SIDEBAR_TOGGLE_EVENT,
+  writeSidebarOpen,
+  writeSidebarWidth,
+} from "../lib/sidebar-layout";
 import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
 import { confirmAction } from "./confirm";
@@ -45,7 +65,172 @@ import { IconButton } from "./IconButton";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
+import { BetaBadge } from "./BetaBadge";
 import { Wordmark } from "./Wordmark";
+
+const SIDEBAR_COLLAPSED = 48;
+
+/** Keep enough room for the main pane; otherwise honor the preferred pixel width. */
+function fitSidebarWidth(
+  preferred: number,
+  viewport = typeof window !== "undefined" ? window.innerWidth : preferred,
+) {
+  const room = Math.max(SIDEBAR_MIN, viewport - 360);
+  return clampSidebarWidth(Math.min(preferred, room));
+}
+
+/** Collapsible + drag-resizable shell around the sidebar. */
+export function SidebarFrame() {
+  const [open, setOpen] = useState(() => readSidebarOpen());
+  // Preferred width is what the user chose / default; displayed width may temporarily fit the window.
+  const preferredRef = useRef(readSidebarWidth());
+  const [width, setWidth] = useState(() => fitSidebarWidth(preferredRef.current));
+  const [resizing, setResizing] = useState(false);
+  const dragging = useRef(false);
+
+  const applyPreferred = (preferred: number, persist: boolean) => {
+    const nextPreferred = clampSidebarWidth(preferred);
+    preferredRef.current = nextPreferred;
+    setWidth(fitSidebarWidth(nextPreferred));
+    if (persist) writeSidebarWidth(nextPreferred);
+  };
+
+  useEffect(() => {
+    writeSidebarOpen(open);
+  }, [open]);
+
+  useEffect(() => {
+    const onToggle = () => setOpen((v) => !v);
+    window.addEventListener(SIDEBAR_TOGGLE_EVENT, onToggle);
+    return () => window.removeEventListener(SIDEBAR_TOGGLE_EVENT, onToggle);
+  }, []);
+
+  // Re-fit from the preferred width when the window size changes (don't lock in the shrunk size).
+  useEffect(() => {
+    const onResize = () => setWidth(fitSidebarWidth(preferredRef.current));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!dragging.current) return;
+      applyPreferred(e.clientX, false);
+    };
+    const onUp = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      setResizing(false);
+      document.body.classList.remove("select-none", "cursor-col-resize");
+      writeSidebarWidth(preferredRef.current);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, []);
+
+  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragging.current = true;
+    setResizing(true);
+    document.body.classList.add("select-none", "cursor-col-resize");
+  };
+
+  const displayWidth = open ? width : SIDEBAR_COLLAPSED;
+
+  return (
+    <div
+      className={cn(
+        "relative h-full min-h-0 shrink-0",
+        !resizing && "transition-[width] duration-200 ease-out",
+      )}
+      style={{ width: displayWidth }}
+    >
+      <div className="flex h-full min-h-0 w-full overflow-hidden border-r bg-sidebar text-sidebar-foreground">
+        <div
+          className={cn(
+            "flex h-full min-w-0 flex-col",
+            open ? "w-full opacity-100" : "pointer-events-none absolute inset-0 w-full opacity-0",
+            !resizing && "transition-opacity duration-200 ease-out",
+          )}
+          style={open ? undefined : { width }}
+          aria-hidden={!open}
+        >
+          <Sidebar />
+        </div>
+
+        <div
+          className={cn(
+            "flex h-full w-12 shrink-0 flex-col items-center gap-1 bg-sidebar py-2",
+            open ? "pointer-events-none absolute inset-y-0 left-0 opacity-0" : "opacity-100",
+            !resizing && "transition-opacity duration-200 ease-out",
+          )}
+          aria-hidden={open}
+        >
+          <div className="titlebar titlebar-mac-inset flex h-[52px] w-full items-center justify-center">
+            <img src="/icon.svg" alt="" className="size-5 opacity-80" />
+          </div>
+          <IconButton
+            label="Add project"
+            onClick={() => setOpen(true)}
+            side="right"
+            className="text-muted-foreground"
+          >
+            <FolderPlus className="size-[18px]" />
+          </IconButton>
+          <div className="mt-auto flex flex-col items-center gap-1 pb-1">
+            <IconButton label="Agents (⌘⇧A)" side="right" onClick={() => set({ view: "agents" })}>
+              <Bot className="size-4" />
+            </IconButton>
+            <IconButton label="Settings (⌘,)" side="right" onClick={() => set({ view: "settings" })}>
+              <Settings className="size-4" />
+            </IconButton>
+          </div>
+        </div>
+
+        {open && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuemin={SIDEBAR_MIN}
+            aria-valuemax={SIDEBAR_MAX}
+            aria-valuenow={width}
+            tabIndex={0}
+            onPointerDown={startResize}
+            onDoubleClick={() => applyPreferred(SIDEBAR_DEFAULT, true)}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              applyPreferred(preferredRef.current + (e.key === "ArrowRight" ? 16 : -16), true);
+            }}
+            className="group/resize absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none"
+          >
+            <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover/resize:bg-blue-500/50 group-focus-visible/resize:bg-blue-500/60 group-active/resize:bg-blue-500/70" />
+          </div>
+        )}
+      </div>
+
+      {/* On the sidebar border, level with the titlebar controls. */}
+      <button
+        type="button"
+        aria-label={open ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
+        title={open ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
+        onClick={() => setOpen((v) => !v)}
+        className="absolute top-[14px] right-0 z-30 flex size-6 translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        {open ? (
+          <ChevronLeft className="size-3.5" strokeWidth={1.75} />
+        ) : (
+          <ChevronRight className="size-3.5" strokeWidth={1.75} />
+        )}
+      </button>
+    </div>
+  );
+}
 
 export function Sidebar() {
   const projects = useRig((s) => s.projects);
@@ -72,27 +257,29 @@ export function Sidebar() {
   const sortedProjects = Object.values(projects).sort((a, b) => a.createdAt - b.createdAt);
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
-      <div className="titlebar titlebar-mac-inset flex h-[52px] shrink-0 items-center justify-between px-3">
-        <div className="flex items-center gap-2 text-foreground">
-          <img src="/icon.svg" alt="" className="size-5" />
-          <Wordmark className="h-2.5" />
+    <aside className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-sidebar text-sidebar-foreground">
+      <div className="titlebar titlebar-mac-inset flex h-[52px] shrink-0 items-center gap-2 px-2 sm:px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-foreground">
+          <img src="/icon.svg" alt="" className="size-5 shrink-0" />
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <Wordmark className="h-2.5 min-w-0" />
+            <BetaBadge />
+          </span>
         </div>
-        <IconButton
-          label={adding ? "Close" : "Add project"}
-          onClick={() => setAdding((v) => !v)}
-          className="text-muted-foreground"
-        >
-          {adding ? <X /> : <FolderPlus />}
-        </IconButton>
       </div>
-      {adding && (
-        <div className="px-3 pb-3">
-          <AddProject autoFocus onDone={() => setAdding(false)} />
-        </div>
-      )}
-      <div className="px-2 pb-2">
-        <InputGroup className="h-8 text-[13px]">
+      <div className="flex items-center gap-1 px-2 pb-2">
+        <InputGroup
+          className={cn(
+            "h-8 min-w-0 flex-1 border-transparent bg-transparent text-[13px] shadow-none ring-0",
+            "dark:bg-transparent!",
+            "hover:bg-sidebar-accent! dark:hover:bg-sidebar-accent!",
+            "focus-within:bg-sidebar-accent! dark:focus-within:bg-sidebar-accent!",
+            "focus-within:ring-0!",
+            "has-[[data-slot=input-group-control]:focus-visible]:border-transparent!",
+            "has-[[data-slot=input-group-control]:focus-visible]:bg-sidebar-accent!",
+            "has-[[data-slot=input-group-control]:focus-visible]:ring-0!",
+          )}
+        >
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
@@ -102,6 +289,10 @@ export function Sidebar() {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
+                if (adding) {
+                  setAdding(false);
+                  return;
+                }
                 setQuery("");
                 e.currentTarget.blur();
               }
@@ -120,13 +311,42 @@ export function Sidebar() {
                 <X />
               </InputGroupButton>
             ) : (
-              <Kbd>⌘K</Kbd>
+              <Kbd className="opacity-0 transition-opacity group-hover/input-group:opacity-100 group-focus-within/input-group:opacity-100">
+                ⌘K
+              </Kbd>
             )}
           </InputGroupAddon>
         </InputGroup>
+        <IconButton
+          label={adding ? "Close" : "Add project"}
+          onClick={() => setAdding((v) => !v)}
+          className="size-8 shrink-0 text-muted-foreground"
+        >
+          {adding ? <X className="size-4" /> : <FolderPlus className="size-[18px]" />}
+        </IconButton>
       </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <nav className="px-2 pt-1 pb-4">
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+          adding ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+        aria-hidden={!adding}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <div
+            className={cn(
+              "px-3 pb-3 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+              adding
+                ? "translate-y-0 opacity-100"
+                : "pointer-events-none -translate-y-1 opacity-0",
+            )}
+          >
+            <AddProject autoFocus={adding} onDone={() => setAdding(false)} />
+          </div>
+        </div>
+      </div>
+      <ScrollArea className="min-h-0 min-w-0 flex-1">
+        <nav className="min-w-0 px-2 pt-1 pb-4">
           {query.trim() ? (
             <SearchResults query={query.trim()} onPick={() => setQuery("")} />
           ) : (
@@ -138,30 +358,36 @@ export function Sidebar() {
         <Button
           variant="ghost"
           onClick={() => set({ view: "agents" })}
+          title="Agents (⌘⇧A)"
           className={cn(
             "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
             view === "agents" && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
           <Bot /> Agents
-          {notReady > 0 && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="ml-auto size-1.5 rounded-full bg-amber-400" />
-              </TooltipTrigger>
-              <TooltipContent side="right">An agent needs setup</TooltipContent>
-            </Tooltip>
-          )}
+          <span className="ml-auto flex items-center gap-2">
+            {notReady > 0 && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="size-1.5 rounded-full bg-amber-400" />
+                </TooltipTrigger>
+                <TooltipContent side="right">An agent needs setup</TooltipContent>
+              </Tooltip>
+            )}
+            <Kbd className="opacity-50">⌘⇧A</Kbd>
+          </span>
         </Button>
         <Button
           variant="ghost"
           onClick={() => set({ view: "settings" })}
+          title="Settings (⌘,)"
           className={cn(
             "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
             view === "settings" && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
           <Settings /> Settings
+          <Kbd className="ml-auto opacity-50">⌘,</Kbd>
         </Button>
         <UpdateCard />
       </div>
@@ -183,6 +409,14 @@ function ProjectGroup({ project: p }: { project: Project }) {
     if (t) selectThread(t.id);
   };
 
+  const reveal = async () => {
+    try {
+      await request({ type: "project.reveal", projectId: p.id });
+    } catch (err) {
+      showToast((err as Error).message);
+    }
+  };
+
   const remove = async () => {
     const ok = await confirmAction({
       title: `Remove "${p.name}" from Rig?`,
@@ -193,51 +427,53 @@ function ProjectGroup({ project: p }: { project: Project }) {
     if (ok) void run({ type: "project.remove", projectId: p.id });
   };
 
+  const projectMenu = (
+    <DropdownMenuContent align="end" className="min-w-44 gap-0.5 p-1.5">
+      <DropdownMenuItem className="py-2" onSelect={() => void reveal()}>
+        <FolderOpen /> Open in Finder
+      </DropdownMenuItem>
+      <DropdownMenuSeparator className="my-1.5" />
+      <DropdownMenuItem className="py-2" variant="destructive" onSelect={() => void remove()}>
+        <FolderMinus /> Remove from Rig
+      </DropdownMenuItem>
+    </DropdownMenuContent>
+  );
+
   return (
-    <div className="mb-3">
-      <div className="group flex h-7 items-center justify-between pr-1 pl-2.5">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="truncate text-xs font-medium text-sidebar-foreground/60">
-              {p.name}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="right">{p.path}</TooltipContent>
-        </Tooltip>
-        <span className="flex opacity-0 transition-opacity group-hover:opacity-100 has-[[data-state=open]]:opacity-100">
-          <IconButton label="New thread" size="icon-xs" onClick={newThread}>
-            <Plus />
-          </IconButton>
+    <div className="mb-2">
+      {list.map((t) => (
+        <ThreadRow
+          key={t.id}
+          thread={t}
+          projectName={p.name}
+          onNewThread={newThread}
+          onRevealProject={() => void reveal()}
+        />
+      ))}
+      {list.length === 0 && (
+        <div className="group/empty flex items-center gap-1 px-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={newThread}
+            className="min-w-0 flex-1 justify-start gap-2 px-2.5 text-[13px] text-muted-foreground"
+          >
+            <Plus /> New thread
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label="Project actions">
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Project actions"
+                className="opacity-0 group-hover/empty:opacity-100 data-[state=open]:opacity-100"
+              >
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={newThread}>
-                <Plus /> New thread
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={remove}>
-                <FolderMinus /> Remove from Rig
-              </DropdownMenuItem>
-            </DropdownMenuContent>
+            {projectMenu}
           </DropdownMenu>
-        </span>
-      </div>
-      {list.map((t) => (
-        <ThreadRow key={t.id} thread={t} />
-      ))}
-      {list.length === 0 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={newThread}
-          className="w-full justify-start px-2.5 text-[13px] text-muted-foreground"
-        >
-          <Plus /> New thread
-        </Button>
+        </div>
       )}
       {archived.length > 0 && (
         <Collapsible>
@@ -253,7 +489,7 @@ function ProjectGroup({ project: p }: { project: Project }) {
           </CollapsibleTrigger>
           <CollapsibleContent>
             {archived.map((t) => (
-              <ThreadRow key={t.id} thread={t} />
+              <ThreadRow key={t.id} thread={t} projectName={p.name} onNewThread={newThread} />
             ))}
           </CollapsibleContent>
         </Collapsible>
@@ -262,12 +498,57 @@ function ProjectGroup({ project: p }: { project: Project }) {
   );
 }
 
-function ThreadRow({ thread: t }: { thread: Thread }) {
+/** Compact token + cost for the right side of a thread row. */
+function ThreadUsage({
+  costUsd,
+  tokens,
+  className,
+}: {
+  costUsd?: number;
+  tokens?: number;
+  className?: string;
+}) {
+  const cost = costUsd && costUsd > 0 ? costUsd : 0;
+  const tok = tokens && tokens > 0 ? tokens : 0;
+  if (!cost && !tok) return null;
+  const parts: string[] = [];
+  if (tok) parts.push(tok >= 1000 ? `${(tok / 1000).toFixed(tok >= 10_000 ? 0 : 1)}k` : `${tok}`);
+  if (cost) parts.push(cost < 0.01 ? `$${cost.toFixed(3)}` : `$${cost.toFixed(2)}`);
+  return (
+    <span
+      className={cn(
+        "max-w-full truncate text-2xs font-normal tabular-nums text-muted-foreground",
+        className,
+      )}
+      title={[tok ? `${tok.toLocaleString()} tokens` : null, cost ? `~$${cost.toFixed(4)}` : null]
+        .filter(Boolean)
+        .join(" · ")}
+    >
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
+function ThreadRow({
+  thread: t,
+  projectName,
+  onNewThread,
+  onRevealProject,
+  onSelect,
+}: {
+  thread: Thread;
+  projectName: string;
+  onNewThread: () => void;
+  onRevealProject?: () => void;
+  /** Override click (e.g. search hit → jump to message). */
+  onSelect?: () => void;
+}) {
   const selected = useRig((s) => s.view === "thread" && s.selectedThreadId === t.id);
   const providerName = useRig((s) => s.providers.find((p) => p.id === t.provider)?.name);
   const [editing, setEditing] = useState(false);
   const archived = !!t.archivedAt;
   const running = t.status === "running";
+  const hasUsage = (t.costUsd ?? 0) > 0 || (t.tokens ?? 0) > 0;
 
   const remove = async () => {
     const ok = await confirmAction({
@@ -286,7 +567,7 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
   return (
     <div
       className={cn(
-        "group flex h-8 items-center rounded-lg text-[13px] font-medium transition-colors",
+        "group/row flex h-11 w-full min-w-0 max-w-full items-center overflow-hidden rounded-lg text-[13px] font-medium transition-colors",
         selected
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
@@ -294,71 +575,94 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
       )}
     >
       {editing ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2 px-2.5">
-          <span className="size-1.5 shrink-0" />
-          <RenameInput thread={t} onDone={() => setEditing(false)} className="h-6 flex-1" />
+        <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
+          <ProviderIcon id={t.provider} size={16} title={providerName ?? t.provider} />
+          <RenameInput thread={t} onDone={() => setEditing(false)} className="h-6 min-w-0 flex-1" />
         </div>
       ) : (
         <button
           type="button"
-          onClick={() => selectThread(t.id)}
+          onClick={() => (onSelect ? onSelect() : selectThread(t.id))}
           onDoubleClick={() => setEditing(true)}
-          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <span
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              running ? "animate-pulse bg-emerald-400" : "bg-transparent",
+          <span className="relative shrink-0">
+            <ProviderIcon id={t.provider} size={16} title={providerName ?? t.provider} />
+            {running && (
+              <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-emerald-400 ring-2 ring-sidebar" />
             )}
-          />
-          <span className="min-w-0 flex-1 truncate">{t.title}</span>
+          </span>
+          <span className="min-w-0 flex-1 overflow-hidden">
+            <span className="block truncate text-sm font-medium leading-tight">{t.title}</span>
+            <span className="block truncate text-2xs font-normal text-muted-foreground leading-tight">
+              {projectName}
+            </span>
+          </span>
           {t.worktree && (
             <GitBranch
               aria-label={`Worktree: ${t.worktree.branch}`}
               className="size-3 shrink-0 text-violet-300/80"
             />
           )}
-          <ProviderIcon id={t.provider} size={12} title={providerName ?? t.provider} />
         </button>
       )}
       {!editing && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Thread actions"
-              className="mr-0.5 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
+        <div className="relative mr-1 grid max-w-[4.25rem] shrink-0 place-items-center justify-self-end">
+          {hasUsage && (
+            <ThreadUsage
+              costUsd={t.costUsd}
+              tokens={t.tokens}
+              className="col-start-1 row-start-1 max-w-[4.25rem] px-0.5 transition-opacity duration-150 group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[[data-state=open]]/row:pointer-events-none group-has-[[data-state=open]]/row:opacity-0"
+            />
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Thread actions"
+                className="col-start-1 row-start-1 opacity-0 transition-opacity duration-150 hover:bg-sidebar-accent group-hover/row:opacity-100 data-[state=open]:bg-sidebar-accent data-[state=open]:opacity-100"
+              >
+                <MoreVertical />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="flex w-44 max-w-[min(11rem,calc(100vw-1.5rem))] flex-col gap-0.5 p-1.5"
             >
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem onSelect={() => setEditing(true)}>
-              <Pencil /> Rename
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!archived && running}
-              onSelect={() =>
-                void run({ type: "thread.setArchived", threadId: t.id, archived: !archived })
-              }
-            >
-              {archived ? (
-                <>
-                  <ArchiveRestore /> Unarchive
-                </>
-              ) : (
-                <>
-                  <Archive /> {running ? "Stop the agent to archive" : "Archive"}
-                </>
+              <DropdownMenuItem className="py-2" onSelect={onNewThread}>
+                <FilePlus2 /> Add thread
+              </DropdownMenuItem>
+              {onRevealProject && (
+                <DropdownMenuItem className="py-2" onSelect={onRevealProject}>
+                  <FolderOpen /> Open in Finder
+                </DropdownMenuItem>
               )}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={remove}>
-              <Trash2 /> Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              <DropdownMenuItem
+                className="py-2"
+                disabled={!archived && running}
+                title={!archived && running ? "Stop the agent to archive" : undefined}
+                onSelect={() =>
+                  void run({ type: "thread.setArchived", threadId: t.id, archived: !archived })
+                }
+              >
+                {archived ? (
+                  <>
+                    <ArchiveRestore /> Unarchive
+                  </>
+                ) : (
+                  <>
+                    <Archive /> Archive
+                  </>
+                )}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator className="my-1.5" />
+              <DropdownMenuItem className="py-2" variant="destructive" onSelect={remove}>
+                <Trash2 /> Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       )}
     </div>
   );
@@ -368,6 +672,7 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
 function SearchResults({ query, onPick }: { query: string; onPick: () => void }) {
   const threads = useRig((s) => s.threads);
   const projects = useRig((s) => s.projects);
+  const providers = useRig((s) => s.providers);
   const [hits, setHits] = useState<ThreadSearchHit[] | null>(null);
   const seq = useRef(0);
 
@@ -416,36 +721,36 @@ function SearchResults({ query, onPick }: { query: string; onPick: () => void })
       </p>
     );
   return (
-    <ul className="space-y-0.5">
-      {rows.map(({ thread: t, hit }) => (
-        <li key={t.id}>
-          <button
-            type="button"
-            onClick={() => {
+    <div>
+      {rows.map(({ thread: t, hit }) => {
+        const project = projects[t.projectId];
+        const projectName = project?.name ?? "…";
+        const subtitle = hit?.snippet ? `${projectName} · ${hit.snippet}` : projectName;
+        return (
+          <ThreadRow
+            key={t.id}
+            thread={t}
+            projectName={subtitle}
+            onSelect={() => {
               selectThread(t.id, hit?.seq);
               onPick();
             }}
-            className="w-full rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <span className="flex items-center gap-2 text-[13px] font-medium">
-              <ProviderIcon id={t.provider} size={12} />
-              <span className="min-w-0 flex-1 truncate">{t.title}</span>
-              {t.archivedAt && (
-                <span className="shrink-0 text-3xs text-muted-foreground">Archived</span>
-              )}
-            </span>
-            <span className="block truncate pl-5 text-2xs text-muted-foreground">
-              {projects[t.projectId]?.name}
-              {hit && <> · {hit.snippet}</>}
-            </span>
-          </button>
-        </li>
-      ))}
+            onNewThread={async () => {
+              if (!project) return;
+              const created = await createThread(project.id, providers);
+              if (created) {
+                selectThread(created.id);
+                onPick();
+              }
+            }}
+          />
+        );
+      })}
       {hits === null && (
-        <li className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+        <p className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
           <Spinner className="size-3" /> Searching messages…
-        </li>
+        </p>
       )}
-    </ul>
+    </div>
   );
 }

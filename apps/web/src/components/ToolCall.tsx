@@ -206,7 +206,9 @@ export function ToolGroup({ steps, cwd, live }: { steps: ToolStep[]; cwd: string
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="group/grp flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
         <span>{groupSummary(steps)}</span>
-        {failed > 0 && <span className="text-2xs text-red-400">{failed} failed</span>}
+        {failed > 0 && (
+          <span className="text-2xs text-muted-foreground">{failed} failed</span>
+        )}
         <ChevronRight
           size={12}
           className={cn("shrink-0 transition-transform", open && "rotate-90")}

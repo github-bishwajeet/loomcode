@@ -283,6 +283,9 @@ export function createCursorProvider(opts: CursorOptions = {}): ProviderAdapter 
       command,
       args,
       cwd: input.cwd,
+      // cursor-agent print mode takes the prompt as argv; an open stdin pipe
+      // makes it wait forever and never emit stream-json.
+      stdin: "ignore",
       onLine: (line) => {
         let parsed: unknown;
         try {

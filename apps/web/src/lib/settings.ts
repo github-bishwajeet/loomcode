@@ -2,6 +2,7 @@ import type { ApprovalMode, ProviderId } from "@rigcode/contracts";
 import { create } from "zustand";
 
 export type Theme = "dark" | "light" | "system";
+export type UserMessageSide = "left" | "right";
 
 export type Settings = {
   /** Agent for new threads; null = the last one used. */
@@ -9,6 +10,15 @@ export type Settings = {
   /** Approval mode new threads start in. */
   defaultMode: ApprovalMode;
   theme: Theme;
+  /** Where your messages sit in the thread. */
+  userMessageSide: UserMessageSide;
+  /**
+   * System voice for Read aloud (`SpeechSynthesisVoice.voiceURI`).
+   * null = pick the most natural-sounding English voice available.
+   */
+  readAloudVoice: string | null;
+  /** Read-aloud speed (0.8–1.2). */
+  readAloudRate: number;
   /** System notification when a turn ends or needs approval while Rig isn't in front. */
   notify: boolean;
   /** A short sound with those notifications. */
@@ -20,6 +30,9 @@ const DEFAULTS: Settings = {
   defaultProvider: null,
   defaultMode: "ask",
   theme: "dark",
+  userMessageSide: "right",
+  readAloudVoice: null,
+  readAloudRate: 0.96,
   notify: true,
   sound: false,
 };

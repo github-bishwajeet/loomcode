@@ -56,6 +56,8 @@ export type Detection = {
   signedIn: boolean | null;
   detail: string | null;
   fix: string | null;
+  /** When set, the Agents Manage menu can update this token in local settings. */
+  tokenUpdate?: { label: string; envKey: string } | null;
 };
 
 export interface ProviderAdapter {

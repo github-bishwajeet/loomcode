@@ -94,7 +94,7 @@ function createWindow() {
     height: 820,
     minWidth: 820,
     minHeight: 520,
-    title: "Rig",
+    title: "Rig Beta",
     backgroundColor: "#0a0a0a",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     trafficLightPosition: { x: 14, y: 14 },
@@ -186,7 +186,7 @@ function startServer(env: NodeJS.ProcessEnv): Promise<number> {
 async function onServerCrash(env: NodeJS.ProcessEnv) {
   const { response } = await dialog.showMessageBox({
     type: "error",
-    title: "Rig",
+    title: "Rig Beta",
     message: "Rig's background server stopped unexpectedly.",
     detail: recentLogs.slice(-10).join("\n"),
     buttons: ["Restart", "Quit"],
@@ -222,11 +222,15 @@ const SETTINGS_PANES: Record<string, string> = {
 const SETUP_COMMANDS = [
   /^xcode-select --install$/,
   /^claude auth login$/,
+  /^claude auth logout$/,
   /^'\/[^']*\/claude' auth login$/,
+  /^'\/[^']*\/claude' auth logout$/,
   /^codex login$/,
+  /^codex logout$/,
   /^gemini$/,
   /^opencode auth login$/,
-  /^cursor-agent (login|update)$/,
+  /^opencode auth logout$/,
+  /^cursor-agent (login|logout|update)$/,
   /^npm install -g (@openai\/codex|@google\/gemini-cli|opencode-ai)(@latest)?$/,
   /^curl https:\/\/cursor\.com\/install -fsS \| bash$/,
 ];

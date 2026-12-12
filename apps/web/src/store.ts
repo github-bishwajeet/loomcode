@@ -14,6 +14,9 @@ export type Queued = { id: string; text: string; images: ImageUpload[] };
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
 
+const BOOTED_KEY = "rig.booted";
+const WORKSPACE_KEY = "rig.workspace";
+
 type State = {
   status: ConnStatus;
   server: ServerInfo | null;
@@ -35,23 +38,100 @@ type State = {
   focus: { threadId: string; seq: number } | null;
 };
 
+type Workspace = Pick<State, "server" | "providers" | "projects" | "threads" | "view">;
+
+/**
+ * True once the first-launch logo has been shown. `rig.introSeen` covers people who already
+ * opened Rig before this was saved on connect.
+ */
+export function hasBooted() {
+  try {
+    return (
+      localStorage.getItem(BOOTED_KEY) === "1" || localStorage.getItem("rig.introSeen") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readWorkspace(): Workspace | null {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as Workspace;
+    if (
+      !data ||
+      typeof data.server?.version !== "string" ||
+      !Array.isArray(data.providers) ||
+      !data.projects ||
+      Array.isArray(data.projects) ||
+      !data.threads ||
+      Array.isArray(data.threads)
+    )
+      return null;
+    if (data.view !== "agents" && data.view !== "settings") data.view = "thread";
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function persistWorkspace(s: State) {
+  if (!s.server) return;
+  try {
+    const data: Workspace = {
+      server: s.server,
+      providers: s.providers,
+      projects: s.projects,
+      threads: s.threads,
+      view: s.view,
+    };
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(data));
+    localStorage.setItem(BOOTED_KEY, "1");
+  } catch {
+    // Storage can be full or blocked. This session still works without a restore.
+  }
+}
+
+const restored = readWorkspace();
+
 export const useRig = create<State>(() => ({
   status: "connecting",
-  server: null,
-  providers: [],
-  projects: {},
-  threads: {},
+  server: restored?.server ?? null,
+  providers: restored?.providers ?? [],
+  projects: restored?.projects ?? {},
+  threads: restored?.threads ?? {},
   events: {},
   streaming: {},
   thinking: {},
   queued: {},
   selectedThreadId: localStorage.getItem("rig.selectedThread"),
-  view: "thread",
+  view: restored?.view ?? "thread",
   focus: null,
 }));
 
 export const set = useRig.setState;
 export const get = useRig.getState;
+
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+useRig.subscribe((state, prev) => {
+  if (!state.server) return;
+  if (
+    state.server === prev.server &&
+    state.providers === prev.providers &&
+    state.projects === prev.projects &&
+    state.threads === prev.threads &&
+    state.view === prev.view
+  )
+    return;
+  clearTimeout(persistTimer);
+  // The first connection is saved immediately so a refresh in the same moment still restores.
+  if (!prev.server) {
+    persistWorkspace(state);
+    return;
+  }
+  persistTimer = setTimeout(() => persistWorkspace(get()), 200);
+});
 
 /** Merges events by seq, keeping order and dropping duplicates. */
 export function mergeEvents(a: ThreadEvent[], b: ThreadEvent[]): ThreadEvent[] {

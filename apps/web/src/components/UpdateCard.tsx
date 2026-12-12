@@ -88,21 +88,6 @@ export function UpdateCard() {
       </div>
     );
 
-  if (!version) return null;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          disabled={!enabled || state.status === "checking"}
-          onClick={() => void check()}
-          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-2xs text-muted-foreground/70 outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default"
-        >
-          {state.status === "checking" && <Spinner className="size-3" />}
-          Rig {version}
-        </button>
-      </TooltipTrigger>
-      {enabled && <TooltipContent side="right">Check for updates</TooltipContent>}
-    </Tooltip>
-  );
+  // Version label stays out of the sidebar; Settings still covers check-for-updates.
+  return null;
 }

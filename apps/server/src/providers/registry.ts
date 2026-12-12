@@ -131,6 +131,15 @@ export const upcomingProviders: ProviderSpec[] = [
 
 const ORDER: ProviderId[] = ["claude", "codex", "gemini", "opencode", "cursor"];
 
+/** Sign-out commands Manage can open in Terminal, when the agent is installed. */
+const LOGOUT: Partial<Record<ProviderId, string>> = {
+  claude: "claude auth logout",
+  cursor: "cursor-agent logout",
+  codex: "codex logout",
+  opencode: "opencode auth logout",
+  // Gemini only supports /logout inside its interactive UI — no shell one-liner.
+};
+
 /** Knows every provider, which ones Rig can run, and their install/sign-in status. */
 export class ProviderRegistry {
   private statuses = new Map<ProviderId, ProviderStatus>();
@@ -189,10 +198,12 @@ export class ProviderRegistry {
             signedIn: null,
             detail: `Detection failed: ${(e as Error).message}`,
             fix: null,
+            tokenUpdate: null,
           }),
         );
+        // Catalog is useful even when detect isn't fully ok (e.g. bad cloud creds).
         const models =
-          s.supported && d.ok && s.listModels
+          s.supported && s.listModels
             ? await withTimeout(s.listModels(), 10_000).catch(() => [])
             : [];
         this.statuses.set(s.id, {
@@ -205,6 +216,8 @@ export class ProviderRegistry {
           ready: s.supported && d.ok,
           detail: s.supported ? d.detail : (d.detail ?? "Coming in a future Rig update"),
           fix: d.fix,
+          tokenUpdate: d.tokenUpdate ?? null,
+          logout: d.installed ? (LOGOUT[s.id] ?? null) : null,
           capabilities: s.capabilities,
           models,
         });
