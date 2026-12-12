@@ -16,6 +16,7 @@ import {
 } from "./lifecycle.js";
 import { Orchestrator } from "./orchestrator.js";
 import { claudeProvider } from "./providers/claude.js";
+import { codexProvider } from "./providers/codex.js";
 import { fakeProvider } from "./providers/fake.js";
 import { ProviderRegistry, upcomingProviders } from "./providers/registry.js";
 import type { ProviderAdapter } from "./providers/types.js";
@@ -57,7 +58,7 @@ const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
         { ...fakeProvider, name: `${p.name} (simulated)`, capabilities: p.capabilities },
       ]),
     )
-  : { claude: claudeProvider };
+  : { claude: claudeProvider, codex: codexProvider };
 const providers = new ProviderRegistry(adapters);
 const info: ServerInfo = {
   version: VERSION,

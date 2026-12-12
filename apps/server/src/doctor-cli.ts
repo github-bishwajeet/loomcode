@@ -1,12 +1,17 @@
 import { formatChecks, liveCheck, runChecks } from "./doctor.js";
 import { claudeProvider } from "./providers/claude.js";
+import { codexProvider } from "./providers/codex.js";
 import { ProviderRegistry } from "./providers/registry.js";
 
 const checks = await runChecks();
 if (process.argv.includes("--live")) checks.push(await liveCheck());
 console.log(`\nLoom doctor\n\n${formatChecks(checks)}\n`);
 
-const providers = await new ProviderRegistry({ claude: claudeProvider }).refresh();
+const providers = await new ProviderRegistry({
+  claude: claudeProvider,
+  codex: codexProvider,
+}).refresh();
+await codexProvider.shutdown?.();
 console.log("Agents\n");
 for (const p of providers) {
   const state = p.ready

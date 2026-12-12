@@ -410,6 +410,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 **Carried into step C:** the shared contract suite gets parameterized over adapters once a second real adapter (Codex) exists. Today it runs against the fake adapter.
 
 **Step B done (2026-12-12).**
+
 - Thread header:
   - agent picker, changeable until the first message (`thread.setProvider`, enforced on the server);
   - model field with suggestions; blank means the default.
@@ -422,3 +423,26 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - Claude model suggestions: `opus`, `sonnet`, `haiku` aliases. Verified on Bedrock (`haiku` resolved to Claude Haiku 4.5).
 - `LOOM_PROVIDER=fake` simulates all five agents, so the whole UI can be driven offline.
 - Tests: 41.
+
+**Step C done, except a real signed-in smoke test (2026-12-12).**
+- `providers/codex.ts`: one shared `codex app-server` (started lazily, restarted after a crash), with turns routed by Codex thread id.
+- Sessions: `thread/start` and `thread/resume`. A resume that fails (e.g. after the app-server lost its state) starts a new thread and shows a notice.
+- Modes:
+  - Ask first → `approvalPolicy: on-request` + `sandbox: workspace-write`;
+  - Auto-approve → `never` + `danger-full-access`.
+- Approvals:
+  - command and file change: Allow / Allow for this session / Deny;
+  - permissions: allow for this turn or session; deny grants nothing;
+  - MCP forms and user questions are declined with a notice, never left hanging.
+- Items:
+  - `commandExecution` → Bash card with output and exit code;
+  - `fileChange` → new Patch card (unified diff);
+  - MCP and dynamic tools, web search, reasoning, plan;
+  - unknown item types are logged once and skipped.
+- Sign-in uses `account/read` from the app server, which also works for custom model providers that need no OpenAI login. The check runs before each turn, because a signed-out Codex otherwise retries for about 15 s before failing. 401 errors are rewritten to "run `codex login`".
+- Stop: `turn/interrupt`, with a 5 s fallback. A Stop before the turn began means it is never started (a race found by the contract suite).
+- `test/contract.test.ts`: the shared contract suite (8 scenarios) runs against the in-process fake and against the Codex adapter driving `test/fixtures/fake-codex.mjs`. Tests: 75.
+- Verified against the real codex-cli 0.177.3 while signed out:
+  - doctor shows "Not signed in → codex login";
+  - thread creation is refused with that fix.
+- **Still to do:** one real signed-in Codex turn (needs `codex login`).
