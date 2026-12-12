@@ -20,7 +20,6 @@ import {
   isLocalMediaPath,
   isLocalPath,
   linkifyPaths,
-  localFileUrl,
   looksLikeRelativeMediaPath,
   normalizeLocalPath,
   openLocalPath,
@@ -28,6 +27,8 @@ import {
 } from "../lib/pathify";
 
 const CwdContext = createContext("");
+/** When true, local media is left as text/code — message-level MediaGrid shows previews. */
+const SuppressMediaContext = createContext(true);
 
 const rehypePlugins = [
   // Only blocks that name their language are colored; guessing is slow and often wrong.
@@ -73,68 +74,29 @@ function SvgPreview({ code }: { code: string }) {
     return URL.createObjectURL(blob);
   }, [code]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
-  return (
-    <img src={url} alt="" className="my-2 max-h-80 max-w-full rounded-lg border bg-white/5 p-2" />
-  );
-}
-
-function MediaPreview({ path, label }: { path: string; label?: string }) {
-  const url = localFileUrl(path);
-  if (/\.html?$/i.test(path)) {
-    return (
-      <div className="my-2 overflow-hidden rounded-xl border">
-        <div className="flex items-center gap-2 border-b bg-secondary/40 px-2.5 py-1.5 text-[12px] text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">{label || path}</span>
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
-            onClick={() => void openLocalPath(path)}
-          >
-            <FolderOpen className="size-3" />
-            Finder
-          </button>
-        </div>
-        <iframe title={label || path} src={url} className="h-[28rem] w-full bg-white" sandbox="" />
-      </div>
-    );
-  }
-  return (
-    <div className="my-2 inline-flex max-w-full flex-col gap-1">
-      <button type="button" onClick={() => void openLocalPath(path)} title={`Open ${path}`}>
-        <img
-          src={url}
-          alt={label ?? ""}
-          className="max-h-96 max-w-full rounded-xl border object-contain"
-        />
-      </button>
-      <button
-        type="button"
-        onClick={() => void openLocalPath(path)}
-        className="inline-flex max-w-full items-center gap-1 self-start text-[11px] text-muted-foreground hover:text-sky-400"
-      >
-        <FolderOpen className="size-3 shrink-0" />
-        <span className="truncate">{label || path}</span>
-      </button>
-    </div>
-  );
+  return <img src={url} alt="" className="my-2 max-h-80 max-w-full object-contain" />;
 }
 
 function MdImage({ src, alt }: { src?: string; alt?: string }) {
-  const cwd = useContext(CwdContext);
+  const suppress = useContext(SuppressMediaContext);
   if (!src) return null;
-  if (isLocalMediaPath(src)) {
-    const abs = resolveAgainstCwd(src, cwd);
-    if (isLocalPath(abs) || (cwd && looksLikeRelativeMediaPath(src))) {
-      return <MediaPreview path={abs} label={alt || normalizeLocalPath(src)} />;
-    }
+
+  if (
+    suppress &&
+    (src.startsWith("/__rig/attachments/") ||
+      isLocalMediaPath(src) ||
+      looksLikeRelativeMediaPath(src))
+  ) {
+    return null;
   }
-  if (isLocalPath(src)) {
+
+  if (isLocalPath(src) && !isLocalMediaPath(src)) {
     const path = normalizeLocalPath(src);
     return (
       <button
         type="button"
         onClick={() => void openLocalPath(path)}
-        className="my-2 inline-flex max-w-full items-center gap-1.5 rounded-lg border bg-secondary/60 px-2.5 py-1.5 text-left text-[13px] text-sky-400 hover:bg-secondary"
+        className="my-2 inline-flex max-w-full items-center gap-1.5 text-left text-[13px] text-sky-400 hover:text-sky-300"
         title={`Open ${path} in Finder`}
       >
         <FolderOpen className="size-3.5 shrink-0" />
@@ -142,24 +104,14 @@ function MdImage({ src, alt }: { src?: string; alt?: string }) {
       </button>
     );
   }
-  return (
-    <a href={src} target="_blank" rel="noreferrer" title={alt}>
-      <img
-        src={src}
-        alt={alt ?? ""}
-        className="my-2 max-h-96 max-w-full rounded-xl border object-contain"
-      />
-    </a>
-  );
+
+  return <img src={src} alt={alt ?? ""} className="my-2 max-h-96 max-w-full object-contain" />;
 }
 
 function MdLink({ href, children }: { href?: string; children?: ReactNode }) {
   const cwd = useContext(CwdContext);
   if (href && (isLocalPath(href) || looksLikeRelativeMediaPath(href))) {
     const path = resolveAgainstCwd(href, cwd);
-    if (isLocalMediaPath(href) && (isLocalPath(path) || cwd)) {
-      return <MediaPreview path={path} label={normalizeLocalPath(href)} />;
-    }
     return (
       <button
         type="button"
@@ -198,36 +150,13 @@ function MdCode({
   children?: ReactNode;
   inline?: boolean;
 }) {
-  const cwd = useContext(CwdContext);
   const lang = /language-([\w-]+)/.exec(className ?? "")?.[1];
   if (lang === "svg" || lang === "xml") {
     const code = codeText(children).replace(/\n$/, "");
     if (code.includes("<svg")) return <SvgPreview code={code} />;
   }
-  // Inline code from react-markdown has no language class and sits outside <pre>.
-  if (!className) {
-    const raw = codeText(children).trim();
-    if (isLocalMediaPath(raw) && cwd) {
-      const abs = resolveAgainstCwd(raw, cwd);
-      if (!/\.html?$/i.test(raw)) {
-        return (
-          <button
-            type="button"
-            title={`Open ${raw}`}
-            className="my-1 inline-block max-w-full"
-            onClick={() => void openLocalPath(abs)}
-          >
-            <img
-              src={localFileUrl(abs)}
-              alt={raw}
-              className="max-h-64 max-w-full rounded-lg border object-contain"
-            />
-          </button>
-        );
-      }
-    }
-    return <code {...props}>{children}</code>;
-  }
+  // Inline code stays code — MediaGrid handles image/SVG file previews.
+  if (!className) return <code {...props}>{children}</code>;
   return (
     <code className={className} {...props}>
       {children}
@@ -306,17 +235,28 @@ export function splitBlocks(text: string): string[] {
   return blocks;
 }
 
-export function Markdown({ text, cwd }: { text: string; cwd?: string }) {
+export function Markdown({
+  text,
+  cwd,
+  suppressMedia = true,
+}: {
+  text: string;
+  cwd?: string;
+  /** Hide inline local media (default); pair with MediaGrid at the message level. */
+  suppressMedia?: boolean;
+}) {
   const blocks = useMemo(() => splitBlocks(text), [text]);
   return (
     <CwdContext.Provider value={cwd ?? ""}>
-      <div className="prose-rig leading-relaxed break-words [overflow-wrap:anywhere]">
-        {blocks.map((block, i) => (
-          // Blocks only ever grow at the end, so the index is a stable key.
-          // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <Block key={i} text={block} />
-        ))}
-      </div>
+      <SuppressMediaContext.Provider value={suppressMedia}>
+        <div className="prose-rig leading-relaxed break-words [overflow-wrap:anywhere]">
+          {blocks.map((block, i) => (
+            // Blocks only ever grow at the end, so the index is a stable key.
+            // biome-ignore lint/suspicious/noArrayIndexKey: see above
+            <Block key={i} text={block} />
+          ))}
+        </div>
+      </SuppressMediaContext.Provider>
     </CwdContext.Provider>
   );
 }

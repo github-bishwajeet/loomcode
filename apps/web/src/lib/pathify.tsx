@@ -19,8 +19,12 @@ export function isLocalPath(href: string): boolean {
 }
 
 /** Browser URL that streams a local image/SVG/HTML file through the Rig server. */
-export function localFileUrl(path: string): string {
-  return `/__rig/local-file?path=${encodeURIComponent(normalizeLocalPath(path))}`;
+export function localFileUrl(path: string, cwd?: string): string {
+  const n = normalizeLocalPath(path);
+  const params = new URLSearchParams({ path: n });
+  // Keep the original relative path + cwd so the server can search if cwd is wrong.
+  if (cwd && looksLikeRelativeMediaPath(n)) params.set("cwd", cwd);
+  return `/__rig/local-file?${params}`;
 }
 
 export function looksLikeRelativeMediaPath(href: string): boolean {
@@ -95,7 +99,7 @@ function pathHits(text: string): PathHit[] {
   return out;
 }
 
-/** Split plain text into nodes, turning filesystem paths into buttons / media previews. */
+/** Split plain text into nodes, turning filesystem paths into Finder links (media grids handle previews). */
 export function linkifyPaths(text: string, cwd?: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let last = 0;
@@ -104,39 +108,17 @@ export function linkifyPaths(text: string, cwd?: string): ReactNode[] {
     if (hit.start > last) nodes.push(text.slice(last, hit.start));
     if (hit.lead) nodes.push(hit.lead);
     const abs = resolveAgainstCwd(hit.path, cwd);
-    const canPreview =
-      isLocalMediaPath(hit.path) &&
-      !/\.html?$/i.test(hit.path) &&
-      (isLocalPath(abs) || (Boolean(cwd) && looksLikeRelativeMediaPath(hit.path)));
-    if (canPreview) {
-      nodes.push(
-        <button
-          key={`m-${i++}-${hit.start}`}
-          type="button"
-          title={`Open ${hit.path}`}
-          className="my-1 inline-block max-w-full"
-          onClick={() => void openLocalPath(abs)}
-        >
-          <img
-            src={localFileUrl(abs)}
-            alt={hit.path}
-            className="max-h-64 max-w-full rounded-lg border object-contain"
-          />
-        </button>,
-      );
-    } else {
-      nodes.push(
-        <button
-          key={`p-${i++}-${hit.start}`}
-          type="button"
-          title={`Open ${hit.path} in Finder`}
-          className="break-all text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
-          onClick={() => void openLocalPath(abs)}
-        >
-          {hit.path}
-        </button>,
-      );
-    }
+    nodes.push(
+      <button
+        key={`p-${i++}-${hit.start}`}
+        type="button"
+        title={`Open ${hit.path} in Finder`}
+        className="break-all text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
+        onClick={() => void openLocalPath(abs)}
+      >
+        {hit.path}
+      </button>,
+    );
     last = hit.end;
   }
   if (last < text.length) nodes.push(text.slice(last));

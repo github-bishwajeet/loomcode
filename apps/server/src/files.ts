@@ -64,18 +64,27 @@ const LOCAL_MEDIA_EXT: Record<string, string> = {
   ".htm": "text/html; charset=utf-8",
 };
 
-/** Resolve a user/home path and ensure it's a real local media file we can preview. */
-export function resolveLocalMedia(raw: string): { path: string; contentType: string } | null {
-  const expanded = raw.trim().replace(/^~(?=$|\/)/, homedir());
-  if (!expanded.startsWith("/")) return null;
+const MEDIA_SEARCH_SKIP = new Set([
+  "node_modules",
+  ".git",
+  "Library",
+  ".cache",
+  "dist",
+  "build",
+  ".next",
+  "out",
+  "coverage",
+  "vendor",
+]);
+
+function mediaAt(filePath: string): { path: string; contentType: string } | null {
   let path: string;
   try {
-    path = realpathSync(resolve(expanded));
+    path = realpathSync(resolve(filePath));
   } catch {
     return null;
   }
-  const ext = extname(path).toLowerCase();
-  const contentType = LOCAL_MEDIA_EXT[ext];
+  const contentType = LOCAL_MEDIA_EXT[extname(path).toLowerCase()];
   if (!contentType) return null;
   try {
     if (!statSync(path).isFile()) return null;
@@ -83,6 +92,88 @@ export function resolveLocalMedia(raw: string): { path: string; contentType: str
     return null;
   }
   return { path, contentType };
+}
+
+/** Look for `rel` under `root`, checking each directory up to maxDepth. */
+function findRelUnder(root: string, rel: string, maxDepth: number): string | null {
+  const walk = (dir: string, depth: number): string | null => {
+    const candidate = join(dir, rel);
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      /* miss */
+    }
+    if (depth >= maxDepth) return null;
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith(".") || MEDIA_SEARCH_SKIP.has(e.name)) continue;
+      const hit = walk(join(dir, e.name), depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  try {
+    if (!statSync(root).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  return walk(root, 0);
+}
+
+/**
+ * When the thread cwd is wrong (e.g. agent saved into another repo), find the file by a
+ * trailing relative suffix under common home folders.
+ */
+function searchMediaBySuffix(input: string): { path: string; contentType: string } | null {
+  const parts = input
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((p) => p && p !== "." && p !== "..");
+  if (parts.length < 2) return null;
+  const home = homedir();
+  const roots: [string, number][] = [
+    [join(home, "Documents"), 4],
+    [join(home, "Desktop"), 3],
+    [join(home, "Downloads"), 2],
+    [home, 2],
+  ];
+  for (let n = Math.min(4, parts.length); n >= 2; n--) {
+    const rel = parts.slice(-n).join("/");
+    if (!LOCAL_MEDIA_EXT[extname(rel).toLowerCase()]) continue;
+    for (const [root, depth] of roots) {
+      const found = findRelUnder(root, rel, depth);
+      if (!found) continue;
+      const hit = mediaAt(found);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve a local media path for preview. Tries absolute path, then cwd + relative, then a
+ * short search under Documents/Desktop when the thread project isn't where the file lives.
+ */
+export function resolveLocalMedia(
+  raw: string,
+  cwd?: string,
+): { path: string; contentType: string } | null {
+  const expanded = raw.trim().replace(/^~(?=$|\/)/, homedir());
+  const candidates: string[] = [];
+  if (expanded.startsWith("/")) candidates.push(expanded);
+  else if (cwd && cwd.startsWith("/")) candidates.push(resolve(cwd, expanded));
+
+  for (const c of candidates) {
+    const hit = mediaAt(c);
+    if (hit) return hit;
+  }
+  if (!expanded) return null;
+  return searchMediaBySuffix(expanded);
 }
 
 /** Copy an on-disk image into Rig attachments (for import / tool results). */

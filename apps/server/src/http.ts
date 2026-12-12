@@ -71,7 +71,8 @@ export function createHttpApp(opts: {
   // Preview local image/SVG/HTML paths that appear in chats (T3-style inline media).
   app.get("/__rig/local-file", (c) => {
     const raw = c.req.query("path") ?? "";
-    const media = resolveLocalMedia(raw);
+    const cwd = c.req.query("cwd") || undefined;
+    const media = resolveLocalMedia(raw, cwd);
     if (!media) return c.notFound();
     const body = readFileSync(media.path);
     const headers: Record<string, string> = {

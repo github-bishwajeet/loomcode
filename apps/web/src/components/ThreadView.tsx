@@ -31,12 +31,14 @@ import { speakText } from "@/lib/speech";
 import { thinkingWord } from "@/lib/thinking-words";
 import { cn } from "@/lib/utils";
 import { loadThread, request, run } from "../lib/connection";
+import { collectThreadMedia, extractMediaFromText } from "../lib/media";
 import { linkifyPaths } from "../lib/pathify";
 import { set, showToast, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
 import { IconButton } from "./IconButton";
 import { Markdown } from "./Markdown";
+import { MediaGalleryProvider, MediaGrid } from "./MediaGallery";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { TerminalPanel } from "./TerminalPanel";
@@ -121,6 +123,17 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const [renaming, setRenaming] = useState(false);
 
   const cwd = thread.worktree?.path ?? project?.path ?? "";
+  const streamingText = useRig((s) => s.streaming[thread.id] ?? "");
+  const gallery = useMemo(() => {
+    const items = collectThreadMedia(events, cwd);
+    const seen = new Set(items.map((i) => i.id));
+    for (const m of extractMediaFromText(streamingText, cwd)) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      items.push(m);
+    }
+    return items;
+  }, [events, cwd, streamingText]);
   // Changes panel: open state is remembered; commits wait until no agent works in the project.
   const [showChanges, setShowChanges] = useState(() => localStorage.getItem("rig.changes") === "1");
   const [changeCount, setChangeCount] = useState<number | null>(null);
@@ -160,6 +173,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     });
 
   return (
+    <MediaGalleryProvider items={gallery}>
     <div className="flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="titlebar pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-background after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-gradient-to-b after:from-background after:via-background/45 after:to-transparent after:content-['']">
@@ -327,6 +341,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
         />
       )}
     </div>
+    </MediaGalleryProvider>
   );
 }
 
@@ -377,9 +392,11 @@ function groupEvents(events: ThreadEvent[], results: Results, resolved: Resolved
 /** The reply as it streams in. */
 function LiveReply({ threadId, cwd }: { threadId: string; cwd: string }) {
   const text = useRig((s) => s.streaming[threadId] ?? "");
+  const media = useMemo(() => extractMediaFromText(text, cwd), [text, cwd]);
   return (
     <div>
       <Markdown text={text} cwd={cwd} />
+      <MediaGrid items={media} />
     </div>
   );
 }
@@ -555,6 +572,7 @@ function plainAssistantText(text: string): string {
 }
 
 function AssistantMessage({ text, cwd }: { text: string; cwd?: string }) {
+  const media = useMemo(() => extractMediaFromText(text, cwd), [text, cwd]);
   const [copied, setCopied] = useState(false);
   const [reading, setReading] = useState(false);
   const voiceURI = useSettings((s) => s.readAloudVoice);
@@ -605,6 +623,7 @@ function AssistantMessage({ text, cwd }: { text: string; cwd?: string }) {
   return (
     <div>
       <Markdown text={text} cwd={cwd} />
+      <MediaGrid items={media} />
       <div className="mt-1 flex items-center gap-0.5 opacity-50 hover:opacity-80">
         <IconButton
           label={copied ? "Copied" : "Copy"}
@@ -649,28 +668,14 @@ const EventItem = memo(function EventItem(props: {
             )}
           >
             {e.images?.length ? (
-              <div
-                className={cn(
-                  "flex flex-wrap gap-1.5",
-                  right ? "justify-end" : "justify-start",
-                )}
-              >
-                {e.images.map((img) => (
-                  <a
-                    key={img.id}
-                    href={`/__rig/attachments/${img.id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={img.name}
-                  >
-                    <img
-                      src={`/__rig/attachments/${img.id}`}
-                      alt={img.name}
-                      className="max-h-40 max-w-60 rounded-xl border object-cover"
-                    />
-                  </a>
-                ))}
-              </div>
+              <MediaGrid
+                className={cn("w-full max-w-md", right ? "ml-auto" : "mr-auto")}
+                items={e.images.map((img) => ({
+                  id: `/__rig/attachments/${img.id}`,
+                  url: `/__rig/attachments/${img.id}`,
+                  label: img.name,
+                }))}
+              />
             ) : null}
             {e.text && (
               <div className="rounded-[18px] bg-secondary px-3.5 py-2 leading-relaxed whitespace-pre-wrap text-secondary-foreground">
