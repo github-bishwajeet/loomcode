@@ -42,8 +42,15 @@ Claude binary, and reads your login shell's environment, so your Claude login (i
 API key / Bedrock / Vertex settings) works when launched from the Dock. Logs:
 `~/.loomcode/logs/desktop.log`.
 
-The build is ad-hoc signed, not notarized. If macOS blocks a copy downloaded from elsewhere,
-right-click → **Open** once.
+The build is ad-hoc signed, not notarized yet, so on first launch macOS says it "could not verify
+Loom is free of malware". To open it once:
+
+1. Try to open Loom, then click **Done** on the warning.
+2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
+   the Loom message (it shows for about an hour after the attempt). Confirm with your password.
+
+Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Loom.app`. After that, Loom opens
+normally. Notarized builds are planned.
 
 ## Commands
 
