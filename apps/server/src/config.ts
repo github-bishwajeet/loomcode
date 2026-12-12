@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 export const APP_ID = "loomcode";
 
 /** Where Loom keeps its database and runtime files. Override with LOOM_DATA_DIR. */

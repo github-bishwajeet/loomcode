@@ -2,15 +2,31 @@
 
 # Loom
 
-A local-first app for working with coding agents. Point it at a project folder, chat with Claude,
-watch it work in real time, and approve file edits and commands before they run.
+A local-first desktop app for coding agents. Point it at a project folder, pick an agent, watch it
+work in real time, and approve file edits and commands before they run.
 
-> Status: early MVP. See [PLAN.md](PLAN.md) for the roadmap.
+> Status: early preview. See [PLAN.md](PLAN.md) for the roadmap.
+
+## Supported agents
+
+Loom drives the agent CLIs you already have, using their own sign-in. The **Agents** page in the app
+(and `bun run doctor`) shows what's installed and how to fix anything that isn't ready.
+
+| Agent           | Install                                        | Sign in                                         | Before each action        |
+| --------------- | ---------------------------------------------- | ----------------------------------------------- | ------------------------- |
+| **Claude Code** | bundled with Loom                              | `claude auth login`, API key, Bedrock or Vertex | Ask first or Auto-approve |
+| **Codex**       | `npm install -g @openai/codex`                 | `codex login`                                   | Ask first or Auto-approve |
+| **Gemini CLI**  | `npm install -g @google/gemini-cli`            | run `gemini` once, or `GEMINI_API_KEY`          | Ask first or Auto-approve |
+| **OpenCode**    | `npm install -g opencode-ai`                   | none needed for free models                     | Ask first or Auto-approve |
+| **Cursor**      | `curl https://cursor.com/install -fsS \| bash` | `cursor-agent login`                            | Read-only or Auto-approve |
+
+Cursor's headless mode can't ask before each action, so Loom runs it read-only unless you switch
+the thread to Auto-approve.
 
 ## Quick start
 
-Requirements: **Node 24** (22.13+ works), **Bun 1.3+**, and **Claude Code** logged in
-(`claude auth login`), or `ANTHROPIC_API_KEY` set.
+Requirements: **Node 24** (22.13+ works), **Bun 1.3+**, and at least one agent from the table
+above signed in.
 
 ```sh
 nvm use          # switches to Node 24 (from .nvmrc)
@@ -23,7 +39,7 @@ Open **http://127.0.0.1:5173**, add a project folder, and start chatting.
 Something not working? Run:
 
 ```sh
-bun run doctor            # checks Node, SQLite, data folder, Claude login
+bun run doctor            # checks Node, SQLite, data folder, and every agent
 bun run doctor -- --live  # also sends one tiny test prompt to Claude
 ```
 
@@ -38,8 +54,8 @@ bun dev:desktop           # desktop window with hot reload while developing
 ```
 
 Drag `Loom.app` into **Applications** (or open the `.dmg`). The app bundles its own server and the
-Claude binary, and reads your login shell's environment, so your Claude login (including
-API key / Bedrock / Vertex settings) works when launched from the Dock. Logs:
+Claude binary, and reads your login shell's environment, so your agents' logins (including
+API key / Bedrock / Vertex settings) and CLIs on your PATH work when launched from the Dock. Logs:
 `~/.loomcode/logs/desktop.log`.
 
 The build is ad-hoc signed, not notarized yet, so on first launch macOS says it "could not verify
@@ -67,7 +83,11 @@ normally. Notarized builds are planned.
 ## How it works
 
 ```
-apps/web (React)  ──WebSocket──►  apps/server (Node)  ──Agent SDK──►  Claude Code
+apps/web (React)  ──WebSocket──►  apps/server (Node)  ──► Claude Code   (Agent SDK)
+                                        │                ├► Codex         (codex app-server, JSON-RPC)
+                                        │                ├► Gemini CLI    (ACP)
+                                        │                ├► OpenCode      (ACP)
+                                        │                └► Cursor        (cursor-agent stream-json)
                                         └─ SQLite (built-in node:sqlite) at ~/.loomcode/loom.db
 apps/desktop (Electron) runs the same server in the background and shows the UI in a window
 ```
@@ -75,9 +95,12 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 - The UI sends **commands** (`turn.send`, `approval.respond`, …); the server streams back
   **events**. Every event is stored with a sequence number, so restarts and reconnects replay
   exactly what was missed.
-- Shared message types live in `packages/contracts`.
+- Shared message types live in `packages/contracts`. Each agent has an adapter in
+  `apps/server/src/providers/` that translates its protocol into the same events, and every adapter
+  must pass the shared contract tests in `apps/server/test/contract.test.ts`.
 - **Ask first** mode (the default) pauses on every file edit or command for your approval.
-  **Auto-approve** lets Claude run them without asking.
+  **Auto-approve** lets the agent run them without asking. Approval buttons come from the agent
+  (e.g. "Allow for this session").
 
 ## Configuration
 
@@ -92,5 +115,5 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 ## Security
 
 The server only listens on `127.0.0.1` and rejects WebSocket connections from non-local web
-pages. Claude runs with your user's permissions inside the project folder, so keep **Ask first**
-on for projects you care about.
+pages. Agents run with your user's permissions inside the project folder, so keep **Ask first**
+on for projects you care about. Codex in Ask first mode also runs inside its own workspace sandbox.
