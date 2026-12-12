@@ -47,7 +47,9 @@ manifest.packs = manifest.packs.map((p) => {
   const old = previous?.packs?.find((o) => o.name === p.name && o.id === p.id);
   if (old) {
     console.log(`  ${p.name.padEnd(9)} unchanged, reusing ${old.url}`);
-    return { ...p, url: old.url };
+    // Same files, but a rebuilt archive differs byte for byte (tar and gzip timestamps), so the
+    // hash and size must be the ones of the archive actually being downloaded.
+    return { ...p, file: old.file, url: old.url, size: old.size, sha256: old.sha256 };
   }
   console.log(`  ${p.name.padEnd(9)} new, uploading ${(p.size / 1e6).toFixed(1)} MB`);
   files.push(join(release, "packs", p.file));
