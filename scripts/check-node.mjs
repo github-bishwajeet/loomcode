@@ -1,8 +1,8 @@
-// Fails fast with a clear message if Node is too old (better-sqlite3 needs Node 22+).
-const major = Number(process.versions.node.split(".")[0]);
-if (major < 22) {
+// Fails fast with a clear message if Node is too old (Loom uses built-in node:sqlite, Node 22.13+).
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 13)) {
   console.error(
-    `\n✖ Loom needs Node 22 or newer (24 recommended). You are on Node ${process.versions.node}.\n` +
+    `\n✖ Loom needs Node 22.13 or newer (24 recommended). You are on Node ${process.versions.node}.\n` +
       "  Fix: run `nvm use` in this folder (or `nvm alias default 24`), then try again.\n",
   );
   process.exit(1);

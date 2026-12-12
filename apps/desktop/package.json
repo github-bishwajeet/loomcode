@@ -1,0 +1,19 @@
+{
+  "name": "@loomcode/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@types/node": "^24",
+    "electron": "45.7.0",
+    "esbuild": "0.28.2"
+  },
+  "main": "dist/main.cjs",
+  "scripts": {
+    "dev:desktop": "node scripts/build.mjs && electron .",
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/package.mjs",
+    "typecheck": "tsc -p ."
+  }
+}

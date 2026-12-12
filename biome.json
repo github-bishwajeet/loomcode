@@ -1,6 +1,17 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
-  "files": { "includes": ["**", "!**/dist", "!**/node_modules", "!**/.turbo", "!assets"] },
+  "files": {
+    "includes": [
+      "**",
+      "!**/dist",
+      "!**/node_modules",
+      "!**/.turbo",
+      "!assets",
+      "!apps/desktop/stage",
+      "!apps/desktop/release",
+      "!apps/desktop/build"
+    ]
+  },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true, "rules": { "recommended": true } },
   "assist": { "actions": { "source": { "organizeImports": "on" } } }

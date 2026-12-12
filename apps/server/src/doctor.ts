@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dataDir } from "./config.js";
 
 export type Check = { name: string; status: "ok" | "warn" | "fail"; detail: string; fix?: string };
@@ -50,15 +49,15 @@ export async function runChecks(): Promise<Check[]> {
   }
 
   try {
-    const Database = createRequire(import.meta.url)("better-sqlite3");
-    new Database(":memory:").close();
-    checks.push({ name: "SQLite", status: "ok", detail: "better-sqlite3 loaded" });
+    const { DatabaseSync } = await import("node:sqlite");
+    new DatabaseSync(":memory:").close();
+    checks.push({ name: "SQLite", status: "ok", detail: "built-in node:sqlite" });
   } catch (e) {
     checks.push({
       name: "SQLite",
       status: "fail",
-      detail: `better-sqlite3 failed to load: ${(e as Error).message.split("\n")[0]}`,
-      fix: "Run `nvm use` then `bun install` again (the native module must match your Node version)",
+      detail: `node:sqlite unavailable: ${(e as Error).message.split("\n")[0]}`,
+      fix: "Use Node 22.13 or newer (run `nvm use`)",
     });
   }
 

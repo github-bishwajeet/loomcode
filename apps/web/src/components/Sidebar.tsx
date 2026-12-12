@@ -20,7 +20,7 @@ export function Sidebar() {
 
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/50">
-      <div className="flex items-center justify-between px-3 py-3">
+      <div className="titlebar titlebar-mac-inset flex items-center justify-between px-3 py-3">
         <div className="flex items-center gap-2 font-semibold text-neutral-100">
           <img src="/icon.svg" alt="" className="size-5" /> Loom
         </div>

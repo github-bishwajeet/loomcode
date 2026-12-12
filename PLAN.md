@@ -129,7 +129,7 @@ settings (key, value JSON)
 
 ### Phase 4 — Ship it (2–3 weeks)
 
-- [ ] Electron app bundling server + web; auto-update
+- [x] Electron app bundling server + web (macOS arm64, ad-hoc signed) — auto-update still to do
 - [ ] Code signing (macOS notarization, Windows)
 - [ ] Onboarding: detect `claude` CLI/auth, pick first project
 - [ ] Telemetry opt-in (none by default), crash reporting (Sentry optional)
@@ -184,6 +184,19 @@ production mode (`bun run start`), 10 unit tests with the fake provider.
 Bug found during E2E and fixed: `turn.completed` was broadcast before the thread went idle, so an
 immediate follow-up message was rejected. Turborepo's strict env mode would also have hidden auth
 env vars (`ANTHROPIC_API_KEY`, AWS/Bedrock) from the server, so `envMode` is now `loose`.
+
+## 10b. Desktop app (2026-12-12)
+
+- `apps/desktop`: Electron 45 main process forks the bundled server with Electron's own Node
+  (`ELECTRON_RUN_AS_NODE`), waits for an IPC `ready` message, then loads the UI from it.
+- Switched SQLite from `better-sqlite3` to built-in `node:sqlite` → **no native modules**, nothing
+  to rebuild for Electron.
+- Login shell env is loaded at startup so Dock launches see PATH and auth env vars.
+- Native folder picker, macOS hidden-inset title bar with drag regions, single-instance lock,
+  external links open in the browser, crash dialog with restart, server stops on quit.
+- Verified: packaged app launched via `open` (Dock-like env) → server ready in <1s, no warnings,
+  real Claude turn with Write approval succeeded, quit stops the server and cleans up.
+- Size: ~560 MB app / ~275 MB DMG (Claude binary is ~300 MB of that).
 
 ## 11. Immediate next step
 

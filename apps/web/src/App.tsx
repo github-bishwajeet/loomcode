@@ -2,6 +2,7 @@ import { AlertTriangle, WifiOff } from "lucide-react";
 import { Onboarding } from "./components/Onboarding";
 import { Sidebar } from "./components/Sidebar";
 import { ThreadView } from "./components/ThreadView";
+import { desktop } from "./lib/desktop";
 import { useLoom } from "./store";
 
 export function App() {
@@ -13,7 +14,7 @@ export function App() {
 
   if (!server)
     return (
-      <div className="flex h-full items-center justify-center text-neutral-400">
+      <div className="titlebar flex h-full items-center justify-center text-neutral-400">
         <div className="text-center">
           <img src="/icon.svg" alt="" className="mx-auto mb-4 size-12 opacity-80" />
           <p>
@@ -21,9 +22,11 @@ export function App() {
               ? "Connecting to Loom…"
               : "Waiting for the Loom server to start…"}
           </p>
-          <p className="mt-2 text-sm text-neutral-600">
-            Run `bun dev` in the project folder if it isn't running.
-          </p>
+          {!desktop && (
+            <p className="mt-2 text-sm text-neutral-600">
+              Run `bun dev` in the project folder if it isn't running.
+            </p>
+          )}
         </div>
       </div>
     );
@@ -46,6 +49,7 @@ export function App() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="flex min-w-0 flex-1 flex-col">
+          {!thread && desktop && <div className="titlebar h-11 shrink-0" />}
           {thread ? (
             <ThreadView key={thread.id} thread={thread} />
           ) : hasProjects ? (

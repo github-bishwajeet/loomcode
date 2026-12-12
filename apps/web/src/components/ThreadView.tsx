@@ -43,7 +43,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b border-neutral-800 px-5 py-2.5">
+      <header className="titlebar flex items-center gap-3 border-b border-neutral-800 px-5 py-2.5">
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium text-neutral-100">{thread.title}</div>
           <div className="truncate font-mono text-xs text-neutral-500">{cwd}</div>

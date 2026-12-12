@@ -51,3 +51,19 @@ body,
   border: 1px solid #404040;
   padding: 0.25em 0.5em;
 }
+
+/* Desktop app: window drag regions and room for the macOS traffic lights. */
+.desktop .titlebar {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.desktop .titlebar button,
+.desktop .titlebar input {
+  -webkit-app-region: no-drag;
+}
+.desktop-darwin .titlebar-mac-inset {
+  padding-left: 80px;
+}
+.desktop-darwin .titlebar {
+  min-height: 44px;
+}

@@ -16,6 +16,10 @@
     },
     "test": {
       "cache": false
+    },
+    "dev:desktop": {
+      "cache": false,
+      "persistent": true
     }
   }
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import type {
   ApprovalMode,
   EventBody,
@@ -7,7 +8,6 @@ import type {
   ThreadEvent,
   ThreadStatus,
 } from "@loomcode/contracts";
-import Database from "better-sqlite3";
 
 const MIGRATIONS: string[] = [
   `
@@ -70,23 +70,38 @@ const toThread = (r: ThreadRow): Thread => ({
 export const DEFAULT_TITLE = "New thread";
 
 export class Store {
-  readonly db: Database.Database;
+  readonly db: DatabaseSync;
 
   constructor(file: string) {
-    this.db = new Database(file);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("foreign_keys = ON");
-    this.db.pragma("busy_timeout = 5000");
+    this.db = new DatabaseSync(file);
+    this.db.exec(
+      "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+    );
     this.migrate();
   }
 
+  /** Runs fn inside a transaction (node:sqlite has no transaction helper). */
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
   private migrate() {
-    const current = this.db.pragma("user_version", { simple: true }) as number;
+    const { user_version: current } = this.db.prepare("PRAGMA user_version").get() as {
+      user_version: number;
+    };
     for (let v = current; v < MIGRATIONS.length; v++) {
-      this.db.transaction(() => {
+      this.tx(() => {
         this.db.exec(MIGRATIONS[v] as string);
-        this.db.pragma(`user_version = ${v + 1}`);
-      })();
+        this.db.exec(`PRAGMA user_version = ${v + 1}`);
+      });
     }
   }
 
@@ -170,7 +185,9 @@ export class Store {
     }
     sets.push("updated_at = ?");
     values.push(Date.now(), id);
-    this.db.prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    this.db
+      .prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`)
+      .run(...(values as (string | number | null)[]));
     return this.getThread(id) as Thread;
   }
 
@@ -183,7 +200,7 @@ export class Store {
   /** Atomically assigns the next seq for the thread and stores the event. */
   appendEvent(threadId: string, body: EventBody): ThreadEvent {
     const createdAt = Date.now();
-    return this.db.transaction(() => {
+    return this.tx(() => {
       const { last_seq } = this.db
         .prepare(
           "UPDATE threads SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
@@ -195,7 +212,7 @@ export class Store {
         )
         .run(threadId, last_seq, body.type, JSON.stringify(body), createdAt);
       return { ...body, seq: last_seq, threadId, createdAt } as ThreadEvent;
-    })();
+    });
   }
 
   eventsAfter(threadId: string, afterSeq: number): ThreadEvent[] {

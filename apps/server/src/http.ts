@@ -9,7 +9,8 @@ import { APP_ID } from "./config.js";
 import { type Orchestrator, UserError } from "./orchestrator.js";
 import type { Store } from "./store.js";
 
-const WEB_DIST = fileURLToPath(new URL("../../web/dist", import.meta.url));
+const WEB_DIST =
+  process.env.LOOM_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
 
 /** Only pages served from this machine may connect (blocks drive-by websites). */
 export function isAllowedOrigin(origin: string | undefined): boolean {

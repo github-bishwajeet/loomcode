@@ -18,12 +18,18 @@ import { Store } from "./store.js";
 
 const log = (s: string) => console.log(`[loom] ${s}`);
 
+/** When launched by the desktop app, report status over IPC. */
+type ParentMessage = { type: "ready"; port: number } | { type: "fatal"; message: string };
+const tellParent = (msg: ParentMessage) => process.send?.(msg);
+
 // 1. Preflight
 const checks = await runChecks();
 const problems = checks.filter((c) => c.status !== "ok");
 if (problems.length) console.log(`\n${formatChecks(problems)}\n`);
-if (checks.some((c) => c.status === "fail" && c.name !== "Claude auth")) {
+const fatal = checks.filter((c) => c.status === "fail" && c.name !== "Claude auth");
+if (fatal.length) {
   console.error("[loom] Cannot start. Fix the problems above (or run `bun run doctor`).");
+  tellParent({ type: "fatal", message: formatChecks(fatal) });
   process.exit(1);
 }
 
@@ -70,6 +76,7 @@ await new Promise<void>((resolve, reject) => {
   server.listen(port, "127.0.0.1");
 });
 writeServerFile(port);
+tellParent({ type: "ready", port });
 log(`Server ready on http://127.0.0.1:${port} (provider: ${provider.id}, data: ${dir})`);
 if (serveWeb) log(`Open Loom: http://127.0.0.1:${port}`);
 
@@ -90,3 +97,5 @@ const shutdown = async (signal: string) => {
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("exit", () => removeServerFile());
+// Desktop app quit or crashed: don't linger as an orphan.
+process.on("disconnect", () => void shutdown("parent exit"));

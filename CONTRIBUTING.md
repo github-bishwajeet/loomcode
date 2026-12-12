@@ -13,6 +13,7 @@ reproduce, and your OS / Node version. The output of `bun run doctor` helps a lo
 1. Fork the repo and create a branch.
 2. `nvm use && bun install && bun dev`
 3. Make your change. Before opening the PR, run:
+
    ```sh
    bun run lint && bun run typecheck && bun run test
    ```
