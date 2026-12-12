@@ -122,7 +122,7 @@ settings (key, value JSON)
 ### Phase 3 — Power features (2–4 weeks)
 
 - [ ] Integrated terminal (node-pty + xterm.js) per thread
-- [ ] Codex provider adapter (`codex app-server` JSON-RPC)
+- [ ] Multi-provider: Codex, Gemini, OpenCode, Cursor (see section 12)
 - [ ] Loom MCP server injected into agents (e.g. spawn sub-thread, read other thread)
 - [ ] Attachments (images/files) in prompts
 - [ ] Keyboard shortcuts, command palette, themes
@@ -200,4 +200,172 @@ env vars (`ANTHROPIC_API_KEY`, AWS/Bedrock) from the server, so `envMode` is now
 
 ## 11. Immediate next step
 
-Continue **Phase 2**: git status/diff panel, worktree per thread, model picker, thread rename in UI, code highlighting, and long-transcript virtualization.
+Next: **multi-provider support (section 12, step A)**, then continue **Phase 2**: git status/diff panel, worktree per thread, model picker, thread rename in UI, code highlighting, and long-transcript virtualization.
+
+## 12. Multi-provider plan (Claude, Codex, Gemini, OpenCode, Cursor)
+
+### 12.1 Verified spike (2026-12-12)
+
+Installed each CLI into a scratch folder and ran its machine protocol handshake (no accounts needed):
+
+| Agent       | Version tested | Protocol                                     | Handshake | Sessions     | Per-tool approvals            |
+| ----------- | -------------- | -------------------------------------------- | --------- | ------------ | ----------------------------- |
+| Claude Code | SDK 0.3.341    | Agent SDK `query()` (current adapter)        | ✅ in use  | `resume`     | ✅ `canUseTool`                |
+| Codex       | 0.177.3        | `codex app-server`, JSON-RPC over stdio      | ✅         | `thread/resume` | ✅ command, file change, permissions |
+| Gemini CLI  | 0.73.0         | ACP (`gemini --acp`)                         | ✅         | `loadSession` | ✅ `session/request_permission` |
+| OpenCode    | 1.19.6         | ACP (`opencode acp`)                         | ✅         | load, resume, fork | ✅ `session/request_permission` |
+| Cursor      | 2026.01.28     | `cursor-agent -p --output-format stream-json` | n/a (CLI) | `--resume <chatId>` | ❌ only `--force` or read-only `--mode` |
+
+Findings that shape the design:
+
+- **Gemini and OpenCode speak the same protocol (ACP)**, so one generic ACP adapter covers both, and
+  any future ACP agent (e.g. Copilot, Qwen, Goose) becomes a config entry, not new code.
+- Codex `account/read` returns `requiresOpenaiAuth` when logged out → clean "not signed in" check.
+  Gemini/OpenCode return `authMethods` in `initialize`; failure shows up on `session/new`.
+- Codex approval decisions include `acceptForSession` and `cancel`; ACP permission requests carry
+  their own option list (`allow_once`, `allow_always`, `reject_once`, …). The UI must render the
+  options the agent offers, not a hardcoded Allow/Deny.
+- Cursor headless mode cannot ask per tool. It gets only two modes: **Read-only** (`--mode ask`)
+  and **Auto-approve** (`--force`). The UI must say so instead of pretending Ask-first works.
+- Only Claude is signed in on this machine. Codex (ChatGPT or `OPENAI_API_KEY`), Gemini (Google
+  login or `GEMINI_API_KEY`), OpenCode (`opencode auth login`) and Cursor (`cursor-agent login`)
+  each need an account before real end-to-end tests can run.
+
+### 12.2 Honest goal
+
+"Zero bugs" can't be promised for software that drives five fast-moving third-party CLIs. What we
+**can** promise, and will enforce as the definition of done:
+
+1. Every edge case in the matrix below has a written, automated test.
+2. Every provider passes the same shared contract test suite against a recorded or fake agent.
+3. Every provider passes a real end-to-end smoke run before release.
+4. Unknown or newer protocol messages never crash Loom; they degrade to a generic card + a log line.
+
+### 12.3 Design
+
+**Adapter families**
+
+```
+ProviderAdapter (existing interface, extended)
+├─ ClaudeAdapter     Agent SDK (exists)
+├─ CodexAdapter      one shared `codex app-server` process, many threads (JSON-RPC client)
+├─ AcpAdapter        generic ACP client, one process per running thread
+│   ├─ gemini   → `gemini --acp`
+│   └─ opencode → `opencode acp`
+└─ CursorAdapter     one `cursor-agent -p` process per turn, stream-json parser
+```
+
+**Shared infrastructure (built once, used by every adapter)**
+
+- `AgentProcess`: spawn in its own process group, line-buffered stdout (handles partial lines,
+  huge lines up to a cap, non-JSON noise), stderr ring buffer (last 200 lines), exit tracking,
+  graceful stop → SIGTERM → SIGKILL of the whole group after a timeout (kills child shells too).
+- `JsonRpcPeer`: request/response with ids and per-request timeouts, notifications, and
+  **server-to-client requests** (approvals). Any server request we don't understand gets an
+  immediate safe answer (decline/cancel) so the agent never hangs waiting on us.
+- `ProviderRegistry`: id, display name, binary lookup (login-shell PATH + known install paths),
+  minimum version, auth check, capabilities (`approvals: "per-tool" | "none"`, `resume`, `models`,
+  `interrupt`), and install hint text.
+
+**Contract changes (`packages/contracts`)**
+
+- `ProviderId = "claude" | "codex" | "gemini" | "opencode" | "cursor"`.
+- `Thread.provider` (column already exists) + new `Thread.model` (nullable = provider default).
+- `approval.requested` gains `kind` (`command | file | permission | question | other`), a
+  human `title`, and `options: {id, label, kind: allow|deny}[]`. `approval.respond` sends an
+  option id. Old Claude events keep working (default options Allow/Deny).
+- New events: `notice` (non-fatal info, e.g. "Session could not be resumed, started a new one"),
+  `reasoning.text` (collapsed by default), `usage` (tokens/cost when the provider reports it).
+- New commands: `providers.list` (installed, version, signed in, models, capabilities),
+  `thread.create` gains `provider` and `model`.
+- DB migration v2: add `threads.model`. No data loss; existing threads stay `claude`.
+
+**Normalization rules (every adapter maps into the same events)**
+
+| Provider concept                         | Loom event                                   |
+| ---------------------------------------- | -------------------------------------------- |
+| Text deltas (`item/agentMessage/delta`, ACP `agent_message_chunk`, stream-json partials) | `delta`, then one `assistant.text` per message |
+| Command run (Codex `commandExecution`, ACP `tool_call` kind execute) | `tool.call` name `Bash`, `tool.result` with output |
+| File edit (Codex `fileChange` patch, ACP diff content) | `tool.call` name `Edit` with old/new → existing diff view |
+| Read/search/fetch                        | `tool.call` with the closest name, generic card otherwise |
+| Plan / todo updates                      | `tool.call` name `Plan`, rendered as a checklist |
+| Reasoning                                | `reasoning.text`                             |
+| Unknown item type                        | `tool.call` with raw JSON, generic card, warning logged once per type |
+
+### 12.4 Edge-case matrix (each row = at least one automated test)
+
+**Install & auth**
+- CLI not installed → provider shown disabled with install command; thread creation blocked.
+- CLI older than minimum version → warning with upgrade command; newer than tested → allowed, logged.
+- Not signed in / token expired / signed out mid-session → turn ends `error` with "Sign in with …".
+- Dock-launched desktop app: binary found via login-shell PATH and known paths (`~/.local/bin`,
+  Homebrew, npm global, `~/.bun/bin`).
+- API-key env vars present only in shell profile → covered by existing login-shell env loading.
+
+**Process lifecycle**
+- Agent exits mid-turn (crash, OOM) → turn `error` with last stderr lines; thread usable again.
+- Agent hangs: no output for N minutes while not waiting on an approval → watchdog ends the turn.
+- Shared Codex process dies → every running Codex turn ends with error, process restarts lazily,
+  threads resume via `thread/resume` on the next message.
+- Spawn fails (EACCES, ENOENT, quarantined binary) → clear error, no orphan state.
+- Loom quits or crashes → all agent process groups killed; on next boot running threads are marked
+  interrupted (exists) and leftover PIDs from `server.json` are cleaned up.
+- Many threads at once → configurable max concurrent agent processes; extra turns get a clear error.
+
+**Turns & interrupt**
+- Interrupt before session started, during streaming, during a tool run, while an approval is pending.
+- Interrupt where the agent ignores cancel → hard kill after timeout, turn `interrupted`.
+- Double interrupt, interrupt after completion → no-op, no duplicate events.
+- Message sent while a turn is running → rejected (exists); later: queue or steer (Codex `turn/steer`).
+- Empty response, response with only tool calls, very long output (truncate tool results at 20k, exists).
+
+**Approvals**
+- Approval arrives after the user interrupted → auto-declined, never shown.
+- Duplicate or stale `approval.respond` (wrong id, already resolved) → ack error, no state change.
+- Agent offers "allow for session/always" → shown as an option; Loom records it as an event.
+- Auto mode → Loom answers allow without showing a card (Codex/ACP), `--force` for Cursor.
+- Provider without per-tool approvals → mode toggle shows Read-only / Auto only.
+- Loom restarted with approvals pending → resolved as denied on recovery (exists for Claude; extend).
+- Questions to the user (Codex `requestUserInput`, MCP elicitation) → v1: declined with a notice; later: a form card.
+
+**Sessions**
+- Resume id no longer valid (agent data deleted, CLI upgraded) → start a new session, emit `notice`.
+- Provider can't change after a thread's first turn (sessions aren't portable); offer "new thread".
+- Model removed or unavailable → turn error lists available models; picker refreshes.
+
+**Protocol robustness**
+- Malformed JSON line, unknown method, missing fields → logged and skipped, never crash.
+- Out-of-order notifications (delta after item completed) → ignored safely.
+- Zod-validate every inbound message we act on; unknown extra fields allowed.
+
+**Desktop packaging**
+- Only Claude's binary stays bundled (others are detected, not shipped, to keep size sane).
+- Paths with spaces/unicode, symlinked project folders (realpath, exists).
+
+### 12.5 Testing strategy
+
+- **Fake agents**: `test/fixtures/fake-codex.mjs` (JSON-RPC app-server) and `fake-acp.mjs`
+  (ACP agent) and `fake-cursor.mjs` (stream-json) that script every edge case above: crash, hang,
+  garbage lines, approval, slow cancel, invalid resume, unknown item types.
+- **Shared contract suite**: one test file run against every adapter (fake + recorded): order and
+  seq, streaming, approval allow/deny, interrupt in each state, crash, resume, recovery.
+- **Recorded sessions**: capture real protocol transcripts (JSONL) once per provider/version, replay
+  them in CI. Re-record when bumping a CLI version.
+- **Real smoke tests** (`bun run doctor --live --provider <id>`): one tiny prompt per signed-in
+  provider; run locally before every release.
+- **CI**: GitHub Actions with lint, typecheck, unit + contract suites (fakes only, no accounts).
+
+### 12.6 Build order
+
+| Step | Work                                                                                  | Done when |
+| ---- | ------------------------------------------------------------------------------------- | --------- |
+| A    | Contracts v2, DB migration, `ProviderRegistry`, `AgentProcess`, `JsonRpcPeer`, fake agents, shared contract suite against Claude + fake | Claude passes suite, no behaviour change |
+| B    | UI: provider + model picker on new thread, provider badge, options-based approval card, capability-aware mode toggle, Settings → Providers status page | all fakes drivable from the UI |
+| C    | Codex adapter                                                                          | contract suite + real smoke run |
+| D    | ACP adapter, Gemini + OpenCode entries                                                 | contract suite + real smoke run for both |
+| E    | Cursor adapter (read-only / auto modes)                                                | contract suite + real smoke run |
+| F    | Doctor per provider, README/docs, portfolio page update, release 0.2.0                | fresh-Mac first run is smooth for each provider |
+
+**Blocking input from you:** an account for each provider to run real smoke tests (Codex: ChatGPT
+login or OpenAI API key; Gemini: Google login or Gemini API key; OpenCode: any provider it
+supports; Cursor: Cursor account). Steps A, B and every fake/contract test can proceed without them.
