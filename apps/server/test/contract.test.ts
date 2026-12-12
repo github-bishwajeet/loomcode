@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ProviderId, ThreadEvent } from "@loomcode/contracts";
+import type { ProviderId, ThreadEvent } from "@rigcode/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { Orchestrator } from "../src/orchestrator.js";
 import { createAcpProvider, opencodeSpec } from "../src/providers/acp.js";
@@ -84,7 +84,7 @@ const waitFor = async (cond: () => boolean, ms = 5000) => {
 
 describe.each(CASES)("provider contract: $name", ({ id, make, prompts, approvals = true }) => {
   function setup() {
-    const dir = mkdtempSync(join(tmpdir(), "loom-contract-"));
+    const dir = mkdtempSync(join(tmpdir(), "rig-contract-"));
     const store = new Store(join(dir, "t.db"));
     const orch = new Orchestrator(store, new ProviderRegistry({ [id]: make() }, []), () => {});
     cleanups.push(() => orch.shutdown());

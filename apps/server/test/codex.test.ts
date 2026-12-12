@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ServerMessage, ThreadEvent } from "@loomcode/contracts";
+import type { ServerMessage, ThreadEvent } from "@rigcode/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { Orchestrator } from "../src/orchestrator.js";
 import { createCodexProvider, newCodexTurnState, translateCodex } from "../src/providers/codex.js";
@@ -25,7 +25,7 @@ function setup() {
     args: [FAKE_CODEX],
     log: (m) => logs.push(m),
   });
-  const dir = mkdtempSync(join(tmpdir(), "loom-codex-"));
+  const dir = mkdtempSync(join(tmpdir(), "rig-codex-"));
   const store = new Store(join(dir, "t.db"));
   const sent: ServerMessage[] = [];
   const registry = new ProviderRegistry({ claude: fakeProvider, codex }, []);

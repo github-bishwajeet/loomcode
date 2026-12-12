@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 async function start() {
-  const store = new Store(join(mkdtempSync(join(tmpdir(), "loom-http-")), "t.db"));
+  const store = new Store(join(mkdtempSync(join(tmpdir(), "rig-http-")), "t.db"));
   let orch!: Orchestrator;
   const { app, injectWebSocket, broadcast } = createHttpApp({
     store,

@@ -11,12 +11,12 @@ import { Store } from "../src/store.js";
 
 // Isolate from the developer's own Git config.
 const saved = { ...process.env };
-const home = mkdtempSync(join(tmpdir(), "loom-git-home-"));
+const home = mkdtempSync(join(tmpdir(), "rig-git-home-"));
 const globalConfig = join(home, "gitconfig");
 beforeAll(() => {
   writeFileSync(
     globalConfig,
-    "[user]\n\tname = Loom Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n",
+    "[user]\n\tname = Rig Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n",
   );
   process.env.GIT_CONFIG_GLOBAL = globalConfig;
   process.env.GIT_CONFIG_NOSYSTEM = "1";
@@ -28,7 +28,7 @@ afterAll(() => {
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 function repo(commit = true) {
-  const dir = mkdtempSync(join(tmpdir(), "loom-git-"));
+  const dir = mkdtempSync(join(tmpdir(), "rig-git-"));
   sh(dir, "init", "-q");
   if (commit) {
     writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
@@ -42,7 +42,7 @@ function repo(commit = true) {
 
 describe("git status", () => {
   it("reports non-repos without throwing", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "loom-norepo-"));
+    const dir = mkdtempSync(join(tmpdir(), "rig-norepo-"));
     expect(await gitStatus(dir)).toMatchObject({ isRepo: false, files: [] });
   });
 
@@ -225,7 +225,7 @@ describe("git commands via the orchestrator", () => {
   it("blocks commits while an agent works in the project", async () => {
     const dir = repo();
     writeFileSync(join(dir, "a.txt"), "changed\n");
-    const store = new Store(join(mkdtempSync(join(tmpdir(), "loom-db-")), "t.db"));
+    const store = new Store(join(mkdtempSync(join(tmpdir(), "rig-db-")), "t.db"));
     const orch = new Orchestrator(
       store,
       new ProviderRegistry({ claude: fakeProvider }, []),
@@ -251,7 +251,7 @@ describe("git commands via the orchestrator", () => {
 describe("worktree per thread", () => {
   async function setupWt() {
     const dir = repo();
-    const data = mkdtempSync(join(tmpdir(), "loom-wt-data-"));
+    const data = mkdtempSync(join(tmpdir(), "rig-wt-data-"));
     const store = new Store(join(data, "t.db"));
     const orch = new Orchestrator(
       store,
@@ -287,7 +287,7 @@ describe("worktree per thread", () => {
     const t = await c.newThread();
     const { worktree } = await c.enable(t.id);
     expect(worktree).toMatchObject({
-      branch: expect.stringMatching(/^loom\//),
+      branch: expect.stringMatching(/^rig\//),
       baseBranch: "main",
     });
     expect(exists(join(worktree.path, "a.txt"))).toBe(true);
@@ -397,7 +397,7 @@ describe("worktree per thread", () => {
     await c.idle(t.id);
     await expect(c.enable(t.id)).rejects.toThrow(/before its first message/);
 
-    const noRepo = mkdtempSync(join(tmpdir(), "loom-plain-"));
+    const noRepo = mkdtempSync(join(tmpdir(), "rig-plain-"));
     const fresh = repo(false);
     for (const [path, msg] of [
       [noRepo, /need a Git repository/],
@@ -415,7 +415,7 @@ describe("worktree per thread", () => {
 describe("merging a worktree thread back", () => {
   async function setupMerge() {
     const dir = repo();
-    const data = mkdtempSync(join(tmpdir(), "loom-merge-data-"));
+    const data = mkdtempSync(join(tmpdir(), "rig-merge-data-"));
     const store = new Store(join(data, "t.db"));
     const orch = new Orchestrator(
       store,

@@ -1,5 +1,5 @@
 {
-  "name": "loomcode",
+  "name": "rigcode",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.3.5",
@@ -14,7 +14,7 @@
     "dev": "node scripts/check-node.mjs && turbo run dev",
     "dev:desktop": "node scripts/check-node.mjs && turbo run dev dev:desktop",
     "build": "turbo run build",
-    "start": "node scripts/check-node.mjs && turbo run build --filter=@loomcode/web && bun run --cwd apps/server start",
+    "start": "node scripts/check-node.mjs && turbo run build --filter=@rigcode/web && bun run --cwd apps/server start",
     "package:desktop": "node scripts/check-node.mjs && bun run --cwd apps/desktop package",
     "doctor": "node scripts/check-node.mjs && bun run --cwd apps/server doctor",
     "typecheck": "turbo run typecheck",

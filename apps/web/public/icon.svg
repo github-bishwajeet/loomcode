@@ -1,5 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Loom">
-  <title>Loom</title>
-  <rect width="64" height="64" rx="14" fill="#0d9488"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">L</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Rig">
+<title>Rig</title>
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c1f"/><stop offset="1" stop-color="#000000"/></linearGradient>
+<linearGradient id="mk" gradientUnits="userSpaceOnUse" x1="0" y1="270" x2="0" y2="800"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9c9ce"/></linearGradient>
+<linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="380"><stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.25" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="clip"><rect width="1024" height="1024" rx="228"/></clipPath>
+</defs>
+<rect width="1024" height="1024" rx="228" fill="url(#tile)"/>
+<rect x="300" y="300" width="424" height="424" fill="url(#mk)"/><rect x="456" y="384" width="124" height="88" fill="#0b0b0c"/><path d="M 456 724 V 590 L 590 724 Z" fill="#0b0b0c"/><path d="M 724 520 L 640 590 L 724 660 Z" fill="#0b0b0c"/>
+<g clip-path="url(#clip)"><path d="M -20 -20 H 1044 V 400 C 760 470 264 470 -20 400 Z" fill="url(#shine)"/></g>
+<rect x="3" y="3" width="1018" height="1018" rx="225" fill="none" stroke="url(#rim)" stroke-width="6"/>
+<rect x="1.5" y="1.5" width="1021" height="1021" rx="226.5" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="3"/>
 </svg>

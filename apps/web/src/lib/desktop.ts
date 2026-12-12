@@ -1,5 +1,5 @@
-/** Present only when running inside the Loom desktop app (see apps/desktop/src/preload.ts). */
-type LoomDesktop = { platform: string; pickFolder: () => Promise<string | null> };
+/** Present only when running inside the Rig desktop app (see apps/desktop/src/preload.ts). */
+type RigDesktop = { platform: string; pickFolder: () => Promise<string | null> };
 
-export const desktop: LoomDesktop | undefined = (window as unknown as { loomDesktop?: LoomDesktop })
-  .loomDesktop;
+export const desktop: RigDesktop | undefined = (window as unknown as { rigDesktop?: RigDesktop })
+  .rigDesktop;

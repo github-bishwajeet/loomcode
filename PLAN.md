@@ -1,7 +1,7 @@
-# Loom — Build Plan
+# Rig — Build Plan
 
 > A local-first GUI for orchestrating coding agents (Claude Code first, Codex later).
-> Codename: `spark` · Public name: **Loom** · Package/org: `loomcode`
+> Codename: `spark` · Public name: **Rig** · Package/org: `rigcode`
 
 ---
 
@@ -55,7 +55,7 @@ packages/contracts  shared Zod schemas (commands, events, entities)
 ```ts
 interface ProviderAdapter {
   id: "claude" | "codex";
-  startTurn(input: { threadId; cwd; prompt; sessionId? }): AsyncIterable<LoomEvent>;
+  startTurn(input: { threadId; cwd; prompt; sessionId? }): AsyncIterable<RigEvent>;
   interrupt(threadId: string): Promise<void>;
   respondApproval(threadId: string, id: string, decision: "allow" | "deny"): Promise<void>;
 }
@@ -64,7 +64,7 @@ interface ProviderAdapter {
 ## 4. Repo layout
 
 ```
-loomcode/
+rigcode/
 ├─ apps/
 │  ├─ server/   src/{index,ws,orchestrator,providers/claude,db,git}.ts
 │  ├─ web/      src/{routes,components,store,lib/ws}.tsx
@@ -92,10 +92,10 @@ settings (key, value JSON)
 - [x] Monorepo with Bun workspaces + Turborepo, TS strict, Biome lint/format
 - [x] `.nvmrc` = `24`, `engines.node >=22`; exact pins for Agent SDK, Hono 4, Zod 4
 - [x] `packages/contracts` with initial Zod schemas
-- [x] `bun dev` runs server (Node via `tsx watch`) + web (Vite) concurrently; UI finds the server via `/__loom/server` (works even if the port changed)
+- [x] `bun dev` runs server (Node via `tsx watch`) + web (Vite) concurrently; UI finds the server via `/__rig/server` (works even if the port changed)
 - [x] **Preflight check on boot** (`bun run doctor` + server startup): Node ≥24, `claude` CLI found, auth OK, data dir writable, port free
-- [x] **Port handling:** if the port is busy, detect a stale Loom server (PID file) and kill it, otherwise pick the next free port and print it — never crash with `EADDRINUSE`
-- [x] Data dir `~/.loomcode/` created on first run; DB + migrations applied automatically
+- [x] **Port handling:** if the port is busy, detect a stale Rig server (PID file) and kill it, otherwise pick the next free port and print it — never crash with `EADDRINUSE`
+- [x] Data dir `~/.rigcode/` created on first run; DB + migrations applied automatically
 - **Done when:** fresh clone → `nvm use && bun install && bun dev` → browser shows "connected" with zero manual steps.
 
 ### Phase 1 — MVP: one thread, one agent (1–3 days)
@@ -106,7 +106,7 @@ settings (key, value JSON)
 - [x] Web: project picker (path input), thread list, chat view with streaming text
 - [x] Render tool calls (collapsible) and file edits as diffs
 - [x] Reconnect + replay by `lastSeq`
-- **Done when:** ask Loom to edit a file in a real repo, watch it stream, restart app, history is still there.
+- **Done when:** ask Rig to edit a file in a real repo, watch it stream, restart app, history is still there.
 
 ### Phase 2 — Daily-driver (1–2 weeks)
 
@@ -118,13 +118,13 @@ settings (key, value JSON)
 - [x] Markdown + code highlighting (section 15)
 - [ ] Long-transcript virtualization
 - [ ] Error handling: agent crash, auth missing, process cleanup
-- **Done when:** you use Loom instead of the CLI for a full day.
+- **Done when:** you use Rig instead of the CLI for a full day.
 
 ### Phase 3 — Power features (2–4 weeks)
 
 - [ ] Integrated terminal (node-pty + xterm.js) per thread
 - [ ] Multi-provider: Codex, Gemini, OpenCode, Cursor (see section 12)
-- [ ] Loom MCP server injected into agents (e.g. spawn sub-thread, read other thread)
+- [ ] Rig MCP server injected into agents (e.g. spawn sub-thread, read other thread)
 - [ ] Attachments (images/files) in prompts
 - [ ] Keyboard shortcuts, command palette, themes
 
@@ -134,7 +134,7 @@ settings (key, value JSON)
 - [ ] Code signing (macOS notarization, Windows)
 - [ ] Onboarding: detect `claude` CLI/auth, pick first project
 - [ ] Telemetry opt-in (none by default), crash reporting (Sentry optional)
-- [ ] Docs site, README, license (MIT), landing page at `loomcode.dev`
+- [ ] Docs site, README, license (MIT), landing page at `rigcode.dev`
 - [ ] Pre-launch: domain, GitHub org, trademark check
 
 ## 7. Quality & process
@@ -240,7 +240,7 @@ Findings that shape the design:
 1. Every edge case in the matrix below has a written, automated test.
 2. Every provider passes the same shared contract test suite against a recorded or fake agent.
 3. Every provider passes a real end-to-end smoke run before release.
-4. Unknown or newer protocol messages never crash Loom; they degrade to a generic card + a log line.
+4. Unknown or newer protocol messages never crash Rig; they degrade to a generic card + a log line.
 
 ### 12.3 Design
 
@@ -283,7 +283,7 @@ ProviderAdapter (existing interface, extended)
 
 **Normalization rules (every adapter maps into the same events)**
 
-| Provider concept                                                                         | Loom event                                                            |
+| Provider concept                                                                         | Rig event                                                            |
 | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | Text deltas (`item/agentMessage/delta`, ACP `agent_message_chunk`, stream-json partials) | `delta`, then one `assistant.text` per message                        |
 | Command run (Codex `commandExecution`, ACP `tool_call` kind execute)                     | `tool.call` name `Bash`, `tool.result` with output                    |
@@ -311,7 +311,7 @@ ProviderAdapter (existing interface, extended)
 - Shared Codex process dies → every running Codex turn ends with error, process restarts lazily,
   threads resume via `thread/resume` on the next message.
 - Spawn fails (EACCES, ENOENT, quarantined binary) → clear error, no orphan state.
-- Loom quits or crashes → all agent process groups killed; on next boot running threads are marked
+- Rig quits or crashes → all agent process groups killed; on next boot running threads are marked
   interrupted (exists) and leftover PIDs from `server.json` are cleaned up.
 - Many threads at once → configurable max concurrent agent processes; extra turns get a clear error.
 
@@ -327,10 +327,10 @@ ProviderAdapter (existing interface, extended)
 
 - Approval arrives after the user interrupted → auto-declined, never shown.
 - Duplicate or stale `approval.respond` (wrong id, already resolved) → ack error, no state change.
-- Agent offers "allow for session/always" → shown as an option; Loom records it as an event.
-- Auto mode → Loom answers allow without showing a card (Codex/ACP), `--force` for Cursor.
+- Agent offers "allow for session/always" → shown as an option; Rig records it as an event.
+- Auto mode → Rig answers allow without showing a card (Codex/ACP), `--force` for Cursor.
 - Provider without per-tool approvals → mode toggle shows Read-only / Auto only.
-- Loom restarted with approvals pending → resolved as denied on recovery (exists for Claude; extend).
+- Rig restarted with approvals pending → resolved as denied on recovery (exists for Claude; extend).
 - Questions to the user (Codex `requestUserInput`, MCP elicitation) → v1: declined with a notice; later: a form card.
 
 **Sessions**
@@ -386,7 +386,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
   - `ProviderId`, `Thread.model`, approval `kind`/`title`/`options`, `optionId` on responses;
   - `notice` and `reasoning.text` events;
   - `providers.list` and `thread.setModel` commands; `providers` in the snapshot.
-- DB migration v2 (`threads.model`), tested against a Loom 0.1 database.
+- DB migration v2 (`threads.model`), tested against a Rig 0.1 database.
 - `agents/process.ts` (`AgentProcess`):
   - process group per agent, SIGTERM then SIGKILL (child shells too);
   - line splitter that handles partial, CRLF and oversized lines;
@@ -399,8 +399,8 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
   - per-thread provider and model;
   - option-based approvals, validated, with auto mode picking the first allow option;
   - approvals that arrive after Stop are declined silently;
-  - idle watchdog (`LOOM_AGENT_IDLE_TIMEOUT_MS`, default 30 min, paused while waiting on the user);
-  - concurrent turn cap (`LOOM_MAX_RUNNING_TURNS`, default 8).
+  - idle watchdog (`RIG_AGENT_IDLE_TIMEOUT_MS`, default 30 min, paused while waiting on the user);
+  - concurrent turn cap (`RIG_MAX_RUNNING_TURNS`, default 8).
 - UI:
   - renders agent-provided approval options, notices and reasoning;
   - agent name in place of hard-coded "Claude";
@@ -422,7 +422,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
   - a copyable fix command and a "Check again" button;
   - the sidebar shows a dot when an agent needs attention.
 - Claude model suggestions: `opus`, `sonnet`, `haiku` aliases. Verified on Bedrock (`haiku` resolved to Claude Haiku 4.5).
-- `LOOM_PROVIDER=fake` simulates all five agents, so the whole UI can be driven offline.
+- `RIG_PROVIDER=fake` simulates all five agents, so the whole UI can be driven offline.
 - Tests: 41.
 
 **Step C done, except a real signed-in smoke test (2026-12-12).**
@@ -460,7 +460,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - Tool cards appear only once the input is known (agents send an empty `rawInput` first). They map to Bash, Edit or Write (from ACP diffs or raw input), Read, Grep and WebFetch.
 - Approvals use the agent's own options (Allow once / Always allow / Reject). A request arriving after Stop is answered `cancelled`.
 - Stop: `session/cancel`, with a 5 s fallback for agents that never answer.
-- OpenCode doesn't ask before edits by default. Loom sets `permission.edit/bash/webfetch = ask` through `OPENCODE_CONFIG_CONTENT`, merged with any inline config the user already has.
+- OpenCode doesn't ask before edits by default. Rig sets `permission.edit/bash/webfetch = ask` through `OPENCODE_CONFIG_CONTENT`, merged with any inline config the user already has.
 - Sign-in:
   - Gemini is signed in if an API key or Vertex env var is set, or OAuth credentials exist in `~/.gemini`. Its auth errors explain what to run;
   - OpenCode works without an account using its free models, and `opencode models` feeds the model picker.
@@ -480,14 +480,14 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - Sessions: `--resume <chatId>`. A missing chat is retried once in a new chat, with a notice.
 - Output:
   - both tool-call shapes are handled (`{shellToolCall:{…}}` and `{tool:{case,value}}`);
-  - shell, read, write, edit, delete, grep, glob, ls, semantic search, web search, fetch and MCP each map to a Loom card;
+  - shell, read, write, edit, delete, grep, glob, ls, semantic search, web search, fetch and MCP each map to a Rig card;
   - thinking → reasoning.
 - Stop kills the process group. Sign-in errors explain `cursor-agent login`.
 - Found while writing it, fixed for all adapters: `AgentProcess` now waits for stdout to drain before reporting exit, and flushes a final line that has no newline. Otherwise the last `result` line could be lost.
 - The contract suite runs against `test/fixtures/fake-cursor.mjs`, skipping its 3 approval scenarios. Tests: 112 (3 skipped).
 - Verified for real on cursor-agent 2026.01.28 while signed out: doctor shows "Not signed in → cursor-agent login".
 
-All five agents now run through Loom. Real signed-in runs are still owed for Codex, Gemini and Cursor (they need accounts). Claude and OpenCode are verified end to end.
+All five agents now run through Rig. Real signed-in runs are still owed for Codex, Gemini and Cursor (they need accounts). Claude and OpenCode are verified end to end.
 
 ## 13. Git integration (2026-12-12)
 
@@ -496,8 +496,8 @@ All five agents now run through Loom. Real signed-in runs are still owed for Cod
   - diff for each file, against HEAD or, in a repo with no commits yet, against the empty tree;
   - commit of the selected files.
 - Safety:
-  - Loom only ever touches paths that `git status` reported, and escaping paths are rejected;
-  - `GIT_OPTIONAL_LOCKS=0` for reads, so Loom doesn't fight the agent for `index.lock`;
+  - Rig only ever touches paths that `git status` reported, and escaping paths are rejected;
+  - `GIT_OPTIONAL_LOCKS=0` for reads, so Rig doesn't fight the agent for `index.lock`;
   - no push and no history rewrites;
   - commits are blocked while an agent works in the project, and while merge conflicts exist.
 - Commit stages exactly the chosen paths, then runs `git commit -- <paths>`, so other staged work is left alone. Renames include the old path; deletions and new files work.
@@ -515,7 +515,7 @@ All five agents now run through Loom. Real signed-in runs are still owed for Cod
 ## 14. Worktree per thread (2026-12-12)
 
 - Opt-in per thread, before the first message: `thread.setWorktree`.
-  - Loom runs `git worktree add -b loom/<project>-<id> ~/.loomcode/worktrees/<project>-<id> HEAD`. The folder sits outside the project, so other agents and tools don't see it nested.
+  - Rig runs `git worktree add -b rig/<project>-<id> ~/.rigcode/worktrees/<project>-<id> HEAD`. The folder sits outside the project, so other agents and tools don't see it nested.
   - It needs a repo with at least one commit, and gives a clear message otherwise.
   - DB migration v3 adds `threads.worktree_path`, `worktree_branch` and `worktree_base`.
 - Agent turns run with the worktree as `cwd`.
@@ -536,7 +536,7 @@ All five agents now run through Loom. Real signed-in runs are still owed for Cod
 ## 15. Merge back, thread organization, code highlighting (2026-12-12)
 
 **Merging a worktree thread back** (Changes panel, worktree threads only). `git.status` with a worktree thread also reports `worktree {branch, base, ahead, behind}`.
-- `git.mergeIntoBase` runs `git merge --no-ff` of `loom/…` into the base branch in the project folder. It refuses, with the reason, when:
+- `git.mergeIntoBase` runs `git merge --no-ff` of `rig/…` into the base branch in the project folder. It refuses, with the reason, when:
   - the thread has uncommitted changes, or a merge in progress;
   - the project folder is on another branch, detached, or has uncommitted tracked changes (untracked files are fine);
   - there is nothing to merge;

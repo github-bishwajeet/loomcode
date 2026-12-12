@@ -1,4 +1,4 @@
-import type { Project, ProviderStatus, ServerInfo, Thread, ThreadEvent } from "@loomcode/contracts";
+import type { Project, ProviderStatus, ServerInfo, Thread, ThreadEvent } from "@rigcode/contracts";
 import { create } from "zustand";
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
@@ -21,7 +21,7 @@ type State = {
   focus: { threadId: string; seq: number } | null;
 };
 
-export const useLoom = create<State>(() => ({
+export const useRig = create<State>(() => ({
   status: "connecting",
   server: null,
   providers: [],
@@ -29,14 +29,14 @@ export const useLoom = create<State>(() => ({
   threads: {},
   events: {},
   streaming: {},
-  selectedThreadId: localStorage.getItem("loom.selectedThread"),
+  selectedThreadId: localStorage.getItem("rig.selectedThread"),
   view: "thread",
   toast: null,
   focus: null,
 }));
 
-export const set = useLoom.setState;
-export const get = useLoom.getState;
+export const set = useRig.setState;
+export const get = useRig.getState;
 
 /** Merges events by seq, keeping order and dropping duplicates. */
 export function mergeEvents(a: ThreadEvent[], b: ThreadEvent[]): ThreadEvent[] {
@@ -47,8 +47,8 @@ export function mergeEvents(a: ThreadEvent[], b: ThreadEvent[]): ThreadEvent[] {
 }
 
 export function selectThread(id: string | null, focusSeq?: number) {
-  if (id) localStorage.setItem("loom.selectedThread", id);
-  else localStorage.removeItem("loom.selectedThread");
+  if (id) localStorage.setItem("rig.selectedThread", id);
+  else localStorage.removeItem("rig.selectedThread");
   set({
     selectedThreadId: id,
     view: "thread",

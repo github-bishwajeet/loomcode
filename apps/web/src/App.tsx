@@ -4,15 +4,15 @@ import { Onboarding } from "./components/Onboarding";
 import { Sidebar } from "./components/Sidebar";
 import { ThreadView } from "./components/ThreadView";
 import { desktop } from "./lib/desktop";
-import { useLoom } from "./store";
+import { useRig } from "./store";
 
 export function App() {
-  const status = useLoom((s) => s.status);
-  const server = useLoom((s) => s.server);
-  const toast = useLoom((s) => s.toast);
-  const hasProjects = useLoom((s) => Object.keys(s.projects).length > 0);
-  const thread = useLoom((s) => (s.selectedThreadId ? s.threads[s.selectedThreadId] : undefined));
-  const view = useLoom((s) => s.view);
+  const status = useRig((s) => s.status);
+  const server = useRig((s) => s.server);
+  const toast = useRig((s) => s.toast);
+  const hasProjects = useRig((s) => Object.keys(s.projects).length > 0);
+  const thread = useRig((s) => (s.selectedThreadId ? s.threads[s.selectedThreadId] : undefined));
+  const view = useRig((s) => s.view);
 
   if (!server)
     return (
@@ -21,8 +21,8 @@ export function App() {
           <img src="/icon.svg" alt="" className="mx-auto mb-4 size-12 opacity-80" />
           <p>
             {status === "connecting"
-              ? "Connecting to Loom…"
-              : "Waiting for the Loom server to start…"}
+              ? "Connecting to Rig…"
+              : "Waiting for the Rig server to start…"}
           </p>
           {!desktop && (
             <p className="mt-2 text-sm text-neutral-600">
@@ -37,7 +37,7 @@ export function App() {
     <div className="flex h-full flex-col">
       {status !== "connected" && (
         <div className="flex items-center gap-2 bg-amber-900/60 px-4 py-1.5 text-sm text-amber-100">
-          <WifiOff size={14} /> Lost connection to the Loom server — reconnecting…
+          <WifiOff size={14} /> Lost connection to the Rig server — reconnecting…
         </div>
       )}
       {server.warnings.map((w) => (

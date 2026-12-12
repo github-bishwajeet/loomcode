@@ -7,7 +7,7 @@ import {
   type ProviderStatus,
   type ServerInfo,
   type ServerMessage,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 import { Hono } from "hono";
 import type { WSContext } from "hono/ws";
 import { APP_ID } from "./config.js";
@@ -15,7 +15,7 @@ import { type Orchestrator, UserError } from "./orchestrator.js";
 import type { Store } from "./store.js";
 
 const WEB_DIST =
-  process.env.LOOM_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
+  process.env.RIG_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
 
 /** Only pages served from this machine may connect (blocks drive-by websites). */
 export function isAllowedOrigin(origin: string | undefined): boolean {
@@ -44,10 +44,10 @@ export function createHttpApp(opts: {
     for (const ws of clients) ws.send(data);
   };
 
-  app.get("/__loom/health", (c) =>
+  app.get("/__rig/health", (c) =>
     c.json({ app: APP_ID, pid: process.pid, version: opts.info.version }),
   );
-  app.get("/__loom/server", (c) => c.json({ wsUrl: `ws://${c.req.header("host")}/ws` }));
+  app.get("/__rig/server", (c) => c.json({ wsUrl: `ws://${c.req.header("host")}/ws` }));
 
   app.use("/ws", async (c, next) => {
     if (!isAllowedOrigin(c.req.header("origin"))) return c.text("Forbidden origin", 403);
@@ -86,7 +86,7 @@ export function createHttpApp(opts: {
           const result = await opts.getOrchestrator().handle(parsed.data.command);
           ws.send(JSON.stringify({ type: "ack", id, ok: true, result } satisfies ServerMessage));
         } catch (err) {
-          if (!(err instanceof UserError)) console.error("[loom] command failed:", err);
+          if (!(err instanceof UserError)) console.error("[rig] command failed:", err);
           const error = err instanceof Error ? err.message : String(err);
           ws.send(JSON.stringify({ type: "ack", id, ok: false, error } satisfies ServerMessage));
         }

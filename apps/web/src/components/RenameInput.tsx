@@ -1,4 +1,4 @@
-import type { Thread } from "@loomcode/contracts";
+import type { Thread } from "@rigcode/contracts";
 import { useEffect, useRef, useState } from "react";
 import { run } from "../lib/connection";
 

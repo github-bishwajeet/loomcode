@@ -36,7 +36,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 export function Markdown({ text }: { text: string }) {
   return (
-    <div className="prose-loom leading-relaxed break-words">
+    <div className="prose-rig leading-relaxed break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={rehypePlugins}

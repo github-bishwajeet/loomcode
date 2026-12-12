@@ -1,13 +1,13 @@
-import type { ProviderStatus } from "@loomcode/contracts";
+import type { ProviderStatus } from "@rigcode/contracts";
 import { Check, CheckCircle2, CircleDashed, Clipboard, RefreshCw, XCircle } from "lucide-react";
 import { useState } from "react";
 import { request } from "../lib/connection";
 import { displayName, PROVIDER_BADGE } from "../lib/providers";
-import { showToast, useLoom } from "../store";
+import { showToast, useRig } from "../store";
 
-/** Status of every coding agent Loom knows about, with the fix for anything not ready. */
+/** Status of every coding agent Rig knows about, with the fix for anything not ready. */
 export function AgentsPanel() {
-  const providers = useLoom((s) => s.providers);
+  const providers = useRig((s) => s.providers);
   const [refreshing, setRefreshing] = useState(false);
 
   const refresh = async () => {
@@ -27,7 +27,7 @@ export function AgentsPanel() {
           <div>
             <h1 className="text-xl font-semibold text-neutral-100">Agents</h1>
             <p className="mt-1 text-sm text-neutral-400">
-              Loom drives the coding agents installed on this Mac, using their own sign-in. Pick one
+              Rig drives the coding agents installed on this Mac, using their own sign-in. Pick one
               when you start a thread.
             </p>
           </div>

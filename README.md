@@ -1,6 +1,6 @@
 <img src="apps/web/public/icon.svg" width="64" height="64" alt="">
 
-# Loom
+# Rig
 
 A local-first desktop app for coding agents. Point it at a project folder, pick an agent, watch it
 work in real time, and approve file edits and commands before they run.
@@ -9,18 +9,18 @@ work in real time, and approve file edits and commands before they run.
 
 ## Supported agents
 
-Loom drives the agent CLIs you already have, using their own sign-in. The **Agents** page in the app
+Rig drives the agent CLIs you already have, using their own sign-in. The **Agents** page in the app
 (and `bun run doctor`) shows what's installed and how to fix anything that isn't ready.
 
 | Agent           | Install                                        | Sign in                                         | Before each action        |
 | --------------- | ---------------------------------------------- | ----------------------------------------------- | ------------------------- |
-| **Claude Code** | bundled with Loom                              | `claude auth login`, API key, Bedrock or Vertex | Ask first or Auto-approve |
+| **Claude Code** | bundled with Rig                               | `claude auth login`, API key, Bedrock or Vertex | Ask first or Auto-approve |
 | **Codex**       | `npm install -g @openai/codex`                 | `codex login`                                   | Ask first or Auto-approve |
 | **Gemini CLI**  | `npm install -g @google/gemini-cli`            | run `gemini` once, or `GEMINI_API_KEY`          | Ask first or Auto-approve |
 | **OpenCode**    | `npm install -g opencode-ai`                   | none needed for free models                     | Ask first or Auto-approve |
 | **Cursor**      | `curl https://cursor.com/install -fsS \| bash` | `cursor-agent login`                            | Read-only or Auto-approve |
 
-Cursor's headless mode can't ask before each action, so Loom runs it read-only unless you switch
+Cursor's headless mode can't ask before each action, so Rig runs it read-only unless you switch
 the thread to Auto-approve.
 
 ## Quick start
@@ -45,27 +45,27 @@ bun run doctor -- --live  # also sends one tiny test prompt to Claude
 
 ## Desktop app
 
-Loom also runs as a native desktop app (macOS for now), like T3 Code: double-click to open, no
+Rig also runs as a native desktop app (macOS for now), like T3 Code: double-click to open, no
 terminal needed.
 
 ```sh
-bun run package:desktop   # builds apps/desktop/release/Loom-darwin-arm64/Loom.app + a .dmg
+bun run package:desktop   # builds apps/desktop/release/Rig-darwin-arm64/Rig.app + a .dmg
 bun dev:desktop           # desktop window with hot reload while developing
 ```
 
-Drag `Loom.app` into **Applications** (or open the `.dmg`). The app bundles its own server and the
+Drag `Rig.app` into **Applications** (or open the `.dmg`). The app bundles its own server and the
 Claude binary, and reads your login shell's environment, so your agents' logins (including
 API key / Bedrock / Vertex settings) and CLIs on your PATH work when launched from the Dock. Logs:
-`~/.loomcode/logs/desktop.log`.
+`~/.rigcode/logs/desktop.log`.
 
 The build is ad-hoc signed, not notarized yet, so on first launch macOS says it "could not verify
-Loom is free of malware". To open it once:
+Rig is free of malware". To open it once:
 
-1. Try to open Loom, then click **Done** on the warning.
+1. Try to open Rig, then click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
-   the Loom message (it shows for about an hour after the attempt). Confirm with your password.
+   the Rig message (it shows for about an hour after the attempt). Confirm with your password.
 
-Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Loom.app`. After that, Loom opens
+Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Rig.app`. After that, Rig opens
 normally. Notarized builds are planned.
 
 ## Commands
@@ -74,7 +74,7 @@ normally. Notarized builds are planned.
 | ------------------------------------ | ----------------------------------------------------------------------- |
 | `bun dev`                            | Run server + UI in dev mode (hot reload)                                |
 | `bun dev:desktop`                    | Same, inside the desktop window                                         |
-| `bun run package:desktop`            | Build `Loom.app` and a `.dmg`                                           |
+| `bun run package:desktop`            | Build `Rig.app` and a `.dmg`                                            |
 | `bun run start`                      | Build the UI and serve everything from one port (http://127.0.0.1:4580) |
 | `bun run doctor`                     | Check your setup                                                        |
 | `bun run test`                       | Run tests (uses a fake agent, no tokens spent)                          |
@@ -88,7 +88,7 @@ apps/web (React)  ──WebSocket──►  apps/server (Node)  ──► Claude
                                         │                ├► Gemini CLI    (ACP)
                                         │                ├► OpenCode      (ACP)
                                         │                └► Cursor        (cursor-agent stream-json)
-                                        └─ SQLite (built-in node:sqlite) at ~/.loomcode/loom.db
+                                        └─ SQLite (built-in node:sqlite) at ~/.rigcode/rig.db
 apps/desktop (Electron) runs the same server in the background and shows the UI in a window
 ```
 
@@ -98,10 +98,10 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 - Shared message types live in `packages/contracts`. Each agent has an adapter in
   `apps/server/src/providers/` that translates its protocol into the same events, and every adapter
   must pass the shared contract tests in `apps/server/test/contract.test.ts`.
-- **Worktrees:** a thread can get its own Git worktree on a `loom/…` branch, so agents working in
+- **Worktrees:** a thread can get its own Git worktree on a `rig/…` branch, so agents working in
   parallel never touch each other's files or yours. The Changes panel commits there, merges the
   branch back into the branch it started from (never leaving your checkout half merged), and can
-  bring in new commits from that branch. Loom never pushes.
+  bring in new commits from that branch. Rig never pushes.
 - **Threads** can be renamed, archived, and searched by title or message text (⌘K).
 - **Ask first** mode (the default) pauses on every file edit or command for your approval.
   **Auto-approve** lets the agent run them without asking. Approval buttons come from the agent
@@ -109,13 +109,13 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 
 ## Configuration
 
-| Env var                      | Default            | Purpose                                                                            |
-| ---------------------------- | ------------------ | ---------------------------------------------------------------------------------- |
-| `LOOM_DATA_DIR`              | `~/.loomcode`      | Where the database lives                                                           |
-| `LOOM_PORT`                  | `4580`             | Server port (falls back to the next free one if busy)                              |
-| `LOOM_PROVIDER`              | `claude`           | Set to `fake` to simulate every agent without spending tokens                      |
-| `LOOM_AGENT_IDLE_TIMEOUT_MS` | `1800000` (30 min) | Stop a turn when the agent is silent this long (time waiting on you doesn't count) |
-| `LOOM_MAX_RUNNING_TURNS`     | `8`                | Most turns running at once across all threads                                      |
+| Env var                     | Default            | Purpose                                                                            |
+| --------------------------- | ------------------ | ---------------------------------------------------------------------------------- |
+| `RIG_DATA_DIR`              | `~/.rigcode`       | Where the database lives                                                           |
+| `RIG_PORT`                  | `4580`             | Server port (falls back to the next free one if busy)                              |
+| `RIG_PROVIDER`              | `claude`           | Set to `fake` to simulate every agent without spending tokens                      |
+| `RIG_AGENT_IDLE_TIMEOUT_MS` | `1800000` (30 min) | Stop a turn when the agent is silent this long (time waiting on you doesn't count) |
+| `RIG_MAX_RUNNING_TURNS`     | `8`                | Most turns running at once across all threads                                      |
 
 ## Security
 

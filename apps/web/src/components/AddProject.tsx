@@ -1,4 +1,4 @@
-import type { Project } from "@loomcode/contracts";
+import type { Project } from "@rigcode/contracts";
 import { useState } from "react";
 import { run } from "../lib/connection";
 import { desktop } from "../lib/desktop";

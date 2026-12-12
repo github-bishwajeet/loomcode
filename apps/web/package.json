@@ -1,5 +1,5 @@
 {
-  "name": "@loomcode/web",
+  "name": "@rigcode/web",
   "version": "0.3.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@loomcode/contracts": "workspace:*",
+    "@rigcode/contracts": "workspace:*",
     "diff": "9.0.0",
     "lowlight": "3.3.0",
     "lucide-react": "1.90.0",

@@ -5,7 +5,7 @@ import type {
   GitMergeResult,
   GitStatus,
   GitUpdateResult,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 import {
   ArrowDown,
   ArrowUp,
@@ -388,7 +388,7 @@ export function ChangesPanel({
                   : `Commit ${chosen.length} files`}
           </button>
           <p className="text-center text-[11px] text-neutral-600">
-            Commits locally. Loom never pushes.
+            Commits locally. Rig never pushes.
           </p>
         </div>
       )}

@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ThreadEvent } from "@loomcode/contracts";
+import type { ThreadEvent } from "@rigcode/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { Orchestrator } from "../src/orchestrator.js";
 import {
@@ -28,7 +28,7 @@ const waitFor = async (cond: () => boolean, ms = 8000) => {
 };
 
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), "loom-cursor-"));
+  const dir = mkdtempSync(join(tmpdir(), "rig-cursor-"));
   process.env.FAKE_CURSOR_DIR = join(dir, "chats");
   const logs: string[] = [];
   const cursor = createCursorProvider({

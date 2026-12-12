@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ServerMessage, Thread, ThreadEvent } from "@loomcode/contracts";
+import type { ServerMessage, Thread, ThreadEvent } from "@rigcode/contracts";
 import { describe, expect, it } from "vitest";
 import { isAllowedOrigin } from "../src/http.js";
 import { Orchestrator, type OrchestratorOptions } from "../src/orchestrator.js";
@@ -15,7 +15,7 @@ const registry = () =>
   new ProviderRegistry({ claude: fakeProvider, codex: { ...fakeProvider, name: "Codex" } }, []);
 
 function setup(opts: OrchestratorOptions = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "loom-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "rig-test-"));
   const store = new Store(join(dir, "t.db"));
   const sent: ServerMessage[] = [];
   const orch = new Orchestrator(store, registry(), (m) => sent.push(m), opts);
@@ -227,7 +227,7 @@ describe("providers", () => {
     expect(list[0]?.models.map((m) => m.id)).toEqual(["fake-large", "fake-small"]);
   });
 
-  it("rejects providers Loom can't run", async () => {
+  it("rejects providers Rig can't run", async () => {
     const o = setup();
     await expect(newThread(o, { provider: "gemini" })).rejects.toThrow(/isn't supported/);
   });
@@ -378,8 +378,8 @@ describe("limits", () => {
 });
 
 describe("database migration", () => {
-  it("upgrades a Loom 0.1 database without losing threads", () => {
-    const dir = mkdtempSync(join(tmpdir(), "loom-mig-"));
+  it("upgrades a Rig 0.1 database without losing threads", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rig-mig-"));
     const file = join(dir, "old.db");
     const old = new DatabaseSync(file);
     old.exec(`
@@ -417,7 +417,7 @@ describe("rename, archive, search", () => {
       title: "  Better name  ",
     })) as Thread;
     expect(r).toMatchObject({ title: "Better name", updatedAt: t.updatedAt });
-    const { Command } = await import("@loomcode/contracts");
+    const { Command } = await import("@rigcode/contracts");
     expect(Command.safeParse({ type: "thread.rename", threadId: t.id, title: "   " }).success).toBe(
       false,
     );

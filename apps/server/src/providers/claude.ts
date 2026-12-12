@@ -20,7 +20,7 @@ function stringifyToolResult(content: unknown): string {
     : text;
 }
 
-/** Translates one SDK message into zero or more Loom outputs. Exported for tests. */
+/** Translates one SDK message into zero or more Rig outputs. Exported for tests. */
 export function* translate(m: SDKMessage): Generator<ProviderOutput> {
   switch (m.type) {
     case "system":

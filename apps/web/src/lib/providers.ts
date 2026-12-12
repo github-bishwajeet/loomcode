@@ -1,7 +1,7 @@
-import type { ProviderId, ProviderStatus, Thread } from "@loomcode/contracts";
+import type { ProviderId, ProviderStatus, Thread } from "@rigcode/contracts";
 import { run } from "./connection";
 
-const LAST_PROVIDER = "loom.lastProvider";
+const LAST_PROVIDER = "rig.lastProvider";
 
 export const PROVIDER_BADGE: Record<ProviderId, { short: string; className: string }> = {
   claude: { short: "CL", className: "bg-orange-500/15 text-orange-300" },

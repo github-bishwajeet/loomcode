@@ -1,14 +1,34 @@
 import { type ChildProcess, fork } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { loadShellEnv } from "./shell-env";
 
 const isDev = !app.isPackaged;
-const DEV_URL = process.env.LOOM_DEV_URL ?? "http://127.0.0.1:5173";
-const dataDir = process.env.LOOM_DATA_DIR ?? join(homedir(), ".loomcode");
+const DEV_URL = process.env.RIG_DEV_URL ?? "http://127.0.0.1:5173";
+const dataDir = process.env.RIG_DATA_DIR ?? defaultDataDir();
 const logFile = join(dataDir, "logs", "desktop.log");
+
+/** ~/.rigcode, moved over from ~/.loomcode (the app's old name) on first start. Mirrors
+ *  migrateLegacyDataDir in apps/server/src/config.ts; must run before anything writes the folder. */
+function defaultDataDir(): string {
+  const dir = join(homedir(), ".rigcode");
+  const legacy = join(homedir(), ".loomcode");
+  if (!existsSync(dir) && existsSync(legacy)) {
+    try {
+      renameSync(legacy, dir);
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const old = join(dir, `loom.db${suffix}`);
+        if (existsSync(old)) renameSync(old, join(dir, `rig.db${suffix}`));
+      }
+      symlinkSync(dir, legacy);
+    } catch {
+      // Best effort: start fresh rather than refuse to open.
+    }
+  }
+  return dir;
+}
 
 let win: BrowserWindow | null = null;
 let server: ChildProcess | null = null;
@@ -28,7 +48,7 @@ const LOADING_HTML = `data:text/html;charset=utf-8,${encodeURIComponent(`<!docty
 background:#0a0a0a;color:#a3a3a3;font:14px -apple-system,system-ui,sans-serif;-webkit-app-region:drag">
 <div style="text-align:center"><div style="width:48px;height:48px;border-radius:11px;background:#0d9488;color:#fff;
 font:600 24px system-ui;display:flex;align-items:center;justify-content:center;margin:0 auto 16px">L</div>
-Starting Loom…</div></body></html>`)}`;
+Starting Rig…</div></body></html>`)}`;
 
 function createWindow() {
   win = new BrowserWindow({
@@ -36,7 +56,7 @@ function createWindow() {
     height: 820,
     minWidth: 820,
     minHeight: 520,
-    title: "Loom",
+    title: "Rig",
     backgroundColor: "#0a0a0a",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     trafficLightPosition: { x: 14, y: 14 },
@@ -53,7 +73,7 @@ function createWindow() {
     win = null;
   });
 
-  // Links open in the real browser; the window only ever shows Loom.
+  // Links open in the real browser; the window only ever shows Rig.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: "deny" };
@@ -79,10 +99,10 @@ async function loadWhenReady(url: string, attempts = 60) {
       await new Promise((r) => setTimeout(r, 500));
     }
   }
-  dialog.showErrorBox("Loom", `Could not load ${url}. Is \`bun dev\` running?`);
+  dialog.showErrorBox("Rig", `Could not load ${url}. Is \`bun dev\` running?`);
 }
 
-/** Starts the bundled Loom server using Electron's own Node runtime. */
+/** Starts the bundled Rig server using Electron's own Node runtime. */
 function startServer(env: NodeJS.ProcessEnv): Promise<number> {
   const appDir = app.getAppPath();
   return new Promise((resolve, reject) => {
@@ -91,9 +111,9 @@ function startServer(env: NodeJS.ProcessEnv): Promise<number> {
       env: {
         ...env,
         ELECTRON_RUN_AS_NODE: "1",
-        LOOM_SERVE_WEB: "1",
-        LOOM_WEB_DIR: join(appDir, "web"),
-        LOOM_DATA_DIR: dataDir,
+        RIG_SERVE_WEB: "1",
+        RIG_WEB_DIR: join(appDir, "web"),
+        RIG_DATA_DIR: dataDir,
       },
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
@@ -110,7 +130,7 @@ function startServer(env: NodeJS.ProcessEnv): Promise<number> {
         resolve(msg.port);
       } else if (msg.type === "fatal" && !settled) {
         settled = true;
-        reject(new Error(msg.message ?? "Loom server failed to start"));
+        reject(new Error(msg.message ?? "Rig server failed to start"));
       }
     });
     child.on("exit", (code, signal) => {
@@ -127,8 +147,8 @@ function startServer(env: NodeJS.ProcessEnv): Promise<number> {
 async function onServerCrash(env: NodeJS.ProcessEnv) {
   const { response } = await dialog.showMessageBox({
     type: "error",
-    title: "Loom",
-    message: "Loom's background server stopped unexpectedly.",
+    title: "Rig",
+    message: "Rig's background server stopped unexpectedly.",
     detail: recentLogs.slice(-10).join("\n"),
     buttons: ["Restart", "Quit"],
     defaultId: 0,
@@ -146,7 +166,7 @@ async function boot(env: NodeJS.ProcessEnv) {
     if (!server || !serverUrl) serverUrl = `http://127.0.0.1:${await startServer(env)}`;
     await win?.loadURL(serverUrl);
   } catch (err) {
-    dialog.showErrorBox("Loom couldn't start", (err as Error).message);
+    dialog.showErrorBox("Rig couldn't start", (err as Error).message);
     app.quit();
   }
 }
@@ -159,7 +179,7 @@ if (!app.requestSingleInstanceLock()) {
     win?.focus();
   });
 
-  ipcMain.handle("loom:pick-folder", async () => {
+  ipcMain.handle("rig:pick-folder", async () => {
     const opts = {
       title: "Choose a project folder",
       properties: ["openDirectory", "createDirectory"] as const,
@@ -172,7 +192,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     mkdirSync(join(dataDir, "logs"), { recursive: true });
-    log(`Loom desktop ${app.getVersion()} starting (${isDev ? "dev" : "packaged"})`);
+    log(`Rig desktop ${app.getVersion()} starting (${isDev ? "dev" : "packaged"})`);
     createWindow();
     const env = isDev ? process.env : await loadShellEnv();
     await boot(env);

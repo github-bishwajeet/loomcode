@@ -36,7 +36,7 @@ export async function runChecks(): Promise<Check[]> {
       name: "Data folder",
       status: "fail",
       detail: `${dir} is not writable (${e})`,
-      fix: "Set LOOM_DATA_DIR to a writable folder",
+      fix: "Set RIG_DATA_DIR to a writable folder",
     });
   }
 

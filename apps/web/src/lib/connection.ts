@@ -1,4 +1,4 @@
-import type { Command, ServerLocation, ServerMessage, ThreadEvent } from "@loomcode/contracts";
+import type { Command, ServerLocation, ServerMessage, ThreadEvent } from "@rigcode/contracts";
 import { get, mergeEvents, set, showToast } from "../store";
 
 let ws: WebSocket | null = null;
@@ -8,7 +8,7 @@ const loading = new Set<string>();
 const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
 async function locateServer(): Promise<string> {
-  const res = await fetch("/__loom/server");
+  const res = await fetch("/__rig/server");
   if (!res.ok) throw new Error("server not running");
   return ((await res.json()) as ServerLocation).wsUrl;
 }
@@ -27,7 +27,7 @@ export async function connect() {
   socket.onclose = () => {
     if (ws !== socket) return;
     ws = null;
-    for (const p of pending.values()) p.reject(new Error("Disconnected from Loom server"));
+    for (const p of pending.values()) p.reject(new Error("Disconnected from Rig server"));
     pending.clear();
     set({ status: "disconnected", streaming: {} });
     scheduleReconnect();
@@ -43,7 +43,7 @@ function scheduleReconnect() {
 export function request<T = unknown>(command: Command): Promise<T> {
   const socket = ws;
   if (!socket || socket.readyState !== WebSocket.OPEN)
-    return Promise.reject(new Error("Not connected to the Loom server"));
+    return Promise.reject(new Error("Not connected to the Rig server"));
   const id = String(++nextId);
   return new Promise<T>((resolve, reject) => {
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject });

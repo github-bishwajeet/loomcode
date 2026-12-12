@@ -1,4 +1,4 @@
-import type { Thread, ThreadSearchHit } from "@loomcode/contracts";
+import type { Thread, ThreadSearchHit } from "@rigcode/contracts";
 import {
   Archive,
   ArchiveRestore,
@@ -14,15 +14,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request, run } from "../lib/connection";
 import { createThread, PROVIDER_BADGE } from "../lib/providers";
-import { selectThread, set, showToast, useLoom } from "../store";
+import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
 import { RenameInput } from "./RenameInput";
 
 export function Sidebar() {
-  const projects = useLoom((s) => s.projects);
-  const threads = useLoom((s) => s.threads);
-  const view = useLoom((s) => s.view);
-  const providers = useLoom((s) => s.providers);
+  const projects = useRig((s) => s.projects);
+  const threads = useRig((s) => s.threads);
+  const view = useRig((s) => s.view);
+  const providers = useRig((s) => s.providers);
   const notReady = providers.filter((p) => p.supported && !p.ready).length;
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
@@ -53,7 +53,7 @@ export function Sidebar() {
     <aside className="flex w-64 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/50">
       <div className="titlebar titlebar-mac-inset flex items-center justify-between px-3 py-3">
         <div className="flex items-center gap-2 font-semibold text-neutral-100">
-          <img src="/icon.svg" alt="" className="size-5" /> Loom
+          <img src="/icon.svg" alt="" className="size-5" /> Rig
         </div>
         <button
           type="button"
@@ -131,10 +131,10 @@ export function Sidebar() {
                     </button>
                     <button
                       type="button"
-                      title="Remove project from Loom (files are not touched)"
+                      title="Remove project from Rig (files are not touched)"
                       onClick={() =>
                         confirm(
-                          `Remove "${p.name}" and its threads from Loom? Your files are not touched.`,
+                          `Remove "${p.name}" and its threads from Rig? Your files are not touched.`,
                         ) && run({ type: "project.remove", projectId: p.id })
                       }
                       className="rounded p-0.5 text-neutral-500 hover:text-red-400"
@@ -193,8 +193,8 @@ export function Sidebar() {
 }
 
 function ThreadRow({ thread: t }: { thread: Thread }) {
-  const selected = useLoom((s) => s.view === "thread" && s.selectedThreadId === t.id);
-  const providerName = useLoom((s) => s.providers.find((p) => p.id === t.provider)?.name);
+  const selected = useRig((s) => s.view === "thread" && s.selectedThreadId === t.id);
+  const providerName = useRig((s) => s.providers.find((p) => p.id === t.provider)?.name);
   const [editing, setEditing] = useState(false);
   const archived = !!t.archivedAt;
 
@@ -276,8 +276,8 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
 
 /** Title matches (instant) followed by message matches from the server (debounced). */
 function SearchResults({ query, onPick }: { query: string; onPick: () => void }) {
-  const threads = useLoom((s) => s.threads);
-  const projects = useLoom((s) => s.projects);
+  const threads = useRig((s) => s.threads);
+  const projects = useRig((s) => s.projects);
   const [hits, setHits] = useState<ThreadSearchHit[] | null>(null);
   const seq = useRef(0);
 

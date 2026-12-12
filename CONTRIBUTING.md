@@ -1,4 +1,4 @@
-# Contributing to Loom
+# Contributing to Rig
 
 Thanks for your interest! Direct pushes to this repository are blocked. All changes go through
 issues and pull requests.

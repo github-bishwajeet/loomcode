@@ -1,8 +1,8 @@
-// Builds a standalone desktop app: release/Loom-<platform>-<arch>/Loom.app (+ .dmg on macOS).
+// Builds a standalone desktop app: release/Rig-<platform>-<arch>/Rig.app (+ .dmg on macOS).
 //
 //   stage/
 //     main.cjs, preload.cjs        Electron main process
-//     server/index.mjs             Loom server + Agent SDK, bundled into one file
+//     server/index.mjs             Rig server + Agent SDK, bundled into one file
 //     web/                         built UI
 //     node_modules/@anthropic-ai/claude-agent-sdk-<platform>-<arch>/   bundled Claude binary
 import { execFileSync } from "node:child_process";
@@ -55,7 +55,7 @@ await build({
   target: "node24",
   // Some bundled deps are CommonJS and call require(); give ESM a require().
   banner: {
-    js: 'import { createRequire as __loomRequire } from "node:module"; const require = __loomRequire(import.meta.url);',
+    js: 'import { createRequire as __rigRequire } from "node:module"; const require = __rigRequire(import.meta.url);',
   },
   logLevel: "warning",
 });
@@ -77,7 +77,7 @@ cpSync(realpathSync(binaryPkgDir), join(stage, "node_modules", sdkName), {
 writeFileSync(
   join(stage, "package.json"),
   JSON.stringify(
-    { name: "loom", productName: "Loom", version: pkg.version, main: "main.cjs", private: true },
+    { name: "rig", productName: "Rig", version: pkg.version, main: "main.cjs", private: true },
     null,
     2,
   ),
@@ -86,7 +86,7 @@ writeFileSync(
 let icon;
 if (platform === "darwin") {
   step("Generating app icon");
-  icon = makeMacIcon(join(webDir, "public/icon.svg"), join(desktopDir, "build"));
+  icon = makeMacIcon(join(desktopDir, "icon.png"), join(desktopDir, "build"));
 }
 
 step(`Packaging with Electron ${electronVersion}`);
@@ -94,9 +94,9 @@ rmSync(release, { recursive: true, force: true });
 const [outDir] = await packager({
   dir: stage,
   out: release,
-  name: "Loom",
-  executableName: "Loom",
-  appBundleId: "dev.loomcode.app",
+  name: "Rig",
+  executableName: "Rig",
+  appBundleId: "dev.rigcode.app",
   appCategoryType: "public.app-category.developer-tools",
   appVersion: pkg.version,
   electronVersion,
@@ -112,14 +112,14 @@ const [outDir] = await packager({
 
 if (platform === "darwin") {
   step("Signing (ad-hoc) and creating DMG");
-  const appPath = join(outDir, "Loom.app");
+  const appPath = join(outDir, "Rig.app");
   // Ad-hoc signature so macOS on Apple Silicon will run it; not notarized.
   run("codesign", ["--force", "--deep", "--sign", "-", appPath]);
-  const dmg = join(release, `Loom-${pkg.version}-${arch}.dmg`);
+  const dmg = join(release, `Rig-${pkg.version}-${arch}.dmg`);
   run("hdiutil", [
     "create",
     "-volname",
-    "Loom",
+    "Rig",
     "-srcfolder",
     appPath,
     "-ov",
@@ -133,13 +133,12 @@ if (platform === "darwin") {
   console.log(`\n✔ App: ${outDir}`);
 }
 
-function makeMacIcon(svg, buildDir) {
+// icon.png is icon-mac.svg rendered at 1024px by a browser. Quick Look draws its gradients too
+// harshly, so re-render the PNG by hand whenever the SVG changes.
+function makeMacIcon(png, buildDir) {
   const iconset = join(buildDir, "icon.iconset");
   rmSync(buildDir, { recursive: true, force: true });
   mkdirSync(iconset, { recursive: true });
-  // Quick Look renders SVG to a 1024px PNG without extra dependencies.
-  run("qlmanage", ["-t", "-s", "1024", "-o", buildDir, svg]);
-  const png = join(buildDir, "icon.svg.png");
   if (!existsSync(png)) return undefined;
   for (const size of [16, 32, 128, 256, 512]) {
     run("sips", [

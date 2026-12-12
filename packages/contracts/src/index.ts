@@ -19,11 +19,11 @@ export type ProviderCapabilities = {
 
 export type ModelOption = { id: string; label: string };
 
-/** What Loom knows about one agent on this machine. */
+/** What Rig knows about one agent on this machine. */
 export type ProviderStatus = {
   id: ProviderId;
   name: string;
-  /** Loom has an adapter for it in this version. */
+  /** Rig has an adapter for it in this version. */
   supported: boolean;
   installed: boolean;
   version: string | null;
@@ -146,7 +146,7 @@ export const EventBody = z.discriminatedUnion("type", [
     approvalId: z.string(),
     toolName: z.string(),
     input: z.unknown(),
-    // Added for multi-provider; absent on events stored by Loom 0.1.
+    // Added for multi-provider; absent on events stored by Rig 0.1.
     kind: ApprovalKind.optional(),
     title: z.string().optional(),
     options: z.array(ApprovalOption).optional(),
@@ -281,5 +281,5 @@ export type ServerMessage =
 
 export type ServerInfo = { version: string; pid: number; dataDir: string; warnings: string[] };
 
-/** Response of GET /__loom/server — tells the web UI where the WebSocket lives. */
+/** Response of GET /__rig/server — tells the web UI where the WebSocket lives. */
 export type ServerLocation = { wsUrl: string };

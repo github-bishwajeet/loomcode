@@ -1,9 +1,9 @@
 /**
  * Cursor adapter: one `cursor-agent -p --output-format stream-json` process per turn.
- * Cursor's headless mode can't ask before each action, so Loom offers two modes:
+ * Cursor's headless mode can't ask before each action, so Rig offers two modes:
  * Read-only (`--mode ask`) and Auto-approve (`--force`). Tested against 2026.01.28.
  */
-import type { EventBody, ModelOption } from "@loomcode/contracts";
+import type { EventBody, ModelOption } from "@rigcode/contracts";
 import { findBinary, runQuick } from "../agents/detect.js";
 import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
@@ -209,7 +209,7 @@ export function translateCursor(
       const t = str(m.type) || "unknown";
       if (!state.unknown.has(t)) {
         state.unknown.add(t);
-        warn(`Cursor message type "${t}" isn't shown by Loom yet`);
+        warn(`Cursor message type "${t}" isn't shown by Rig yet`);
       }
       return { outputs: out };
     }
@@ -230,7 +230,7 @@ export type CursorOptions = {
 };
 
 export function createCursorProvider(opts: CursorOptions = {}): ProviderAdapter {
-  const log = opts.log ?? ((m: string) => console.log(`[loom:cursor] ${m}`));
+  const log = opts.log ?? ((m: string) => console.log(`[rig:cursor] ${m}`));
   const detect = cliDetector({
     names: BINARIES,
     minVersion: "2026.1.28",

@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createAdaptorServer } from "@hono/node-server";
-import type { ProviderId, ServerInfo } from "@loomcode/contracts";
+import type { ProviderId, ServerInfo } from "@rigcode/contracts";
 import { AgentProcess } from "./agents/process.js";
-import { DEFAULT_PORT, dataDir, VERSION } from "./config.js";
+import { DEFAULT_PORT, dataDir, migrateDefaultDataDir, VERSION } from "./config.js";
 import { formatChecks, runChecks } from "./doctor.js";
 import { createHttpApp } from "./http.js";
 import {
@@ -24,11 +24,14 @@ import { ProviderRegistry, upcomingProviders } from "./providers/registry.js";
 import type { ProviderAdapter } from "./providers/types.js";
 import { Store } from "./store.js";
 
-const log = (s: string) => console.log(`[loom] ${s}`);
+const log = (s: string) => console.log(`[rig] ${s}`);
 
 /** When launched by the desktop app, report status over IPC. */
 type ParentMessage = { type: "ready"; port: number } | { type: "fatal"; message: string };
 const tellParent = (msg: ParentMessage) => process.send?.(msg);
+
+// 0. Rig used to be called Loom: move ~/.loomcode over before anything writes the data folder.
+if (migrateDefaultDataDir()) log("Moved your data from ~/.loomcode to ~/.rigcode");
 
 // 1. Preflight
 const checks = await runChecks();
@@ -36,23 +39,23 @@ const problems = checks.filter((c) => c.status !== "ok");
 if (problems.length) console.log(`\n${formatChecks(problems)}\n`);
 const fatal = checks.filter((c) => c.status === "fail" && c.name !== "Claude auth");
 if (fatal.length) {
-  console.error("[loom] Cannot start. Fix the problems above (or run `bun run doctor`).");
+  console.error("[rig] Cannot start. Fix the problems above (or run `bun run doctor`).");
   tellParent({ type: "fatal", message: formatChecks(fatal) });
   process.exit(1);
 }
 
-// 2. Storage (stop any previous Loom server first so only one process writes the DB)
+// 2. Storage (stop any previous Rig server first so only one process writes the DB)
 const dir = dataDir();
 mkdirSync(dir, { recursive: true });
 await stopPreviousServer(log);
 killOrphanedAgents(log);
 AgentProcess.setLiveListener(writeAgentsFile);
-const store = new Store(join(dir, "loom.db"));
+const store = new Store(join(dir, "rig.db"));
 
 // 3. Server
-const serveWeb = process.env.LOOM_SERVE_WEB === "1";
-// LOOM_PROVIDER=fake: every provider is simulated (offline UI work and E2E tests).
-const fake = process.env.LOOM_PROVIDER === "fake";
+const serveWeb = process.env.RIG_SERVE_WEB === "1";
+// RIG_PROVIDER=fake: every provider is simulated (offline UI work and E2E tests).
+const fake = process.env.RIG_PROVIDER === "fake";
 const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
   ? Object.fromEntries(
       [claudeProvider, ...upcomingProviders].map((p) => [
@@ -109,7 +112,7 @@ tellParent({ type: "ready", port });
 log(
   `Server ready on http://127.0.0.1:${port} (${fake ? "simulated providers, " : ""}data: ${dir})`,
 );
-if (serveWeb) log(`Open Loom: http://127.0.0.1:${port}`);
+if (serveWeb) log(`Open Rig: http://127.0.0.1:${port}`);
 
 // 4. Clean shutdown
 let shuttingDown = false;

@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
-import type { GitFile, GitStatus } from "@loomcode/contracts";
+import type { GitFile, GitStatus } from "@rigcode/contracts";
 
 const MAX_DIFF_BYTES = 400_000;
 const MAX_UNTRACKED_BYTES = 200_000;
@@ -285,7 +285,7 @@ export function slugify(text: string, max = 32): string {
 }
 
 /**
- * Creates `<root>/<name>` as a new worktree on a new branch `loom/<name>`, starting at HEAD.
+ * Creates `<root>/<name>` as a new worktree on a new branch `rig/<name>`, starting at HEAD.
  * Requires a repository with at least one commit.
  */
 export async function createWorktree(repo: string, root: string, name: string): Promise<Worktree> {
@@ -296,7 +296,7 @@ export async function createWorktree(repo: string, root: string, name: string): 
     throw new GitError(
       "Worktrees need at least one commit in the project. Commit once, then try again.",
     );
-  const branch = `loom/${name}`;
+  const branch = `rig/${name}`;
   const path = join(root, name);
   const exists = await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
   if (exists.code === 0) throw new GitError(`A branch named ${branch} already exists`);

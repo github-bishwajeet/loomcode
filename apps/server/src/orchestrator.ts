@@ -9,7 +9,7 @@ import {
   type EventBody,
   type ServerMessage,
   type Thread,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 import { dataDir } from "./config.js";
 import {
   abortMerge,
@@ -70,8 +70,8 @@ export class Orchestrator {
     private broadcast: (msg: ServerMessage) => void,
     opts: OrchestratorOptions = {},
   ) {
-    this.idleTimeoutMs = opts.idleTimeoutMs ?? envNumber("LOOM_AGENT_IDLE_TIMEOUT_MS", 30 * 60_000);
-    this.maxRunning = opts.maxRunning ?? envNumber("LOOM_MAX_RUNNING_TURNS", 8);
+    this.idleTimeoutMs = opts.idleTimeoutMs ?? envNumber("RIG_AGENT_IDLE_TIMEOUT_MS", 30 * 60_000);
+    this.maxRunning = opts.maxRunning ?? envNumber("RIG_MAX_RUNNING_TURNS", 8);
     this.worktreeRoot = opts.worktreeRoot ?? join(dataDir(), "worktrees");
   }
 
@@ -84,7 +84,7 @@ export class Orchestrator {
       this.store.appendEvent(t.id, {
         type: "turn.completed",
         outcome: "interrupted",
-        message: "Loom was restarted while this turn was running.",
+        message: "Rig was restarted while this turn was running.",
       });
       this.store.updateThread(t.id, { status: "idle" });
     }
@@ -369,12 +369,12 @@ export class Orchestrator {
     }
   }
 
-  /** Rejects providers Loom can't run, or that are known to be missing or signed out. */
+  /** Rejects providers Rig can't run, or that are known to be missing or signed out. */
   private requireUsableProvider(id: Thread["provider"]) {
     const status = this.providers.status(id);
     const name = status?.name ?? id;
     if (!this.providers.adapter(id))
-      throw new UserError(`${name} isn't supported in this version of Loom yet`);
+      throw new UserError(`${name} isn't supported in this version of Rig yet`);
     if (status && !status.ready && (!status.installed || status.signedIn === false))
       throw new UserError(
         `${name}: ${status.detail ?? "not available"}${status.fix ? `. Fix: ${status.fix}` : ""}`,
@@ -404,7 +404,7 @@ export class Orchestrator {
     if (!project) throw new UserError("Project not found");
     if (this.running.has(threadId)) throw new UserError("A turn is already running in this thread");
     const adapter = this.providers.adapter(thread.provider);
-    if (!adapter) throw new UserError(`${thread.provider} isn't supported in this version of Loom`);
+    if (!adapter) throw new UserError(`${thread.provider} isn't supported in this version of Rig`);
     if (this.running.size >= this.maxRunning)
       throw new UserError(
         `${this.running.size} turns are already running. Wait for one to finish, or stop one.`,
@@ -521,7 +521,7 @@ export class Orchestrator {
           this.append(threadId, {
             type: "notice",
             level: "warning",
-            text: `The worktree folder was missing, so Loom recreated it from branch ${thread.worktree.branch}. Committed work is there; uncommitted changes from before are not.`,
+            text: `The worktree folder was missing, so Rig recreated it from branch ${thread.worktree.branch}. Committed work is there; uncommitted changes from before are not.`,
           });
       }
       // Stopped while the worktree was being prepared: don't start the agent at all.
@@ -569,7 +569,7 @@ export class Orchestrator {
         completion = {
           type: "turn.completed",
           outcome: "error",
-          message: `The agent stopped responding for ${Math.round(this.idleTimeoutMs / 60_000) || 1} min, so Loom stopped this turn.`,
+          message: `The agent stopped responding for ${Math.round(this.idleTimeoutMs / 60_000) || 1} min, so Rig stopped this turn.`,
         };
       completion ??= turn.abort.signal.aborted
         ? { type: "turn.completed", outcome: "interrupted", message: "Stopped by user." }

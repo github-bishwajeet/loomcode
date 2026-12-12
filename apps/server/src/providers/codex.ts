@@ -4,7 +4,7 @@
  * Tested against codex-cli 0.177.3.
  */
 import { homedir } from "node:os";
-import type { ApprovalOption, EventBody, ModelOption } from "@loomcode/contracts";
+import type { ApprovalOption, EventBody, ModelOption } from "@rigcode/contracts";
 import { findBinary } from "../agents/detect.js";
 import { JsonRpcPeer, METHOD_NOT_FOUND, RpcError } from "../agents/json-rpc.js";
 import { AgentProcess } from "../agents/process.js";
@@ -47,7 +47,7 @@ export const newCodexTurnState = (): CodexTurnState => ({
   unknown: new Set(),
 });
 
-/** Maps a Codex item to the Loom tool call it represents (null = not a tool). */
+/** Maps a Codex item to the Rig tool call it represents (null = not a tool). */
 function toolCallFor(item: Json): Extract<EventBody, { type: "tool.call" }> | null {
   const id = str(item.id);
   switch (item.type) {
@@ -159,7 +159,7 @@ function toolResultFor(item: Json): Extract<EventBody, { type: "tool.result" }> 
 }
 
 /**
- * Translates one app-server notification into Loom outputs.
+ * Translates one app-server notification into Rig outputs.
  * Returns `completed` once the turn is over.
  */
 export function translateCodex(
@@ -223,7 +223,7 @@ export function translateCodex(
           const t = str(item.type) || "unknown";
           if (!state.unknown.has(t)) {
             state.unknown.add(t);
-            warn(`Codex item type "${t}" isn't shown by Loom yet`);
+            warn(`Codex item type "${t}" isn't shown by Rig yet`);
           }
           return { outputs: [] };
         }
@@ -283,7 +283,7 @@ const COMMAND_OPTIONS: ApprovalOption[] = [
   { id: "decline", label: "Deny", kind: "deny" },
 ];
 
-/** Builds the Loom approval for an app-server request, plus how to answer it. */
+/** Builds the Rig approval for an app-server request, plus how to answer it. */
 export function codexApproval(
   method: string,
   params: unknown,
@@ -383,7 +383,7 @@ class CodexServer {
   constructor(private opts: CodexOptions) {}
 
   private log(msg: string) {
-    (this.opts.log ?? ((m: string) => console.log(`[loom:codex] ${m}`)))(msg);
+    (this.opts.log ?? ((m: string) => console.log(`[rig:codex] ${m}`)))(msg);
   }
 
   /** Starts the app server if needed and returns a ready peer. */
@@ -429,7 +429,7 @@ class CodexServer {
     try {
       await peer.request(
         "initialize",
-        { clientInfo: { name: "loom", title: "Loom", version: VERSION } },
+        { clientInfo: { name: "rig", title: "Rig", version: VERSION } },
         30_000,
       );
       peer.notify("initialized");
@@ -464,7 +464,7 @@ class CodexServer {
         body: {
           type: "notice",
           level: "warning",
-          text: "Codex asked for input through an MCP form, which Loom can't show yet. It was declined.",
+          text: "Codex asked for input through an MCP form, which Rig can't show yet. It was declined.",
         },
       });
       return { action: "decline", content: null, _meta: null };
@@ -475,13 +475,13 @@ class CodexServer {
         body: {
           type: "notice",
           level: "warning",
-          text: "Codex asked a question Loom can't show yet, so it continued without an answer.",
+          text: "Codex asked a question Rig can't show yet, so it continued without an answer.",
         },
       });
       return { answers: {} };
     }
     const approval = codexApproval(method, params, sink?.state ?? newCodexTurnState());
-    if (!approval) throw new RpcError(METHOD_NOT_FOUND, `Loom does not handle ${method}`);
+    if (!approval) throw new RpcError(METHOD_NOT_FOUND, `Rig does not handle ${method}`);
     if (!sink)
       return approval.respond(
         approval.request.options?.find((o) => o.kind === "deny")?.id ?? "decline",
@@ -553,7 +553,7 @@ export function createCodexProvider(opts: CodexOptions = {}): ProviderAdapter {
       if (!(await accountState()))
         throw new Error(`Codex is not signed in. Run \`${SIGN_IN}\` in Terminal, then try again.`);
 
-      // Loom's Ask first maps to Codex's sandboxed "ask when needed"; Auto-approve gives full access.
+      // Rig's Ask first maps to Codex's sandboxed "ask when needed"; Auto-approve gives full access.
       const policy =
         input.mode === "auto"
           ? { approvalPolicy: "never", sandbox: "danger-full-access" }

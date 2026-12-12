@@ -10,7 +10,7 @@ const fakeDetect = async () => ({
 });
 
 /**
- * Deterministic provider for tests and offline UI work (LOOM_PROVIDER=fake).
+ * Deterministic provider for tests and offline UI work (RIG_PROVIDER=fake).
  * Prompt keywords: "tool" → asks approval for a Write; "slow" → waits until interrupted;
  * "fail" → throws; "choose" → approval with agent-provided options.
  */

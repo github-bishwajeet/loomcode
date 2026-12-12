@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ServerMessage, ThreadEvent } from "@loomcode/contracts";
+import type { ServerMessage, ThreadEvent } from "@rigcode/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { Orchestrator } from "../src/orchestrator.js";
 import {
@@ -39,7 +39,7 @@ function setup(spec: AcpSpec = opencodeSpec) {
     args: [FAKE_ACP],
     log: (m) => logs.push(m),
   });
-  const dir = mkdtempSync(join(tmpdir(), "loom-acp-"));
+  const dir = mkdtempSync(join(tmpdir(), "rig-acp-"));
   const store = new Store(join(dir, "t.db"));
   const sent: ServerMessage[] = [];
   const orch = new Orchestrator(
@@ -194,7 +194,7 @@ describe("ACP adapter (fake agent)", () => {
     const c = setup();
     const t = await c.thread();
     await c.turn(t, "one");
-    // Restart the agent process, as after quitting Loom.
+    // Restart the agent process, as after quitting Rig.
     await c.acp.shutdown?.();
     // A fresh process doesn't know the session, so load fails: notice + new session.
     const evs = await c.turn(t, "two");
@@ -229,7 +229,7 @@ describe("ACP adapter (fake agent)", () => {
 });
 
 describe("ACP translation", () => {
-  it("maps tool kinds to Loom cards", () => {
+  it("maps tool kinds to Rig cards", () => {
     const base = { title: "t", rawInput: {}, content: [], locations: [] };
     expect(toolCard({ ...base, kind: "execute", rawInput: { command: "npm test" } })).toMatchObject(
       { name: "Bash", input: { command: "npm test" } },

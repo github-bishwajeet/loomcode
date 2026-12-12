@@ -3,7 +3,7 @@ import {
   DEFAULT_APPROVAL_OPTIONS,
   type Thread,
   type ThreadEvent,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 import {
   ArrowUp,
   Brain,
@@ -19,7 +19,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadThread, request, run } from "../lib/connection";
 import { displayName, PROVIDER_BADGE, rememberProvider } from "../lib/providers";
-import { set, showToast, useLoom } from "../store";
+import { set, showToast, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Markdown } from "./Markdown";
 import { RenameInput } from "./RenameInput";
@@ -31,15 +31,15 @@ type Resolved = Map<string, { decision: "allow" | "deny"; optionId?: string }>;
 
 /** Display name of the agent behind a thread, e.g. "Claude" or "Codex". */
 function useAgentName(thread: Thread) {
-  const name = useLoom((s) => s.providers.find((p) => p.id === thread.provider)?.name);
+  const name = useRig((s) => s.providers.find((p) => p.id === thread.provider)?.name);
   if (thread.provider === "claude") return "Claude";
   return name?.replace(/ \(simulated\)$/, "") ?? thread.provider;
 }
 
 export function ThreadView({ thread }: { thread: Thread }) {
-  const events = useLoom((s) => s.events[thread.id] ?? EMPTY);
-  const streaming = useLoom((s) => s.streaming[thread.id] ?? "");
-  const project = useLoom((s) => s.projects[thread.projectId]);
+  const events = useRig((s) => s.events[thread.id] ?? EMPTY);
+  const streaming = useRig((s) => s.streaming[thread.id] ?? "");
+  const project = useRig((s) => s.projects[thread.projectId]);
   const running = thread.status === "running";
   const agent = useAgentName(thread);
 
@@ -61,7 +61,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   // Stick to the bottom while new output arrives, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const focus = useLoom((s) => (s.focus?.threadId === thread.id ? s.focus.seq : null));
+  const focus = useRig((s) => (s.focus?.threadId === thread.id ? s.focus.seq : null));
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -71,8 +71,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
       if (!target) return;
       pinned.current = false;
       target.scrollIntoView({ block: "center" });
-      target.classList.add("loom-flash");
-      setTimeout(() => target.classList.remove("loom-flash"), 1600);
+      target.classList.add("rig-flash");
+      setTimeout(() => target.classList.remove("rig-flash"), 1600);
       set({ focus: null });
       return;
     }
@@ -82,12 +82,10 @@ export function ThreadView({ thread }: { thread: Thread }) {
 
   const cwd = project?.path ?? "";
   // Changes panel: open state is remembered; commits wait until no agent works in the project.
-  const [showChanges, setShowChanges] = useState(
-    () => localStorage.getItem("loom.changes") === "1",
-  );
+  const [showChanges, setShowChanges] = useState(() => localStorage.getItem("rig.changes") === "1");
   const [changeCount, setChangeCount] = useState<number | null>(null);
   // Commits wait for agents working in the same folder (this worktree, or the shared project folder).
-  const folderBusy = useLoom((s) =>
+  const folderBusy = useRig((s) =>
     thread.worktree
       ? thread.status === "running"
       : Object.values(s.threads).some(
@@ -96,7 +94,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   );
   const toggleChanges = () =>
     setShowChanges((v) => {
-      localStorage.setItem("loom.changes", v ? "0" : "1");
+      localStorage.setItem("rig.changes", v ? "0" : "1");
       return !v;
     });
 
@@ -413,7 +411,7 @@ function WorktreeToggle({ thread }: { thread: Thread }) {
 
 /** Agent (changeable until the first message) and model (changeable while idle). */
 function AgentPicker({ thread }: { thread: Thread }) {
-  const providers = useLoom((s) => s.providers);
+  const providers = useRig((s) => s.providers);
   const status = providers.find((p) => p.id === thread.provider);
   const running = thread.status === "running";
   const canSwitch = thread.lastSeq === 0 && !running;
@@ -495,7 +493,7 @@ function ModeToggle({ thread, agent }: { thread: Thread; agent: string }) {
   const auto = thread.mode === "auto";
   // Agents that can't ask per action (Cursor) run either read-only or fully automatic.
   const perTool =
-    useLoom((s) => s.providers.find((p) => p.id === thread.provider)?.capabilities.approvals) !==
+    useRig((s) => s.providers.find((p) => p.id === thread.provider)?.capabilities.approvals) !==
     "none";
   return (
     <button
@@ -520,7 +518,7 @@ function ModeToggle({ thread, agent }: { thread: Thread; agent: string }) {
 
 function Composer({ thread, agent }: { thread: Thread; agent: string }) {
   const [text, setText] = useState("");
-  const connected = useLoom((s) => s.status === "connected");
+  const connected = useRig((s) => s.status === "connected");
   const running = thread.status === "running";
   const input = useRef<HTMLTextAreaElement>(null);
 

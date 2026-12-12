@@ -233,7 +233,7 @@ describe("detection", () => {
   });
 
   const fakeCli = (script: string) => {
-    const dir = mkdtempSync(join(tmpdir(), "loom-bin-"));
+    const dir = mkdtempSync(join(tmpdir(), "rig-bin-"));
     const file = join(dir, "fakecli");
     writeFileSync(file, `#!/bin/sh\n${script}\n`);
     chmodSync(file, 0o755);
@@ -321,7 +321,7 @@ describe("ProviderRegistry", () => {
       ["codex", false, false],
       ["gemini", false, false],
     ]);
-    expect(registry.status("codex")?.detail).toMatch(/future Loom update/);
+    expect(registry.status("codex")?.detail).toMatch(/future Rig update/);
     expect(registry.status("gemini")?.detail).toMatch(/Detection failed: boom/);
   });
 });

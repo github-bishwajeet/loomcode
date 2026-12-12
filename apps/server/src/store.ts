@@ -8,7 +8,7 @@ import type {
   Thread,
   ThreadEvent,
   ThreadStatus,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 
 const MIGRATIONS: string[] = [
   `

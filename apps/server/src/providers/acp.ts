@@ -1,7 +1,7 @@
 /**
  * Generic adapter for agents speaking the Agent Client Protocol (ACP v1) over stdio:
  * Gemini CLI (`gemini --acp`) and OpenCode (`opencode acp`).
- * One agent process per provider serves every Loom thread; sessions are routed by session id.
+ * One agent process per provider serves every Rig thread; sessions are routed by session id.
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -13,7 +13,7 @@ import type {
   ModelOption,
   ProviderCapabilities,
   ProviderId,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 import { findBinary, runQuick } from "../agents/detect.js";
 import { JsonRpcPeer, RpcError } from "../agents/json-rpc.js";
 import { AgentProcess } from "../agents/process.js";
@@ -79,7 +79,7 @@ export function flushText(state: AcpTurnState): ProviderOutput[] {
   return out;
 }
 
-/** Maps an ACP tool call onto the Loom tool card that renders it best. */
+/** Maps an ACP tool call onto the Rig tool card that renders it best. */
 export function toolCard(
   t: Pick<ToolState, "kind" | "title" | "rawInput" | "content" | "locations">,
 ): {
@@ -173,7 +173,7 @@ export function emitToolCall(state: AcpTurnState, id: string): ProviderOutput[] 
   ];
 }
 
-/** Translates one `session/update` payload into Loom outputs. */
+/** Translates one `session/update` payload into Rig outputs. */
 export function translateAcpUpdate(
   update: unknown,
   state: AcpTurnState,
@@ -265,7 +265,7 @@ export function translateAcpUpdate(
     default:
       if (!state.unknown.has(kind)) {
         state.unknown.add(kind);
-        warn(`ACP update "${kind || "unknown"}" isn't shown by Loom yet`);
+        warn(`ACP update "${kind || "unknown"}" isn't shown by Rig yet`);
       }
       return [];
   }
@@ -400,7 +400,7 @@ class AcpServer {
   ) {}
 
   log(msg: string) {
-    (this.opts.log ?? ((m: string) => console.log(`[loom:${this.spec.id}] ${m}`)))(msg);
+    (this.opts.log ?? ((m: string) => console.log(`[rig:${this.spec.id}] ${m}`)))(msg);
   }
 
   ensure(): Promise<JsonRpcPeer> {
@@ -453,12 +453,12 @@ class AcpServer {
           "initialize",
           {
             protocolVersion: 1,
-            // Loom doesn't proxy files or terminals: agents use their own tools.
+            // Rig doesn't proxy files or terminals: agents use their own tools.
             clientCapabilities: {
               fs: { readTextFile: false, writeTextFile: false },
               terminal: false,
             },
-            clientInfo: { name: "loom", title: "Loom", version: VERSION },
+            clientInfo: { name: "rig", title: "Rig", version: VERSION },
           },
           60_000,
         ),
@@ -489,7 +489,7 @@ class AcpServer {
 
   private async handleRequest(method: string, params: unknown): Promise<unknown> {
     if (method !== "session/request_permission")
-      throw new RpcError(-32601, `Loom does not support ${method}`);
+      throw new RpcError(-32601, `Rig does not support ${method}`);
     const sink = this.sinks.get(str(obj(params).sessionId));
     if (!sink || sink.input.signal.aborted) return { outcome: { outcome: "cancelled" } };
     const { request } = acpApproval(params, sink.state, sink.input.cwd);
@@ -545,7 +545,7 @@ async function applyModel(
     await peer.request("session/set_model", { sessionId, modelId: model }, 30_000);
     return null;
   }
-  return "This agent doesn't let Loom choose the model, so it used its default.";
+  return "This agent doesn't let Rig choose the model, so it used its default.";
 }
 
 const currentModel = (session: Json): string | null => {
@@ -735,7 +735,7 @@ export const opencodeSpec: AcpSpec = {
   name: "OpenCode",
   binaries: ["opencode"],
   args: ["acp"],
-  // Make OpenCode ask before edits, commands and web requests, like Loom's other agents.
+  // Make OpenCode ask before edits, commands and web requests, like Rig's other agents.
   // Auto-approve threads answer these prompts automatically.
   env: () => {
     // Merge with any inline config the user already sets.

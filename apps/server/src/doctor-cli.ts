@@ -7,7 +7,7 @@ import { ProviderRegistry } from "./providers/registry.js";
 
 const checks = await runChecks();
 if (process.argv.includes("--live")) checks.push(await liveCheck());
-console.log(`\nLoom doctor\n\n${formatChecks(checks)}\n`);
+console.log(`\nRig doctor\n\n${formatChecks(checks)}\n`);
 
 const providers = await new ProviderRegistry({
   claude: claudeProvider,

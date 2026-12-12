@@ -27,13 +27,13 @@ const isAlive = (pid: number) => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** If a previous Loom server is still running (e.g. from another terminal), stop it. */
+/** If a previous Rig server is still running (e.g. from another terminal), stop it. */
 export async function stopPreviousServer(log: (s: string) => void) {
   const prev = readServerFile();
   if (!prev || prev.pid === process.pid || !isAlive(prev.pid)) return;
-  // Only kill it if it really is Loom answering on that port (pids can be reused).
+  // Only kill it if it really is Rig answering on that port (pids can be reused).
   try {
-    const res = await fetch(`http://127.0.0.1:${prev.port}/__loom/health`, {
+    const res = await fetch(`http://127.0.0.1:${prev.port}/__rig/health`, {
       signal: AbortSignal.timeout(1500),
     });
     const body = (await res.json()) as { app?: string; pid?: number };
@@ -41,7 +41,7 @@ export async function stopPreviousServer(log: (s: string) => void) {
   } catch {
     return;
   }
-  log(`Stopping previous Loom server (pid ${prev.pid}) on port ${prev.port}…`);
+  log(`Stopping previous Rig server (pid ${prev.pid}) on port ${prev.port}…`);
   process.kill(prev.pid, "SIGTERM");
   for (let i = 0; i < 50 && isAlive(prev.pid); i++) await sleep(100);
   if (isAlive(prev.pid)) process.kill(prev.pid, "SIGKILL");
@@ -60,7 +60,7 @@ export function isPortFree(port: number): Promise<boolean> {
 export async function findFreePort(start: number, attempts = 20): Promise<number> {
   for (let p = start; p < start + attempts; p++) if (await isPortFree(p)) return p;
   throw new Error(
-    `No free port found between ${start} and ${start + attempts - 1}. Set LOOM_PORT to another port.`,
+    `No free port found between ${start} and ${start + attempts - 1}. Set RIG_PORT to another port.`,
   );
 }
 

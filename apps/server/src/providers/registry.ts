@@ -3,11 +3,11 @@ import type {
   ProviderCapabilities,
   ProviderId,
   ProviderStatus,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 import { compareVersions, findBinary, parseVersion, runQuick } from "../agents/detect.js";
 import type { Detection, ProviderAdapter } from "./types.js";
 
-/** Static facts about an agent, used for detection even before Loom has an adapter for it. */
+/** Static facts about an agent, used for detection even before Rig has an adapter for it. */
 export type ProviderSpec = {
   id: ProviderId;
   name: string;
@@ -19,7 +19,7 @@ export type ProviderSpec = {
 type CliSpec = {
   names: string[];
   versionArgs?: string[];
-  /** Oldest version Loom has been tested with. */
+  /** Oldest version Rig has been tested with. */
   minVersion: string;
   install: string;
   upgrade: string;
@@ -58,7 +58,7 @@ export function cliDetector(spec: CliSpec): () => Promise<Detection> {
         installed: true,
         version,
         signedIn: null,
-        detail: `Version ${version} is older than ${spec.minVersion}, the oldest Loom supports`,
+        detail: `Version ${version} is older than ${spec.minVersion}, the oldest Rig supports`,
         fix: spec.upgrade,
       };
     const signedIn = spec.signedIn ? await spec.signedIn(bin).catch(() => null) : null;
@@ -73,7 +73,7 @@ export function cliDetector(spec: CliSpec): () => Promise<Detection> {
   };
 }
 
-/** Agents Loom knows about but doesn't drive yet. Detected so the UI can show their status. */
+/** Agents Rig knows about but doesn't drive yet. Detected so the UI can show their status. */
 export const upcomingProviders: ProviderSpec[] = [
   {
     id: "codex",
@@ -131,7 +131,7 @@ export const upcomingProviders: ProviderSpec[] = [
 
 const ORDER: ProviderId[] = ["claude", "codex", "gemini", "opencode", "cursor"];
 
-/** Knows every provider, which ones Loom can run, and their install/sign-in status. */
+/** Knows every provider, which ones Rig can run, and their install/sign-in status. */
 export class ProviderRegistry {
   private statuses = new Map<ProviderId, ProviderStatus>();
   private refreshing: Promise<ProviderStatus[]> | null = null;
@@ -203,7 +203,7 @@ export class ProviderRegistry {
           version: d.version,
           signedIn: d.signedIn,
           ready: s.supported && d.ok,
-          detail: s.supported ? d.detail : (d.detail ?? "Coming in a future Loom update"),
+          detail: s.supported ? d.detail : (d.detail ?? "Coming in a future Rig update"),
           fix: d.fix,
           capabilities: s.capabilities,
           models,

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 
-const MARKER = "__LOOM_ENV_MARKER__";
+const MARKER = "__RIG_ENV_MARKER__";
 
 /**
  * Apps launched from the Dock/Finder don't get your terminal's environment (PATH, AWS/Bedrock

@@ -6,7 +6,7 @@ import type {
   ModelOption,
   ProviderCapabilities,
   ProviderId,
-} from "@loomcode/contracts";
+} from "@rigcode/contracts";
 
 /** What a provider yields while running a turn. */
 export type ProviderOutput =

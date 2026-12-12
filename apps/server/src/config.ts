@@ -1,12 +1,40 @@
+import { existsSync, renameSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const VERSION = "0.3.0";
-export const APP_ID = "loomcode";
+export const APP_ID = "rigcode";
 
-/** Where Loom keeps its database and runtime files. Override with LOOM_DATA_DIR. */
+/** Where Rig keeps its database and runtime files. Override with RIG_DATA_DIR. */
 export function dataDir(): string {
-  return process.env.LOOM_DATA_DIR ?? join(homedir(), ".loomcode");
+  return process.env.RIG_DATA_DIR ?? join(homedir(), ".rigcode");
 }
 
-export const DEFAULT_PORT = Number(process.env.LOOM_PORT ?? 4580);
+/** Run once, before anything touches the data folder. Only the default folder is ever moved. */
+export function migrateDefaultDataDir(): boolean {
+  if (process.env.RIG_DATA_DIR) return false;
+  return migrateLegacyDataDir(dataDir(), join(homedir(), ".loomcode"));
+}
+
+/**
+ * Rig used to be called Loom and kept its data in ~/.loomcode. The first time Rig starts, move that
+ * folder (and its database) over, and leave a link at the old path: worktrees and Git's own
+ * worktree records hold absolute paths inside it. Best effort; on failure Rig starts fresh.
+ * Keep in sync with apps/desktop/src/main.ts.
+ */
+export function migrateLegacyDataDir(dir: string, legacy: string): boolean {
+  if (existsSync(dir) || !existsSync(legacy)) return false;
+  try {
+    renameSync(legacy, dir);
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const old = join(dir, `loom.db${suffix}`);
+      if (existsSync(old)) renameSync(old, join(dir, `rig.db${suffix}`));
+    }
+    symlinkSync(dir, legacy);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const DEFAULT_PORT = Number(process.env.RIG_PORT ?? 4580);
