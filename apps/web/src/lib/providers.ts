@@ -1,5 +1,6 @@
 import type { ProviderId, ProviderStatus, Thread } from "@rigcode/contracts";
 import { run } from "./connection";
+import { settings } from "./settings";
 
 const LAST_PROVIDER = "rig.lastProvider";
 
@@ -11,13 +12,26 @@ export function rememberProvider(id: ProviderId) {
   localStorage.setItem(LAST_PROVIDER, id);
 }
 
-/** The agent for new threads: the last one used if it's still ready, else Claude. */
+/**
+ * The agent for new threads: the one picked in Settings, else the last one used, if it's ready;
+ * otherwise the first ready one, else Claude.
+ */
 export function defaultProvider(providers: ProviderStatus[]): ProviderId {
-  const last = localStorage.getItem(LAST_PROVIDER);
+  const last = settings().defaultProvider ?? localStorage.getItem(LAST_PROVIDER);
   const ready = providers.filter((p) => p.ready);
   return (ready.find((p) => p.id === last) ?? ready[0])?.id ?? "claude";
 }
 
-export function createThread(projectId: string, providers: ProviderStatus[]) {
-  return run<Thread>({ type: "thread.create", projectId, provider: defaultProvider(providers) });
+export async function createThread(projectId: string, providers: ProviderStatus[]) {
+  const thread = await run<Thread>({
+    type: "thread.create",
+    projectId,
+    provider: defaultProvider(providers),
+  });
+  const mode = settings().defaultMode;
+  if (thread && thread.mode !== mode) {
+    await run({ type: "thread.setMode", threadId: thread.id, mode });
+    return { ...thread, mode };
+  }
+  return thread;
 }

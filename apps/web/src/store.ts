@@ -30,7 +30,7 @@ type State = {
   queued: Record<string, Queued[]>;
   selectedThreadId: string | null;
   /** Main area: the selected thread, or the agents status page. */
-  view: "thread" | "agents";
+  view: "thread" | "agents" | "settings";
   /** Message to scroll to once the thread is shown (from a search hit). */
   focus: { threadId: string; seq: number } | null;
 };

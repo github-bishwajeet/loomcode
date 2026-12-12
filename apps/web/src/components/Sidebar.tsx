@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Settings,
   Trash2,
   X,
 } from "lucide-react";
@@ -151,6 +152,16 @@ export function Sidebar() {
               <TooltipContent side="right">An agent needs setup</TooltipContent>
             </Tooltip>
           )}
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "settings" })}
+          className={cn(
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
+            view === "settings" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <Settings /> Settings
         </Button>
         <UpdateCard />
       </div>

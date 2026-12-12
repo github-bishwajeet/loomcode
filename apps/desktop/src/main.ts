@@ -325,6 +325,9 @@ if (!app.requestSingleInstanceLock()) {
     return runInTerminal(command);
   });
 
+  // Only Rig's own data folder, never a path the page picks.
+  ipcMain.handle("rig:reveal-data", () => shell.openPath(dataDir).then((err) => !err));
+
   ipcMain.handle("rig:runtime-state", () => runtime?.state ?? { status: "ready" });
   ipcMain.handle("rig:runtime-retry", () => runtime?.ensure());
 

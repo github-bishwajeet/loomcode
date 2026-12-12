@@ -6,6 +6,7 @@ import { AgentsPanel } from "./components/AgentsPanel";
 import { ConfirmHost } from "./components/confirm";
 import { Intro } from "./components/Intro";
 import { Onboarding } from "./components/Onboarding";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { Sidebar } from "./components/Sidebar";
 import { SetupGuide } from "./components/setup/SetupGuide";
 import { ThreadView } from "./components/ThreadView";
@@ -69,11 +70,13 @@ function Main() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="flex min-w-0 flex-1 flex-col bg-background">
-          {(view === "agents" || !thread) && desktop && (
+          {(view !== "thread" || !thread) && desktop && (
             <div className="titlebar h-[52px] shrink-0" />
           )}
           {view === "agents" ? (
             <AgentsPanel />
+          ) : view === "settings" ? (
+            <SettingsPanel />
           ) : thread ? (
             <ThreadView key={thread.id} thread={thread} />
           ) : hasProjects ? (

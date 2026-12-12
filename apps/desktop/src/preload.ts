@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("rigDesktop", {
   openSettings: (pane: string): Promise<boolean> => ipcRenderer.invoke("rig:open-settings", pane),
   runInTerminal: (command: string): Promise<boolean> =>
     ipcRenderer.invoke("rig:run-in-terminal", command),
+  revealData: (): Promise<boolean> => ipcRenderer.invoke("rig:reveal-data"),
   runtime: {
     state: (): Promise<unknown> => ipcRenderer.invoke("rig:runtime-state"),
     retry: (): Promise<void> => ipcRenderer.invoke("rig:runtime-retry"),

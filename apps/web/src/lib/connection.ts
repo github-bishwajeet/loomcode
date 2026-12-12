@@ -1,5 +1,6 @@
 import type { Command, ServerLocation, ServerMessage, ThreadEvent } from "@rigcode/contracts";
-import { get, mergeEvents, set, showToast } from "../store";
+import { get, mergeEvents, selectThread, set, showToast } from "../store";
+import { notify } from "./settings";
 
 let ws: WebSocket | null = null;
 let retryMs = 500;
@@ -72,6 +73,25 @@ function queueDelta(threadId: string, text: string, reasoning: boolean) {
   };
   const timer = setTimeout(flush, 50);
   requestAnimationFrame(flush);
+}
+
+/** A system notification when a turn ends or waits for approval while Rig is in the background. */
+function notifyAbout(e: ThreadEvent) {
+  const thread = get().threads[e.threadId];
+  if (!thread) return;
+  const agent = get().providers.find((p) => p.id === thread.provider)?.name ?? "The agent";
+  let body: string;
+  if (e.type === "approval.requested")
+    body = `${agent} needs your approval: ${e.title ?? e.toolName}`;
+  else if (e.type === "turn.completed")
+    body =
+      e.outcome === "success"
+        ? `${agent} finished.`
+        : e.outcome === "error"
+          ? `${agent} stopped with an error.`
+          : `${agent} was stopped.`;
+  else return;
+  void notify(thread.title, body, () => selectThread(thread.id));
 }
 
 function scheduleReconnect() {
@@ -190,6 +210,7 @@ function onMessage(msg: ServerMessage) {
           events: { ...s.events, [threadId]: mergeEvents(known, [msg.event]) },
         };
       });
+      if (type === "turn.completed" || type === "approval.requested") notifyAbout(msg.event);
       const list = get().events[threadId];
       // A gap means we missed something (e.g. during a reconnect): fetch it.
       if (list && contiguousSeq(list) < seq && !loading.has(threadId)) void loadThread(threadId);

@@ -21,6 +21,8 @@ type RigDesktop = {
   openSettings?: (pane: SettingsPane) => Promise<boolean>;
   /** Opens Terminal running one of Rig's own install or sign-in commands. */
   runInTerminal?: (command: string) => Promise<boolean>;
+  /** Opens Rig's data folder in Finder; missing before 0.6.2. */
+  revealData?: () => Promise<boolean>;
   /** First launch download of the Claude binary; missing in builds older than 0.5.6. */
   runtime?: {
     state: () => Promise<RuntimeState>;
