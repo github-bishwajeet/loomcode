@@ -6,6 +6,7 @@
 //     web/                         built UI
 //     node_modules/@anthropic-ai/claude-agent-sdk-<platform>-<arch>/   bundled Claude binary
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -157,7 +158,16 @@ if (platform === "darwin") {
     dmg,
   ]);
   rmSync(dmgDir, { recursive: true, force: true });
-  console.log(`\n✔ App: ${appPath}\n✔ DMG: ${dmg}`);
+  // The updater's feed: upload it to the release with the DMG (named Rig-macOS-arm64.dmg there).
+  const bytes = readFileSync(dmg);
+  const manifest = {
+    version: pkg.version,
+    url: `https://github.com/github-bishwajeet/rigcode/releases/download/v${pkg.version}/Rig-macOS-${arch}.dmg`,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    size: bytes.length,
+  };
+  writeFileSync(join(release, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  console.log(`\n✔ App: ${appPath}\n✔ DMG: ${dmg}\n✔ Feed: ${join(release, "latest.json")}`);
 } else {
   console.log(`\n✔ App: ${outDir}`);
 }

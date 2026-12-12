@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { loadShellEnv } from "./shell-env";
+import { Updater, type UpdateState } from "./updater";
 
 const isDev = !app.isPackaged;
 const DEV_URL = process.env.RIG_DEV_URL ?? "http://127.0.0.1:5173";
@@ -39,6 +40,11 @@ function defaultDataDir(): string {
 }
 
 let win: BrowserWindow | null = null;
+const updater = new Updater(
+  join(dataDir, "updates"),
+  (state: UpdateState) => win?.webContents.send("rig:update", state),
+  (line) => log(line),
+);
 let server: ChildProcess | null = null;
 let quitting = false;
 const recentLogs: string[] = [];
@@ -298,13 +304,23 @@ if (!app.requestSingleInstanceLock()) {
     return runInTerminal(command);
   });
 
+  ipcMain.handle("rig:update-state", () => ({ enabled: updater.enabled, state: updater.state }));
+  ipcMain.handle("rig:update-check", () => updater.check());
+  ipcMain.handle("rig:update-install", () => {
+    if (!updater.installOnExit(true)) return false;
+    app.quit();
+    return true;
+  });
+
   app.whenReady().then(async () => {
     mkdirSync(join(dataDir, "logs"), { recursive: true });
     log(`Rig desktop ${app.getVersion()} starting (${isDev ? "dev" : "packaged"})`);
     if (await offerMoveToApplications()) return;
+    updater.cleanup();
     createWindow();
     const env = isDev ? process.env : await loadShellEnv();
     await boot(env);
+    updater.start();
 
     app.on("activate", () => {
       if (!win) {
@@ -320,6 +336,9 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on("before-quit", () => {
     quitting = true;
+    updater.stop();
+    // A downloaded update goes in now, so the next launch is the new version.
+    updater.installOnExit(false);
     server?.kill("SIGTERM");
   });
 }

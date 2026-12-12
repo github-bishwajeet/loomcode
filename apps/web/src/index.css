@@ -217,7 +217,8 @@ body,
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
+  /* A squircle reads tighter than a round corner of the same size, so the base is a bit larger. */
+  --radius: 0.8rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -263,8 +264,15 @@ body,
 }
 
 @layer base {
-  * {
+  /* Squircle corners everywhere (smooth, Apple-style curves). Circles stay circles. */
+  *,
+  ::before,
+  ::after {
     @apply border-border outline-ring/50;
+    corner-shape: squircle;
+  }
+  .rounded-full {
+    corner-shape: round;
   }
   body {
     @apply bg-background text-foreground;

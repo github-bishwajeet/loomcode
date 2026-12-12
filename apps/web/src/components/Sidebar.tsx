@@ -43,6 +43,7 @@ import { confirmAction } from "./confirm";
 import { IconButton } from "./IconButton";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
+import { UpdateCard } from "./UpdateCard";
 
 export function Sidebar() {
   const projects = useRig((s) => s.projects);
@@ -129,7 +130,7 @@ export function Sidebar() {
           )}
         </nav>
       </ScrollArea>
-      <div className="border-t p-2">
+      <div className="space-y-1 border-t p-2">
         <Button
           variant="ghost"
           onClick={() => set({ view: "agents" })}
@@ -148,6 +149,7 @@ export function Sidebar() {
             </Tooltip>
           )}
         </Button>
+        <UpdateCard />
       </div>
     </aside>
   );

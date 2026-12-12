@@ -1,3 +1,11 @@
+/** Mirrors UpdateState in apps/desktop/src/updater.ts. */
+export type UpdateState =
+  | { status: "idle" | "checking" | "current" }
+  | { status: "downloading"; version: string; received: number; total: number }
+  | { status: "ready"; version: string; notes?: string }
+  | { status: "unsupported"; version: string; reason: string; url: string }
+  | { status: "error"; message: string };
+
 /** Present only when running inside the Rig desktop app (see apps/desktop/src/preload.ts). */
 type RigDesktop = {
   platform: string;
@@ -6,6 +14,13 @@ type RigDesktop = {
   openSettings?: (pane: SettingsPane) => Promise<boolean>;
   /** Opens Terminal running one of Rig's own install or sign-in commands. */
   runInTerminal?: (command: string) => Promise<boolean>;
+  /** Self-updater; missing in builds older than 0.5.1. */
+  updates?: {
+    state: () => Promise<{ enabled: boolean; state: UpdateState }>;
+    check: () => Promise<UpdateState>;
+    install: () => Promise<boolean>;
+    onChange: (fn: (state: UpdateState) => void) => () => void;
+  };
 };
 
 export type SettingsPane = "files-and-folders" | "full-disk-access" | "security";

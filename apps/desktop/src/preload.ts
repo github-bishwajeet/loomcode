@@ -7,4 +7,16 @@ contextBridge.exposeInMainWorld("rigDesktop", {
   openSettings: (pane: string): Promise<boolean> => ipcRenderer.invoke("rig:open-settings", pane),
   runInTerminal: (command: string): Promise<boolean> =>
     ipcRenderer.invoke("rig:run-in-terminal", command),
+  updates: {
+    state: (): Promise<unknown> => ipcRenderer.invoke("rig:update-state"),
+    check: (): Promise<unknown> => ipcRenderer.invoke("rig:update-check"),
+    install: (): Promise<boolean> => ipcRenderer.invoke("rig:update-install"),
+    onChange: (fn: (state: unknown) => void) => {
+      const listener = (_e: unknown, state: unknown) => fn(state);
+      ipcRenderer.on("rig:update", listener);
+      return () => {
+        ipcRenderer.removeListener("rig:update", listener);
+      };
+    },
+  },
 });

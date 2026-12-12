@@ -77,6 +77,11 @@ To open it once:
 Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Rig.app`. After that, Rig opens
 normally. Notarized builds are planned.
 
+Rig keeps itself up to date. It checks GitHub for a new release a few seconds after it opens and
+every few hours after that, downloads it in the background, and installs it the next time you
+quit (or right away from **Restart to update** in the sidebar). Releases need a `latest.json`
+next to the DMG; `bun run package:desktop` writes it to `apps/desktop/release/`.
+
 Once Rig is open, it walks you through the rest: a setup guide checks Git and every agent, runs
 install and sign-in commands in Terminal for you, and turns each step green as soon as it's done.
 If macOS blocks a project folder (Desktop, Documents, Downloads, external drives), Rig opens the
