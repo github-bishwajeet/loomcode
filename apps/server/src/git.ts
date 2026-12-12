@@ -75,8 +75,8 @@ const kindOf = (x: string, y: string): GitFile["kind"] => {
 };
 
 /** Parses `git status --porcelain=v2 --branch -z`. Exported for tests. */
-export function parseStatus(out: string): Omit<GitStatus, "isRepo"> {
-  const s: Omit<GitStatus, "isRepo"> = {
+export function parseStatus(out: string): Omit<GitStatus, "isRepo" | "merging"> {
+  const s: Omit<GitStatus, "isRepo" | "merging"> = {
     branch: null,
     detached: false,
     upstream: null,
@@ -147,6 +147,7 @@ export async function gitStatus(cwd: string): Promise<GitStatus> {
       ahead: 0,
       behind: 0,
       hasCommits: false,
+      merging: false,
       files: [],
     };
   const out = await gitOk(cwd, [
@@ -156,7 +157,7 @@ export async function gitStatus(cwd: string): Promise<GitStatus> {
     "-z",
     "--untracked-files=all",
   ]);
-  return { isRepo: true, ...parseStatus(out) };
+  return { isRepo: true, ...parseStatus(out), merging: await isMerging(cwd) };
 }
 
 /** Rejects paths that aren't plain repo-relative paths. */
@@ -214,9 +215,10 @@ export async function gitCommit(
   if (!msg) throw new GitError("Write a commit message first");
   const status = await gitStatus(cwd);
   if (!status.isRepo) throw new GitError("This project isn't a Git repository");
+  const changed = new Map(status.files.map((f) => [f.path, f]));
+  if (status.merging) return commitMerge(cwd, msg, status.files, paths);
   if (status.files.some((f) => f.kind === "conflicted"))
     throw new GitError("Resolve the merge conflicts before committing");
-  const changed = new Map(status.files.map((f) => [f.path, f]));
   if (!changed.size) throw new GitError("There's nothing to commit");
   const chosen = paths.length ? paths : [...changed.keys()];
   const toAdd: string[] = [];
@@ -240,9 +242,30 @@ export async function gitCommit(
       throw new GitError("There's nothing to commit");
     throw new GitError(friendly(text || "git commit failed"));
   }
+  return lastCommit(cwd);
+}
+
+async function lastCommit(cwd: string) {
   const sha = (await gitOk(cwd, ["rev-parse", "--short", "HEAD"])).trim();
   const summary = (await gitOk(cwd, ["log", "-1", "--format=%s"])).trim();
   return { sha, summary };
+}
+
+/** Concludes a merge: every change goes in (Git can't commit part of a merge). */
+async function commitMerge(cwd: string, msg: string, files: GitFile[], paths: string[]) {
+  const all = new Set(files.map((f) => f.path));
+  if (paths.length && (paths.length < all.size || paths.some((p) => !all.has(p))))
+    throw new GitError("A merge is in progress, so every changed file must be committed together.");
+  const left = unresolved(cwd, files);
+  if (left.length)
+    throw new GitError(
+      `Fix the conflict markers (<<<<<<< and >>>>>>>) in ${listFiles(left)} first, or abort the merge.`,
+    );
+  await gitOk(cwd, ["add", "-A"], 60_000);
+  const r = await git(cwd, ["commit", "--no-edit", "-m", msg], 120_000);
+  if (r.code !== 0)
+    throw new GitError(friendly(r.stderr.trim() || r.stdout.trim() || "git commit failed"));
+  return lastCommit(cwd);
 }
 
 // ---------- Worktrees (one isolated checkout per thread) ----------
@@ -316,4 +339,150 @@ export async function removeWorktree(repo: string, wt: Worktree): Promise<string
   const r = await git(repo, ["worktree", "remove", wt.path], 60_000);
   if (r.code !== 0) return `Couldn't remove the worktree at ${wt.path}: ${r.stderr.trim()}`;
   return null;
+}
+
+// ---------- Merging a thread's worktree branch ----------
+
+/** True when a merge was started in this folder and not yet committed or aborted. */
+export async function isMerging(cwd: string): Promise<boolean> {
+  return (await git(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0;
+}
+
+async function branchExists(repo: string, branch: string) {
+  return (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
+}
+
+/** Commits on `branch` not on `base` (ahead) and the reverse (behind). Null if either is missing. */
+export async function compareBranches(
+  repo: string,
+  base: string,
+  branch: string,
+): Promise<{ ahead: number; behind: number } | null> {
+  if (!(await branchExists(repo, base)) || !(await branchExists(repo, branch))) return null;
+  const out = await gitOk(repo, [
+    "rev-list",
+    "--left-right",
+    "--count",
+    `refs/heads/${base}...refs/heads/${branch}`,
+  ]);
+  const [behind, ahead] = out.trim().split(/\s+/).map(Number);
+  return { ahead: ahead ?? 0, behind: behind ?? 0 };
+}
+
+const CONFLICT_MARKER = /^(<{7}|>{7})( |$)/m;
+
+/** Conflicted files whose text still contains conflict markers. Missing files count as resolved. */
+function unresolved(cwd: string, files: GitFile[]): string[] {
+  return files
+    .filter((f) => f.kind === "conflicted")
+    .filter((f) => {
+      try {
+        return CONFLICT_MARKER.test(readFileSync(join(cwd, safeRelative(f.path)), "utf8"));
+      } catch {
+        return false;
+      }
+    })
+    .map((f) => f.path);
+}
+
+const listFiles = (paths: string[], max = 5) =>
+  paths.slice(0, max).join(", ") + (paths.length > max ? ` and ${paths.length - max} more` : "");
+
+/**
+ * Merges the thread's branch into its base branch in the project folder (`--no-ff`).
+ * Refuses rather than leave the user's own checkout half merged: on conflicts it aborts.
+ */
+export async function mergeIntoBase(
+  repo: string,
+  wt: Worktree,
+  title: string,
+): Promise<{ into: string; commits: number; sha: string }> {
+  const own = await gitStatus(wt.path);
+  if (own.files.length)
+    throw new GitError(
+      `This thread has ${own.files.length} uncommitted change${own.files.length === 1 ? "" : "s"}. Commit them first, then merge.`,
+    );
+  if (await isMerging(wt.path))
+    throw new GitError("Finish or abort the merge in this thread's worktree first.");
+  const project = await gitStatus(repo);
+  if (!project.isRepo) throw new GitError("The project folder isn't a Git repository anymore.");
+  if (project.detached || !project.branch)
+    throw new GitError("The project folder is on a detached HEAD. Check out a branch there first.");
+  const into = wt.baseBranch ?? project.branch;
+  if (project.branch !== into)
+    throw new GitError(
+      `This thread branched from ${into}, but the project folder is on ${project.branch}. Check out ${into} there first.`,
+    );
+  if (await isMerging(repo))
+    throw new GitError("A merge is already in progress in the project folder. Finish it first.");
+  const dirty = project.files.filter((f) => f.kind !== "untracked");
+  if (dirty.length)
+    throw new GitError(
+      `The project folder has uncommitted changes (${listFiles(dirty.map((f) => f.path))}). Commit or stash them before merging.`,
+    );
+  const cmp = await compareBranches(repo, into, wt.branch);
+  if (!cmp) throw new GitError(`Branch ${into} or ${wt.branch} no longer exists.`);
+  if (cmp.ahead === 0)
+    throw new GitError(`Nothing to merge: ${wt.branch} has no commits that ${into} doesn't have.`);
+  const oneLine = title.replace(/\s+/g, " ").trim().slice(0, 72);
+  const msg = `Merge ${wt.branch} into ${into}${oneLine ? `\n\n${oneLine}` : ""}`;
+  const r = await git(repo, ["merge", "--no-ff", "--no-edit", "-m", msg, wt.branch], 120_000);
+  if (r.code !== 0) {
+    if (await isMerging(repo)) {
+      const conflicts = (await gitStatus(repo)).files
+        .filter((f) => f.kind === "conflicted")
+        .map((f) => f.path);
+      await git(repo, ["merge", "--abort"], 60_000);
+      if (conflicts.length)
+        throw new GitError(
+          `Merging would conflict in ${listFiles(conflicts)}, so nothing was changed. Use "Update from ${into}" to bring ${into} into this thread, fix the conflicts there, then merge again.`,
+        );
+    }
+    throw new GitError(friendly(r.stderr.trim() || r.stdout.trim() || "git merge failed"));
+  }
+  const sha = (await gitOk(repo, ["rev-parse", "--short", "HEAD"])).trim();
+  return { into, commits: cmp.ahead, sha };
+}
+
+/**
+ * Merges the base branch into the thread's branch, inside its worktree. Conflicts are left in
+ * place (the worktree is isolated) so the agent or the user can fix them and commit.
+ */
+export async function updateFromBase(
+  wt: Worktree,
+): Promise<{ from: string; commits: number; conflicts: string[] }> {
+  const from = wt.baseBranch;
+  if (!from)
+    throw new GitError(
+      "This thread didn't start from a branch, so there's nothing to update from.",
+    );
+  const own = await gitStatus(wt.path);
+  if (own.files.length)
+    throw new GitError(
+      `This thread has ${own.files.length} uncommitted change${own.files.length === 1 ? "" : "s"}. Commit them first, then update.`,
+    );
+  if (await isMerging(wt.path))
+    throw new GitError("A merge is already in progress here. Finish or abort it first.");
+  const cmp = await compareBranches(wt.path, from, wt.branch);
+  if (!cmp) throw new GitError(`Branch ${from} or ${wt.branch} no longer exists.`);
+  if (cmp.behind === 0) throw new GitError(`Already up to date with ${from}.`);
+  const r = await git(
+    wt.path,
+    ["merge", "--no-edit", "-m", `Merge ${from} into ${wt.branch}`, from],
+    120_000,
+  );
+  if (r.code === 0) return { from, commits: cmp.behind, conflicts: [] };
+  if (await isMerging(wt.path)) {
+    const conflicts = (await gitStatus(wt.path)).files
+      .filter((f) => f.kind === "conflicted")
+      .map((f) => f.path);
+    if (conflicts.length) return { from, commits: cmp.behind, conflicts };
+  }
+  throw new GitError(friendly(r.stderr.trim() || r.stdout.trim() || "git merge failed"));
+}
+
+/** Aborts a merge in progress. */
+export async function abortMerge(cwd: string): Promise<void> {
+  if (!(await isMerging(cwd))) throw new GitError("There's no merge in progress.");
+  await gitOk(cwd, ["merge", "--abort"], 60_000);
 }

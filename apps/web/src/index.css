@@ -67,3 +67,80 @@ body,
 .desktop-darwin .titlebar {
   min-height: 44px;
 }
+
+/* Syntax colors (highlight.js classes), tuned for the dark neutral theme. */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-meta .hljs-keyword {
+  color: #c4b5fd;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-meta .hljs-string {
+  color: #86efac;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: #fdba74;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #93c5fd;
+}
+.hljs-title.class_,
+.hljs-type,
+.hljs-class .hljs-title {
+  color: #fcd34d;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-property {
+  color: #7dd3fc;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #737373;
+  font-style: italic;
+}
+.hljs-tag,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: #f9a8d4;
+}
+.hljs-deletion {
+  color: #fca5a5;
+}
+.hljs-meta,
+.hljs-punctuation {
+  color: #a3a3a3;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* Briefly marks the message opened from search. */
+.loom-flash {
+  animation: loom-flash 1.6s ease-out;
+}
+@keyframes loom-flash {
+  0%,
+  30% {
+    box-shadow: 0 0 0 2px rgb(167 139 250 / 0.7);
+    background: rgb(167 139 250 / 0.08);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+    background: transparent;
+  }
+}

@@ -217,7 +217,7 @@ describe("git commit", () => {
     try {
       sh(dir, "merge", "other");
     } catch {}
-    await expect(gitCommit(dir, "msg", [])).rejects.toThrow(/merge conflicts/);
+    await expect(gitCommit(dir, "msg", [])).rejects.toThrow(/conflict markers/);
   });
 });
 
@@ -409,5 +409,153 @@ describe("worktree per thread", () => {
       };
       await expect(c.enable(th.id)).rejects.toThrow(msg);
     }
+  });
+});
+
+describe("merging a worktree thread back", () => {
+  async function setupMerge() {
+    const dir = repo();
+    const data = mkdtempSync(join(tmpdir(), "loom-merge-data-"));
+    const store = new Store(join(data, "t.db"));
+    const orch = new Orchestrator(
+      store,
+      new ProviderRegistry({ claude: fakeProvider }, []),
+      () => {},
+      { worktreeRoot: join(data, "worktrees") },
+    );
+    const p = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
+    const t = (await orch.handle({ type: "thread.create", projectId: p.id })) as { id: string };
+    const { worktree: wt } = (await orch.handle({
+      type: "thread.setWorktree",
+      threadId: t.id,
+      enabled: true,
+    })) as { worktree: { path: string; branch: string } };
+    const h = (cmd: Record<string, unknown>) =>
+      orch.handle({ projectId: p.id, threadId: t.id, ...cmd } as never) as Promise<
+        Record<string, unknown>
+      >;
+    const commitIn = async (cwd: string, file: string, text: string, msg: string) => {
+      writeFileSync(join(cwd, file), text);
+      sh(cwd, "add", "-A");
+      sh(cwd, "commit", "-qm", msg);
+    };
+    return { dir, wt, orch, h, commitIn, threadId: t.id, projectId: p.id };
+  }
+
+  it("reports ahead/behind, merges into the base with --no-ff, then shows 0 ahead", async () => {
+    const c = await setupMerge();
+    await c.h({ type: "git.commit", message: "wt one", paths: [] }).catch(() => {});
+    writeFileSync(join(c.wt.path, "feature.txt"), "new\n");
+    await c.h({ type: "git.commit", message: "add feature", paths: [] });
+    await c.commitIn(c.dir, "main.txt", "main side\n", "main moved");
+    expect((await c.h({ type: "git.status" })).worktree).toMatchObject({
+      base: "main",
+      ahead: 1,
+      behind: 1,
+    });
+    const r = await c.h({ type: "git.mergeIntoBase" });
+    expect(r).toMatchObject({ into: "main", commits: 1 });
+    expect(sh(c.dir, "log", "-1", "--format=%s%n%P").split("\n")[1]?.split(" ")).toHaveLength(2);
+    expect(readFileSync(join(c.dir, "feature.txt"), "utf8")).toBe("new\n");
+    expect((await c.h({ type: "git.status" })).worktree).toMatchObject({ ahead: 0, behind: 2 });
+    await expect(c.h({ type: "git.mergeIntoBase" })).rejects.toThrow(/Nothing to merge/);
+  });
+
+  it("refuses with uncommitted work, a dirty project folder, or the wrong branch checked out", async () => {
+    const c = await setupMerge();
+    writeFileSync(join(c.wt.path, "wip.txt"), "x\n");
+    await expect(c.h({ type: "git.mergeIntoBase" })).rejects.toThrow(/1 uncommitted change/);
+    await c.h({ type: "git.commit", message: "wip", paths: [] });
+    writeFileSync(join(c.dir, "a.txt"), "user edit\n");
+    await expect(c.h({ type: "git.mergeIntoBase" })).rejects.toThrow(
+      /project folder has uncommitted changes \(a.txt\)/,
+    );
+    sh(c.dir, "checkout", "-q", "--", "a.txt");
+    writeFileSync(join(c.dir, "untracked-ok.txt"), "fine\n");
+    sh(c.dir, "checkout", "-qb", "elsewhere");
+    await expect(c.h({ type: "git.mergeIntoBase" })).rejects.toThrow(
+      /branched from main, but the project folder is on elsewhere/,
+    );
+    sh(c.dir, "checkout", "-q", "main");
+    expect(await c.h({ type: "git.mergeIntoBase" })).toMatchObject({ into: "main" });
+  });
+
+  it("aborts a conflicting merge and leaves the project folder untouched", async () => {
+    const c = await setupMerge();
+    await c.commitIn(c.wt.path, "a.txt", "thread version\n", "thread edit");
+    await c.commitIn(c.dir, "a.txt", "main version\n", "main edit");
+    const head = sh(c.dir, "rev-parse", "HEAD");
+    await expect(c.h({ type: "git.mergeIntoBase" })).rejects.toThrow(
+      /would conflict in a.txt, so nothing was changed/,
+    );
+    expect(sh(c.dir, "rev-parse", "HEAD")).toBe(head);
+    expect(sh(c.dir, "status", "--porcelain")).toBe("");
+  });
+
+  it("update from base: conflicts stay in the worktree, then commit finishes the merge", async () => {
+    const c = await setupMerge();
+    await c.commitIn(c.wt.path, "a.txt", "thread version\n", "thread edit");
+    await c.commitIn(c.dir, "a.txt", "main version\n", "main edit");
+    await c.commitIn(c.dir, "other.txt", "clean\n", "main other");
+    const r = await c.h({ type: "git.updateFromBase" });
+    expect(r).toMatchObject({ from: "main", commits: 2, conflicts: ["a.txt"] });
+    const st = await c.h({ type: "git.status" });
+    expect(st.merging).toBe(true);
+    // Partial commits and unresolved markers are refused.
+    await expect(c.h({ type: "git.commit", message: "m", paths: ["a.txt"] })).rejects.toThrow(
+      /every changed file/,
+    );
+    await expect(c.h({ type: "git.commit", message: "m", paths: [] })).rejects.toThrow(
+      /conflict markers .* in a.txt/,
+    );
+    writeFileSync(join(c.wt.path, "a.txt"), "both versions\n");
+    await c.h({ type: "git.commit", message: "Merge main", paths: [] });
+    const after = await c.h({ type: "git.status" });
+    expect(after).toMatchObject({ merging: false, files: [] });
+    expect(after.worktree).toMatchObject({ behind: 0, ahead: 2 });
+    // And now the merge back is clean.
+    expect(await c.h({ type: "git.mergeIntoBase" })).toMatchObject({ into: "main" });
+    expect(readFileSync(join(c.dir, "a.txt"), "utf8")).toBe("both versions\n");
+  });
+
+  it("abort merge restores the worktree; update refuses when already up to date", async () => {
+    const c = await setupMerge();
+    await expect(c.h({ type: "git.updateFromBase" })).rejects.toThrow(/Already up to date/);
+    await expect(c.h({ type: "git.abortMerge" })).rejects.toThrow(/no merge in progress/);
+    await c.commitIn(c.wt.path, "a.txt", "thread\n", "t");
+    await c.commitIn(c.dir, "a.txt", "main\n", "m");
+    await c.h({ type: "git.updateFromBase" });
+    await expect(c.h({ type: "git.mergeIntoBase" })).rejects.toThrow(/uncommitted change|merge/);
+    await c.h({ type: "git.abortMerge" });
+    expect(await c.h({ type: "git.status" })).toMatchObject({ merging: false, files: [] });
+    expect(readFileSync(join(c.wt.path, "a.txt"), "utf8")).toBe("thread\n");
+  });
+
+  it("refuses while the thread's agent is running, and for threads without a worktree", async () => {
+    const c = await setupMerge();
+    await c.orch.handle({ type: "turn.send", threadId: c.threadId, text: "slow" });
+    await expect(c.h({ type: "git.mergeIntoBase" })).rejects.toThrow(
+      /agent is working in this worktree/,
+    );
+    await c.orch.handle({ type: "turn.interrupt", threadId: c.threadId });
+    await c.orch.shutdown();
+    const plain = (await c.orch.handle({ type: "thread.create", projectId: c.projectId })) as {
+      id: string;
+    };
+    await expect(c.orch.handle({ type: "git.mergeIntoBase", threadId: plain.id })).rejects.toThrow(
+      /doesn't have its own worktree/,
+    );
+  });
+
+  it("serializes concurrent Git writes on one repository", async () => {
+    const c = await setupMerge();
+    writeFileSync(join(c.dir, "x.txt"), "x\n");
+    writeFileSync(join(c.dir, "y.txt"), "y\n");
+    const results = await Promise.allSettled([
+      c.orch.handle({ type: "git.commit", projectId: c.projectId, message: "x", paths: ["x.txt"] }),
+      c.orch.handle({ type: "git.commit", projectId: c.projectId, message: "y", paths: ["y.txt"] }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(sh(c.dir, "log", "--format=%s", "-2").trim().split("\n").sort()).toEqual(["x", "y"]);
   });
 });

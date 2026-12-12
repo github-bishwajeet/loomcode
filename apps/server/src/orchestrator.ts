@@ -12,14 +12,18 @@ import {
 } from "@loomcode/contracts";
 import { dataDir } from "./config.js";
 import {
+  abortMerge,
+  compareBranches,
   createWorktree,
   ensureWorktree,
   GitError,
   gitCommit,
   gitDiff,
   gitStatus,
+  mergeIntoBase,
   removeWorktree,
   slugify,
+  updateFromBase,
 } from "./git.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type { ApprovalAnswer, ApprovalDecision, ApprovalRequest } from "./providers/types.js";
@@ -125,25 +129,39 @@ export class Orchestrator {
         return this.emitThread(this.store.updateThread(cmd.threadId, { model }));
       }
       case "git.status":
-        return this.withGit(() => gitStatus(this.gitCwd(cmd.projectId, cmd.threadId)));
+        return this.withGit(() => this.status(cmd.projectId, cmd.threadId));
       case "git.diff":
         return this.withGit(() => gitDiff(this.gitCwd(cmd.projectId, cmd.threadId), cmd.path));
       case "git.commit": {
         const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
-        // Only agents working in the same folder can conflict with this commit.
-        const busy = this.store
-          .listThreads()
-          .some(
-            (t) =>
-              t.projectId === cmd.projectId &&
-              this.running.has(t.id) &&
-              (t.worktree?.path ?? this.requireProject(t.projectId).path) === cwd,
-          );
-        if (busy)
-          throw new UserError(
-            "An agent is working in this folder. Wait for it to finish before committing.",
-          );
-        return this.withGit(() => gitCommit(cwd, cmd.message, cmd.paths));
+        const repo = this.requireProject(cmd.projectId).path;
+        return this.serial(repo, () => {
+          this.requireIdleFolder(cmd.projectId, cwd, "committing");
+          return this.withGit(() => gitCommit(cwd, cmd.message, cmd.paths));
+        });
+      }
+      case "git.mergeIntoBase": {
+        const { thread, project, wt } = this.requireWorktree(cmd.threadId);
+        return this.serial(project.path, () => {
+          this.requireIdleFolder(project.id, wt.path, "merging");
+          this.requireIdleFolder(project.id, project.path, "merging");
+          return this.withGit(() => mergeIntoBase(project.path, wt, thread.title));
+        });
+      }
+      case "git.updateFromBase": {
+        const { project, wt } = this.requireWorktree(cmd.threadId);
+        return this.serial(project.path, () => {
+          this.requireIdleFolder(project.id, wt.path, "updating");
+          return this.withGit(() => updateFromBase(wt));
+        });
+      }
+      case "git.abortMerge": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
+        const repo = this.requireProject(cmd.projectId).path;
+        return this.serial(repo, () => {
+          this.requireIdleFolder(cmd.projectId, cwd, "aborting the merge");
+          return this.withGit(() => abortMerge(cwd));
+        });
       }
       case "thread.setWorktree":
         return this.setWorktree(cmd.threadId, cmd.enabled);
@@ -157,7 +175,24 @@ export class Orchestrator {
         return this.deleteThread(cmd.threadId);
       case "thread.rename":
         this.requireThread(cmd.threadId);
-        return this.emitThread(this.store.updateThread(cmd.threadId, { title: cmd.title.trim() }));
+        return this.emitThread(
+          this.store.updateThread(cmd.threadId, { title: cmd.title.trim() }, false),
+        );
+      case "thread.setArchived": {
+        const thread = this.requireThread(cmd.threadId);
+        if (cmd.archived === !!thread.archivedAt) return thread;
+        if (cmd.archived && this.running.has(cmd.threadId))
+          throw new UserError("Stop the agent before archiving this thread");
+        return this.emitThread(
+          this.store.updateThread(
+            cmd.threadId,
+            { archivedAt: cmd.archived ? Date.now() : null },
+            false,
+          ),
+        );
+      }
+      case "thread.search":
+        return this.store.searchMessages(cmd.query);
       case "thread.setMode":
         this.requireThread(cmd.threadId);
         return this.emitThread(this.store.updateThread(cmd.threadId, { mode: cmd.mode }));
@@ -241,6 +276,61 @@ export class Orchestrator {
     return t.worktree?.path ?? project.path;
   }
 
+  /** Status of the project folder or a thread's worktree (with how its branch compares to base). */
+  private async status(projectId: string, threadId?: string) {
+    const cwd = this.gitCwd(projectId, threadId);
+    const status = await gitStatus(cwd);
+    const wt = threadId ? this.store.getThread(threadId)?.worktree : null;
+    if (!wt || !status.isRepo) return status;
+    const cmp = wt.baseBranch ? await compareBranches(cwd, wt.baseBranch, wt.branch) : null;
+    return {
+      ...status,
+      worktree: {
+        branch: wt.branch,
+        base: cmp ? wt.baseBranch : null,
+        ahead: cmp?.ahead ?? 0,
+        behind: cmp?.behind ?? 0,
+      },
+    };
+  }
+
+  /** Runs Git write operations on one repository (and its worktrees) one at a time. */
+  private locks = new Map<string, Promise<unknown>>();
+  private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.locks.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
+    this.locks.set(key, next);
+    void next
+      .catch(() => {})
+      .finally(() => {
+        if (this.locks.get(key) === next) this.locks.delete(key);
+      });
+    return next;
+  }
+
+  /** Throws while an agent is working in `cwd` (a worktree, or the shared project folder). */
+  private requireIdleFolder(projectId: string, cwd: string, doing: string) {
+    const project = this.requireProject(projectId);
+    const busy = this.store
+      .listThreads()
+      .some(
+        (t) =>
+          t.projectId === projectId &&
+          this.running.has(t.id) &&
+          (t.worktree?.path ?? project.path) === cwd,
+      );
+    if (busy)
+      throw new UserError(
+        `An agent is working in ${cwd === project.path ? "the project folder" : "this worktree"}. Wait for it to finish before ${doing}.`,
+      );
+  }
+
+  private requireWorktree(threadId: string) {
+    const thread = this.requireThread(threadId);
+    const project = this.requireProject(thread.projectId);
+    if (!thread.worktree) throw new UserError("This thread doesn't have its own worktree");
+    return { thread, project, wt: thread.worktree };
+  }
+
   private async setWorktree(threadId: string, enabled: boolean) {
     const thread = this.requireThread(threadId);
     const project = this.requireProject(thread.projectId);
@@ -251,7 +341,9 @@ export class Orchestrator {
       );
     if (enabled) {
       const name = `${slugify(project.name, 24)}-${threadId.slice(0, 8)}`;
-      const wt = await this.withGit(() => createWorktree(project.path, this.worktreeRoot, name));
+      const wt = await this.serial(project.path, () =>
+        this.withGit(() => createWorktree(project.path, this.worktreeRoot, name)),
+      );
       return this.emitThread(this.store.setWorktree(threadId, wt));
     }
     const kept = await this.withGit(() =>
@@ -324,7 +416,10 @@ export class Orchestrator {
       thread.title === DEFAULT_TITLE
         ? text.trim().split("\n")[0]?.slice(0, 60) || DEFAULT_TITLE
         : thread.title;
-    this.emitThread(this.store.updateThread(threadId, { status: "running", title }));
+    // Writing in an archived thread brings it back to the list.
+    this.emitThread(
+      this.store.updateThread(threadId, { status: "running", title, archivedAt: null }),
+    );
 
     const turn: RunningTurn = {
       abort: new AbortController(),
@@ -429,6 +524,8 @@ export class Orchestrator {
             text: `The worktree folder was missing, so Loom recreated it from branch ${thread.worktree.branch}. Committed work is there; uncommitted changes from before are not.`,
           });
       }
+      // Stopped while the worktree was being prepared: don't start the agent at all.
+      if (turn.abort.signal.aborted) return;
       for await (const out of adapter.runTurn({
         cwd,
         prompt,

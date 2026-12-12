@@ -17,6 +17,8 @@ type State = {
   /** Main area: the selected thread, or the agents status page. */
   view: "thread" | "agents";
   toast: { text: string; kind: "error" | "info" } | null;
+  /** Message to scroll to once the thread is shown (from a search hit). */
+  focus: { threadId: string; seq: number } | null;
 };
 
 export const useLoom = create<State>(() => ({
@@ -30,6 +32,7 @@ export const useLoom = create<State>(() => ({
   selectedThreadId: localStorage.getItem("loom.selectedThread"),
   view: "thread",
   toast: null,
+  focus: null,
 }));
 
 export const set = useLoom.setState;
@@ -43,10 +46,14 @@ export function mergeEvents(a: ThreadEvent[], b: ThreadEvent[]): ThreadEvent[] {
   return [...bySeq.values()].sort((x, y) => x.seq - y.seq);
 }
 
-export function selectThread(id: string | null) {
+export function selectThread(id: string | null, focusSeq?: number) {
   if (id) localStorage.setItem("loom.selectedThread", id);
   else localStorage.removeItem("loom.selectedThread");
-  set({ selectedThreadId: id, view: "thread" });
+  set({
+    selectedThreadId: id,
+    view: "thread",
+    focus: id && focusSeq ? { threadId: id, seq: focusSeq } : null,
+  });
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;

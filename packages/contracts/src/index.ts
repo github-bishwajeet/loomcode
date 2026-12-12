@@ -78,11 +78,17 @@ export type GitStatus = {
   behind: number;
   /** False in a fresh repo with no commits yet. */
   hasCommits: boolean;
+  /** A merge was started and not yet committed or aborted. */
+  merging: boolean;
   files: GitFile[];
+  /** For a thread with its own worktree: how its branch compares with the branch it started from. */
+  worktree?: { branch: string; base: string | null; ahead: number; behind: number } | null;
 };
 
 export type GitDiff = { path: string; diff: string; binary: boolean; truncated: boolean };
 export type GitCommitResult = { sha: string; summary: string };
+export type GitMergeResult = { into: string; commits: number; sha: string };
+export type GitUpdateResult = { from: string; commits: number; conflicts: string[] };
 
 // ---------- Entities ----------
 
@@ -105,6 +111,8 @@ export const Thread = z.object({
   worktree: z
     .object({ path: z.string(), branch: z.string(), baseBranch: z.string().nullable() })
     .nullable(),
+  /** When the thread was archived (hidden from the list), or null. */
+  archivedAt: z.number().nullable(),
   sessionId: z.string().nullable(),
   mode: ApprovalMode,
   status: ThreadStatus,
@@ -166,6 +174,8 @@ export const EventBody = z.discriminatedUnion("type", [
 ]);
 export type EventBody = z.infer<typeof EventBody>;
 
+export type ThreadSearchHit = { threadId: string; seq: number; snippet: string };
+
 export type ThreadEvent = EventBody & { seq: number; threadId: string; createdAt: number };
 
 // ---------- Client -> Server commands ----------
@@ -208,10 +218,29 @@ export const Command = z.discriminatedUnion("type", [
     message: z.string().min(1).max(10_000),
     paths: z.array(z.string().min(1)).max(5_000),
   }),
+  /** Merges a worktree thread's branch into its base branch, in the project folder. */
+  z.object({ type: z.literal("git.mergeIntoBase"), threadId: z.string() }),
+  /** Merges the base branch into a worktree thread's branch. Conflicts stay in the worktree. */
+  z.object({ type: z.literal("git.updateFromBase"), threadId: z.string() }),
+  z.object({
+    type: z.literal("git.abortMerge"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+  }),
   /** Re-detects installed agents. Returns ProviderStatus[]. */
   z.object({ type: z.literal("providers.list"), refresh: z.boolean().optional() }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
-  z.object({ type: z.literal("thread.rename"), threadId: z.string(), title: z.string().min(1) }),
+  z.object({
+    type: z.literal("thread.rename"),
+    threadId: z.string(),
+    title: z
+      .string()
+      .max(200)
+      .refine((t) => t.trim().length > 0, "Title can't be empty"),
+  }),
+  z.object({ type: z.literal("thread.setArchived"), threadId: z.string(), archived: z.boolean() }),
+  /** Finds threads whose messages contain the text. Returns ThreadSearchHit[]. */
+  z.object({ type: z.literal("thread.search"), query: z.string().min(1).max(200) }),
   z.object({ type: z.literal("thread.setMode"), threadId: z.string(), mode: ApprovalMode }),
   z.object({ type: z.literal("thread.history"), threadId: z.string(), afterSeq: z.number() }),
   z.object({ type: z.literal("turn.send"), threadId: z.string(), text: z.string().min(1) }),

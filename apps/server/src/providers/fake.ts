@@ -31,7 +31,10 @@ export const fakeProvider: ProviderAdapter = {
     };
     if (input.prompt.includes("fail")) throw new Error("fake failure");
     if (input.prompt.includes("slow")) {
-      await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve()));
+      if (!input.signal.aborted)
+        await new Promise<void>((resolve) =>
+          input.signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
       return;
     }
     if (input.prompt.includes("choose")) {

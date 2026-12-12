@@ -98,6 +98,11 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 - Shared message types live in `packages/contracts`. Each agent has an adapter in
   `apps/server/src/providers/` that translates its protocol into the same events, and every adapter
   must pass the shared contract tests in `apps/server/test/contract.test.ts`.
+- **Worktrees:** a thread can get its own Git worktree on a `loom/…` branch, so agents working in
+  parallel never touch each other's files or yours. The Changes panel commits there, merges the
+  branch back into the branch it started from (never leaving your checkout half merged), and can
+  bring in new commits from that branch. Loom never pushes.
+- **Threads** can be renamed, archived, and searched by title or message text (⌘K).
 - **Ask first** mode (the default) pauses on every file edit or command for your approval.
   **Auto-approve** lets the agent run them without asking. Approval buttons come from the agent
   (e.g. "Allow for this session").

@@ -1,10 +1,19 @@
-import type { GitCommitResult, GitDiff, GitFile, GitStatus } from "@loomcode/contracts";
+import type {
+  GitCommitResult,
+  GitDiff,
+  GitFile,
+  GitMergeResult,
+  GitStatus,
+  GitUpdateResult,
+} from "@loomcode/contracts";
 import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
   GitBranch,
   GitCommitHorizontal,
+  GitMerge,
+  GitPullRequestArrow,
   Loader2,
   RefreshCw,
   X,
@@ -80,10 +89,68 @@ export function ChangesPanel({
   }, [refresh]);
 
   const files = status?.files ?? [];
-  const chosen = files.filter((f) => !excluded.has(f.path));
-  const conflicts = files.some((f) => f.kind === "conflicted");
+  const merging = !!status?.merging;
+  // Git can't commit part of a merge, so every file goes in while merging.
+  const chosen = merging ? files : files.filter((f) => !excluded.has(f.path));
+  const conflicts = files.filter((f) => f.kind === "conflicted").length;
   const canCommit =
-    !!message.trim() && chosen.length > 0 && !committing && !agentRunning && !conflicts;
+    !!message.trim() &&
+    chosen.length > 0 &&
+    !committing &&
+    !agentRunning &&
+    (merging || conflicts === 0);
+  const wt = status?.worktree ?? null;
+  const [busy, setBusy] = useState<null | "merge" | "update" | "abort">(null);
+
+  // Suggest a message for finishing a merge.
+  useEffect(() => {
+    if (merging && wt?.base) setMessage((m) => m || `Merge ${wt.base} into ${wt.branch}`);
+  }, [merging, wt?.base, wt?.branch]);
+
+  const gitAction = async (kind: "merge" | "update" | "abort") => {
+    if (!threadId && kind !== "abort") return;
+    if (
+      kind === "merge" &&
+      !confirm(
+        `Merge ${wt?.ahead} commit${wt?.ahead === 1 ? "" : "s"} from ${wt?.branch} into ${wt?.base} in your project folder?`,
+      )
+    )
+      return;
+    if (kind === "abort" && !confirm("Abort the merge? Changes from the merge are discarded."))
+      return;
+    setBusy(kind);
+    try {
+      if (kind === "merge") {
+        const r = await request<GitMergeResult>({
+          type: "git.mergeIntoBase",
+          threadId: threadId as string,
+        });
+        showToast(
+          `Merged ${r.commits} commit${r.commits === 1 ? "" : "s"} into ${r.into} (${r.sha}).`,
+          "info",
+        );
+      } else if (kind === "update") {
+        const r = await request<GitUpdateResult>({
+          type: "git.updateFromBase",
+          threadId: threadId as string,
+        });
+        showToast(
+          r.conflicts.length
+            ? `Brought in ${r.from}, with conflicts in ${r.conflicts.length} file${r.conflicts.length === 1 ? "" : "s"}. Fix them, then commit.`
+            : `Brought in ${r.commits} commit${r.commits === 1 ? "" : "s"} from ${r.from}.`,
+          r.conflicts.length ? "error" : "info",
+        );
+      } else {
+        await request({ type: "git.abortMerge", projectId, threadId });
+        setMessage("");
+        showToast("Merge aborted.", "info");
+      }
+    } catch (e) {
+      showToast((e as Error).message);
+    }
+    setBusy(null);
+    void refresh();
+  };
 
   const commit = async () => {
     if (!canCommit) return;
@@ -163,6 +230,91 @@ export function ChangesPanel({
         </span>
       </div>
 
+      {wt && (
+        <div className="space-y-2 border-b border-neutral-800 px-3 py-2.5 text-xs">
+          {wt.base ? (
+            <p className="text-neutral-400">
+              {wt.ahead === 0 ? (
+                <>
+                  Nothing to merge into <b className="font-medium text-neutral-200">{wt.base}</b>
+                </>
+              ) : (
+                <>
+                  <b className="font-medium text-neutral-200">{wt.ahead}</b> commit
+                  {wt.ahead === 1 ? "" : "s"} to merge into{" "}
+                  <b className="font-medium text-neutral-200">{wt.base}</b>
+                </>
+              )}
+              {wt.behind > 0 && (
+                <>
+                  {" · "}
+                  {wt.behind} new on {wt.base}
+                </>
+              )}
+            </p>
+          ) : (
+            <p className="text-neutral-500">
+              The branch this thread started from is gone, so there's nothing to merge into.
+            </p>
+          )}
+          {wt.base && (
+            <div className="flex gap-2">
+              <ActionButton
+                icon={<GitMerge size={13} />}
+                label={`Merge into ${wt.base}`}
+                busy={busy === "merge"}
+                disabled={!!busy || wt.ahead === 0 || agentRunning || merging || files.length > 0}
+                why={
+                  agentRunning
+                    ? "Available when the agent finishes"
+                    : merging
+                      ? "Finish or abort the merge first"
+                      : files.length
+                        ? "Commit this thread's changes first"
+                        : wt.ahead === 0
+                          ? "No commits to merge yet"
+                          : `Merge ${wt.branch} into ${wt.base} in the project folder`
+                }
+                onClick={() => void gitAction("merge")}
+                primary
+              />
+              <ActionButton
+                icon={<GitPullRequestArrow size={13} />}
+                label={`Update from ${wt.base}`}
+                busy={busy === "update"}
+                disabled={!!busy || wt.behind === 0 || agentRunning || merging || files.length > 0}
+                why={
+                  wt.behind === 0
+                    ? `Already has everything from ${wt.base}`
+                    : files.length
+                      ? "Commit this thread's changes first"
+                      : `Bring the ${wt.behind} new commit${wt.behind === 1 ? "" : "s"} from ${wt.base} into this thread`
+                }
+                onClick={() => void gitAction("update")}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {merging && (
+        <div className="flex items-start gap-2 border-b border-neutral-800 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+          <p className="flex-1">
+            {conflicts > 0
+              ? `Merge in progress with ${conflicts} conflicted file${conflicts === 1 ? "" : "s"}. Ask the agent to fix the conflict markers, then commit.`
+              : "Merge in progress. Commit to finish it."}
+          </p>
+          <button
+            type="button"
+            disabled={!!busy || agentRunning}
+            onClick={() => void gitAction("abort")}
+            className="shrink-0 rounded border border-amber-700/60 px-2 py-0.5 hover:bg-amber-900/40 disabled:opacity-40"
+          >
+            {busy === "abort" ? "Aborting…" : "Abort merge"}
+          </button>
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error ? (
           <p className="p-4 text-sm text-red-300">{error}</p>
@@ -184,7 +336,8 @@ export function ChangesPanel({
                 threadId={threadId}
                 file={f}
                 version={version}
-                checked={!excluded.has(f.path)}
+                checked={merging || !excluded.has(f.path)}
+                lockChecked={merging}
                 open={open === f.path}
                 onToggle={() => toggle(f.path)}
                 onOpen={() => setOpen((o) => (o === f.path ? null : f.path))}
@@ -196,7 +349,7 @@ export function ChangesPanel({
 
       {status?.isRepo && files.length > 0 && (
         <div className="space-y-2 border-t border-neutral-800 p-3">
-          {conflicts && (
+          {conflicts > 0 && !merging && (
             <p className="text-xs text-red-300">Resolve the merge conflicts before committing.</p>
           )}
           {agentRunning && (
@@ -226,11 +379,13 @@ export function ChangesPanel({
             ) : (
               <GitCommitHorizontal size={14} />
             )}
-            {chosen.length === 1
-              ? "Commit 1 file"
-              : chosen.length === files.length
-                ? `Commit all ${chosen.length} files`
-                : `Commit ${chosen.length} files`}
+            {merging
+              ? "Commit merge"
+              : chosen.length === 1
+                ? "Commit 1 file"
+                : chosen.length === files.length
+                  ? `Commit all ${chosen.length} files`
+                  : `Commit ${chosen.length} files`}
           </button>
           <p className="text-center text-[11px] text-neutral-600">
             Commits locally. Loom never pushes.
@@ -247,11 +402,14 @@ function FileRow(props: {
   file: GitFile;
   version: number;
   checked: boolean;
+  /** Checkbox can't be changed (during a merge everything is committed). */
+  lockChecked?: boolean;
   open: boolean;
   onToggle: () => void;
   onOpen: () => void;
 }) {
-  const { projectId, threadId, file, version, checked, open, onToggle, onOpen } = props;
+  const { projectId, threadId, file, version, checked, lockChecked, open, onToggle, onOpen } =
+    props;
   const [diff, setDiff] = useState<GitDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const k = KIND[file.kind];
@@ -277,6 +435,7 @@ function FileRow(props: {
         <input
           type="checkbox"
           checked={checked}
+          disabled={lockChecked}
           onChange={onToggle}
           aria-label={`Include ${file.path} in the commit`}
           className="accent-neutral-300"
@@ -340,5 +499,28 @@ function FileRow(props: {
         </div>
       )}
     </li>
+  );
+}
+
+function ActionButton(props: {
+  icon: React.ReactNode;
+  label: string;
+  why: string;
+  busy: boolean;
+  disabled: boolean;
+  primary?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={props.why}
+      disabled={props.disabled}
+      onClick={props.onClick}
+      className={`flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 disabled:opacity-40 ${props.primary ? "border-violet-500/50 bg-violet-500/15 text-violet-100 hover:bg-violet-500/25" : "border-neutral-700 text-neutral-300 hover:bg-neutral-800"}`}
+    >
+      {props.busy ? <Loader2 size={13} className="animate-spin" /> : props.icon}
+      <span className="truncate">{props.label}</span>
+    </button>
   );
 }

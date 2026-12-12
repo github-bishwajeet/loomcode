@@ -400,8 +400,88 @@ describe("database migration", () => {
       provider: "claude",
       model: null,
       worktree: null,
+      archivedAt: null,
       sessionId: "sess-1",
     });
     store.close();
+  });
+});
+
+describe("rename, archive, search", () => {
+  it("renames without reordering, and rejects blank or overlong titles at the protocol level", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    const r = (await o.orch.handle({
+      type: "thread.rename",
+      threadId: t.id,
+      title: "  Better name  ",
+    })) as Thread;
+    expect(r).toMatchObject({ title: "Better name", updatedAt: t.updatedAt });
+    const { Command } = await import("@loomcode/contracts");
+    expect(Command.safeParse({ type: "thread.rename", threadId: t.id, title: "   " }).success).toBe(
+      false,
+    );
+    expect(
+      Command.safeParse({ type: "thread.rename", threadId: t.id, title: "x".repeat(201) }).success,
+    ).toBe(false);
+    // A renamed thread keeps its title when the first message arrives.
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "hello" });
+    await waitIdle(o.orch, t.id);
+    expect(o.store.getThread(t.id)?.title).toBe("Better name");
+  });
+
+  it("archives idle threads only; sending a message unarchives", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "slow" });
+    await expect(
+      o.orch.handle({ type: "thread.setArchived", threadId: t.id, archived: true }),
+    ).rejects.toThrow(/Stop the agent/);
+    await o.orch.handle({ type: "turn.interrupt", threadId: t.id });
+    await waitIdle(o.orch, t.id);
+    const a = (await o.orch.handle({
+      type: "thread.setArchived",
+      threadId: t.id,
+      archived: true,
+    })) as Thread;
+    expect(a.archivedAt).toBeGreaterThan(0);
+    expect(o.sent.at(-1)).toMatchObject({ type: "thread.upserted", thread: { id: t.id } });
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "hello again" });
+    expect(o.store.getThread(t.id)?.archivedAt).toBeNull();
+    await waitIdle(o.orch, t.id);
+  });
+
+  it("finds threads by message text, one hit per thread, with literal % and _", async () => {
+    const o = setup();
+    const a = await newThread(o);
+    const b = await newThread(o);
+    await o.orch.handle({
+      type: "turn.send",
+      threadId: a.id,
+      text: "fix the LOGIN bug in auth.ts",
+    });
+    await waitIdle(o.orch, a.id);
+    await o.orch.handle({ type: "turn.send", threadId: b.id, text: "100% done with my_var" });
+    await waitIdle(o.orch, b.id);
+    const hits = (q: string) =>
+      o.orch.handle({ type: "thread.search", query: q }) as Promise<
+        { threadId: string; snippet: string }[]
+      >;
+    expect(await hits("login")).toEqual([
+      expect.objectContaining({ threadId: a.id, snippet: expect.stringMatching(/LOGIN bug/) }),
+    ]);
+    expect((await hits("100%")).map((h) => h.threadId)).toEqual([b.id]);
+    expect(await hits("%")).toHaveLength(1);
+    expect((await hits("y_v")).map((h) => h.threadId)).toEqual([b.id]);
+    expect(await hits("_x_")).toEqual([]);
+  });
+
+  it("snippets center on the match and mark cut text", async () => {
+    const { snippet } = await import("../src/store.js");
+    const long = `${"a ".repeat(100)}NEEDLE${" b".repeat(100)}`;
+    const s = snippet(long, "needle");
+    expect(s).toMatch(/^….*NEEDLE.*…$/);
+    expect(s.length).toBeLessThanOrEqual(92);
+    expect(snippet("short\n text", "text")).toBe("short text");
   });
 });

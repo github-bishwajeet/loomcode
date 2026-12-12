@@ -19,9 +19,10 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadThread, request, run } from "../lib/connection";
 import { displayName, PROVIDER_BADGE, rememberProvider } from "../lib/providers";
-import { showToast, useLoom } from "../store";
+import { set, showToast, useLoom } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Markdown } from "./Markdown";
+import { RenameInput } from "./RenameInput";
 import { ToolCall, ToolPreview } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
@@ -60,10 +61,24 @@ export function ThreadView({ thread }: { thread: Thread }) {
   // Stick to the bottom while new output arrives, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const focus = useLoom((s) => (s.focus?.threadId === thread.id ? s.focus.seq : null));
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    // Jump to a message picked in search, once it has loaded.
+    if (focus !== null) {
+      const target = el.querySelector<HTMLElement>(`[data-seq="${focus}"]`);
+      if (!target) return;
+      pinned.current = false;
+      target.scrollIntoView({ block: "center" });
+      target.classList.add("loom-flash");
+      setTimeout(() => target.classList.remove("loom-flash"), 1600);
+      set({ focus: null });
+      return;
+    }
+    if (pinned.current) el.scrollTop = el.scrollHeight;
   });
+  const [renaming, setRenaming] = useState(false);
 
   const cwd = project?.path ?? "";
   // Changes panel: open state is remembered; commits wait until no agent works in the project.
@@ -91,7 +106,22 @@ export function ThreadView({ thread }: { thread: Thread }) {
         {/* Controls wrap onto a second line when the window (or Changes panel) leaves too little room. */}
         <header className="titlebar flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-b border-neutral-800 px-5 py-2.5">
           <div className="min-w-48 flex-1 basis-48">
-            <div className="truncate font-medium text-neutral-100">{thread.title}</div>
+            {renaming ? (
+              <RenameInput
+                thread={thread}
+                onDone={() => setRenaming(false)}
+                className="w-full font-medium text-neutral-100"
+              />
+            ) : (
+              <button
+                type="button"
+                title="Click to rename"
+                onClick={() => setRenaming(true)}
+                className="block max-w-full truncate text-left font-medium text-neutral-100 hover:text-white"
+              >
+                {thread.title}
+              </button>
+            )}
             <div
               className="truncate font-mono text-xs text-neutral-500"
               title={thread.worktree?.path ?? cwd}
@@ -115,6 +145,20 @@ export function ThreadView({ thread }: { thread: Thread }) {
           </button>
         </header>
 
+        {thread.archivedAt && (
+          <div className="flex items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-5 py-1.5 text-xs text-neutral-400">
+            This thread is archived. Sending a message brings it back.
+            <button
+              type="button"
+              onClick={() =>
+                void run({ type: "thread.setArchived", threadId: thread.id, archived: false })
+              }
+              className="rounded border border-neutral-700 px-2 py-0.5 text-neutral-300 hover:bg-neutral-800"
+            >
+              Unarchive
+            </button>
+          </div>
+        )}
         <div
           ref={scroller}
           onScroll={(e) => {
@@ -130,16 +174,17 @@ export function ThreadView({ thread }: { thread: Thread }) {
               </p>
             )}
             {events.map((e) => (
-              <EventItem
-                key={e.seq}
-                event={e}
-                cwd={cwd}
-                results={results}
-                resolved={resolved}
-                running={running}
-                threadId={thread.id}
-                agent={agent}
-              />
+              <div key={e.seq} data-seq={e.seq} className="rounded-lg empty:hidden">
+                <EventItem
+                  event={e}
+                  cwd={cwd}
+                  results={results}
+                  resolved={resolved}
+                  running={running}
+                  threadId={thread.id}
+                  agent={agent}
+                />
+              </div>
             ))}
             {streaming && (
               <div className="text-neutral-200">

@@ -114,8 +114,9 @@ settings (key, value JSON)
 - [x] Permission/approval flow (allow/deny tool use, per-thread modes)
 - [x] Git integration: branch status, diff of working tree, commit from UI (section 13)
 - [x] Git worktree per thread (optional toggle, section 14)
-- [ ] Model + settings selection (done in 12), thread rename/archive/search
-- [ ] Markdown + code highlighting, long-transcript virtualization
+- [x] Model + settings selection (done in 12), thread rename/archive/search (section 15)
+- [x] Markdown + code highlighting (section 15)
+- [ ] Long-transcript virtualization
 - [ ] Error handling: agent crash, auth missing, process cleanup
 - **Done when:** you use Loom instead of the CLI for a full day.
 
@@ -530,4 +531,27 @@ All five agents now run through Loom. Real signed-in runs are still owed for Cod
   - the Changes panel follows the thread's folder;
   - the header wraps when space is tight.
 - Tests: 6 new worktree cases against real repos (isolation, commits on the branch only, delete clean or dirty, restore, missing branch, preconditions). Total 135, plus 3 skipped.
-- Not done yet: merging a worktree branch back from the UI. For now, merge `loom/…` with Git.
+- Merging back: see section 15.
+
+## 15. Merge back, thread organization, code highlighting (2026-12-12)
+
+**Merging a worktree thread back** (Changes panel, worktree threads only). `git.status` with a worktree thread also reports `worktree {branch, base, ahead, behind}`.
+- `git.mergeIntoBase` runs `git merge --no-ff` of `loom/…` into the base branch in the project folder. It refuses, with the reason, when:
+  - the thread has uncommitted changes, or a merge in progress;
+  - the project folder is on another branch, detached, or has uncommitted tracked changes (untracked files are fine);
+  - there is nothing to merge;
+  - an agent is working in the thread or in the project folder.
+  On conflicts it runs `git merge --abort`, so the user's own checkout is never left half merged.
+- `git.updateFromBase` merges the base branch into the thread's branch inside the worktree. Conflicts are left there (the worktree is isolated), so the agent can fix them.
+- Finishing a merge: while `MERGE_HEAD` exists, `git.commit` commits every file together (Git can't commit part of a merge) and refuses while conflict markers remain. `git.abortMerge` cancels.
+- Git writes on one repository (commit, merge, update, abort, worktree creation) run one at a time.
+- Fixed while testing: pressing Stop while the worktree was being prepared no longer starts the agent.
+
+**Threads**
+- Rename: double-click in the sidebar or click the header title. It doesn't reorder the list. Titles are 1 to 200 characters and not blank.
+- Archive: migration v4 adds `threads.archived_at`. Archived threads move to a per-project "Archived (n)" list. Running threads can't be archived, and sending a message unarchives.
+- Search (⌘K): titles match instantly; `thread.search` matches message text (SQL `LIKE` with `%` and `_` escaped, one hit per thread, with a snippet). Picking a hit opens the thread at that message.
+
+**Code**: Markdown code blocks with a language are highlighted (rehype-highlight with the highlight.js common set, no guessing). They have a copy button. Files written by the agent are colored by extension.
+
+Tests: 11 new (merge, update, conflicts, abort, locking, rename, archive, search). Total 146, plus 3 skipped.

@@ -1,5 +1,6 @@
 import { ChevronRight, FilePen, FileText, Search, Terminal, Wrench } from "lucide-react";
 import { useState } from "react";
+import { Highlighted, languageFor } from "../lib/highlight";
 import { Diff, UnifiedDiff } from "./Diff";
 
 type Input = Record<string, unknown>;
@@ -42,7 +43,12 @@ export function ToolPreview({ name, input }: { name: string; input: Input }) {
         ))}
       </div>
     );
-  if (name === "Write") return <Diff before="" after={str(input.content)} />;
+  if (name === "Write")
+    return (
+      <pre className="max-h-[32rem] overflow-auto rounded-md border border-neutral-800 border-l-2 border-l-emerald-600/70 bg-neutral-950 p-2 font-mono text-xs leading-5 text-neutral-200">
+        <Highlighted code={str(input.content)} language={languageFor(str(input.file_path))} />
+      </pre>
+    );
   if (name === "Patch" && Array.isArray(input.changes))
     return (
       <div className="space-y-2">

@@ -46,6 +46,8 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE threads ADD COLUMN worktree_path TEXT;
    ALTER TABLE threads ADD COLUMN worktree_branch TEXT;
    ALTER TABLE threads ADD COLUMN worktree_base TEXT;`,
+  // v4: archived threads (hidden from the list, kept with their history)
+  `ALTER TABLE threads ADD COLUMN archived_at INTEGER;`,
 ];
 
 type ThreadRow = {
@@ -57,6 +59,7 @@ type ThreadRow = {
   worktree_path: string | null;
   worktree_branch: string | null;
   worktree_base: string | null;
+  archived_at: number | null;
   session_id: string | null;
   mode: string;
   status: string;
@@ -75,6 +78,7 @@ const toThread = (r: ThreadRow): Thread => ({
     r.worktree_path && r.worktree_branch
       ? { path: r.worktree_path, branch: r.worktree_branch, baseBranch: r.worktree_base }
       : null,
+  archivedAt: r.archived_at,
   sessionId: r.session_id,
   mode: r.mode as ApprovalMode,
   status: r.status as ThreadStatus,
@@ -189,9 +193,14 @@ export class Store {
 
   updateThread(
     id: string,
-    patch: Partial<Pick<Thread, "title" | "sessionId" | "mode" | "status" | "model" | "provider">>,
+    patch: Partial<
+      Pick<Thread, "title" | "sessionId" | "mode" | "status" | "model" | "provider" | "archivedAt">
+    >,
+    /** Moves the thread to the top of the list. Off for edits that aren't activity (rename, archive). */
+    touch = true,
   ): Thread {
     const cols: Record<string, string> = {
+      archivedAt: "archived_at",
       title: "title",
       provider: "provider",
       model: "model",
@@ -205,8 +214,12 @@ export class Store {
       sets.push(`${cols[k]} = ?`);
       values.push(v);
     }
-    sets.push("updated_at = ?");
-    values.push(Date.now(), id);
+    if (touch) {
+      sets.push("updated_at = ?");
+      values.push(Date.now());
+    }
+    if (!sets.length) return this.getThread(id) as Thread;
+    values.push(id);
     this.db
       .prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`)
       .run(...(values as (string | number | null)[]));
@@ -260,6 +273,34 @@ export class Store {
     }));
   }
 
+  /**
+   * Threads whose messages contain `query` (case-insensitive for ASCII), newest match first,
+   * with a short snippet around the first match in each thread.
+   */
+  searchMessages(query: string, limit = 50): { threadId: string; seq: number; snippet: string }[] {
+    const q = query.trim();
+    if (!q) return [];
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = this.db
+      .prepare(
+        `SELECT thread_id AS threadId, seq, json_extract(payload, '$.text') AS text FROM events
+         WHERE type IN ('user.message', 'assistant.text')
+         AND json_extract(payload, '$.text') LIKE ? ESCAPE '\\'
+         ORDER BY created_at DESC, seq DESC LIMIT 2000`,
+      )
+      .all(like) as { threadId: string; seq: number; text: string }[];
+    const out: { threadId: string; seq: number; snippet: string }[] = [];
+    const seen = new Set<string>();
+    const needle = q.toLowerCase();
+    for (const r of rows) {
+      if (seen.has(r.threadId)) continue;
+      seen.add(r.threadId);
+      out.push({ threadId: r.threadId, seq: r.seq, snippet: snippet(r.text, needle) });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   /** approval.requested events that never got an approval.resolved. */
   unresolvedApprovals(threadId: string): string[] {
     const rows = this.db
@@ -273,4 +314,13 @@ export class Store {
       .all(threadId, threadId) as { id: string }[];
     return rows.map((r) => r.id);
   }
+}
+
+/** About 90 characters of `text` around the first occurrence of `needle`, on one line. */
+export function snippet(text: string, needle: string, width = 90): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const at = Math.max(0, flat.toLowerCase().indexOf(needle));
+  const start = Math.max(0, Math.min(at - 30, flat.length - width));
+  const end = Math.min(flat.length, start + width);
+  return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
 }
