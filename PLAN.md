@@ -449,6 +449,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - **Still to do:** one real signed-in Codex turn (needs `codex login`).
 
 **Step D done (2026-12-12).**
+
 - `providers/acp.ts`: a generic ACP v1 client with one shared process per agent and sessions routed by id.
 - Gemini CLI (`gemini --acp`) and OpenCode (`opencode acp`) are config entries on top of it.
 - Sessions:
@@ -468,3 +469,20 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
   - the follow-up message resumed the session with context;
   - no processes were left behind.
 - Gemini was verified signed out: doctor shows "Not signed in → gemini".
+
+**Step E done, except a real signed-in smoke test (2026-12-12).**
+- `providers/cursor.ts`: one `cursor-agent -p --output-format stream-json` process per turn.
+- Modes:
+  - Ask first runs **read-only** (`--mode ask`), because headless Cursor can't ask per action and plain `-p` would write without asking;
+  - Auto-approve runs with `--force`.
+- Sessions: `--resume <chatId>`. A missing chat is retried once in a new chat, with a notice.
+- Output:
+  - both tool-call shapes are handled (`{shellToolCall:{…}}` and `{tool:{case,value}}`);
+  - shell, read, write, edit, delete, grep, glob, ls, semantic search, web search, fetch and MCP each map to a Loom card;
+  - thinking → reasoning.
+- Stop kills the process group. Sign-in errors explain `cursor-agent login`.
+- Found while writing it, fixed for all adapters: `AgentProcess` now waits for stdout to drain before reporting exit, and flushes a final line that has no newline. Otherwise the last `result` line could be lost.
+- The contract suite runs against `test/fixtures/fake-cursor.mjs`, skipping its 3 approval scenarios. Tests: 112 (3 skipped).
+- Verified for real on cursor-agent 2026.01.28 while signed out: doctor shows "Not signed in → cursor-agent login".
+
+All five agents now run through Loom. Real signed-in runs are still owed for Codex, Gemini and Cursor (they need accounts). Claude and OpenCode are verified end to end.

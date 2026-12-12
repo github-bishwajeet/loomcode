@@ -11,13 +11,21 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Orchestrator } from "../src/orchestrator.js";
 import { createAcpProvider, opencodeSpec } from "../src/providers/acp.js";
 import { createCodexProvider } from "../src/providers/codex.js";
+import { createCursorProvider } from "../src/providers/cursor.js";
 import { fakeProvider } from "../src/providers/fake.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
 import type { ProviderAdapter } from "../src/providers/types.js";
 import { Store } from "../src/store.js";
 
 type Scenario = { reply: string; approval: string; slow: string; fail: string };
-type Case = { name: string; id: ProviderId; make: () => ProviderAdapter; prompts: Scenario };
+type Case = {
+  name: string;
+  id: ProviderId;
+  make: () => ProviderAdapter;
+  prompts: Scenario;
+  /** false for agents that can't ask per action (Cursor): approval scenarios are skipped. */
+  approvals?: boolean;
+};
 
 const fixture = (f: string) => fileURLToPath(new URL(`./fixtures/${f}`, import.meta.url));
 
@@ -50,6 +58,18 @@ const CASES: Case[] = [
       }),
     prompts: { reply: "hello", approval: "tool", slow: "slow", fail: "fail" },
   },
+  {
+    name: "cursor (fake CLI)",
+    id: "cursor",
+    make: () =>
+      createCursorProvider({
+        command: () => process.execPath,
+        args: [fixture("fake-cursor.mjs")],
+        log: () => {},
+      }),
+    prompts: { reply: "hello", approval: "", slow: "slow", fail: "fail" },
+    approvals: false,
+  },
 ];
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -62,7 +82,7 @@ const waitFor = async (cond: () => boolean, ms = 5000) => {
   if (!cond()) throw new Error("timed out waiting");
 };
 
-describe.each(CASES)("provider contract: $name", ({ id, make, prompts }) => {
+describe.each(CASES)("provider contract: $name", ({ id, make, prompts, approvals = true }) => {
   function setup() {
     const dir = mkdtempSync(join(tmpdir(), "loom-contract-"));
     const store = new Store(join(dir, "t.db"));
@@ -114,58 +134,67 @@ describe.each(CASES)("provider contract: $name", ({ id, make, prompts }) => {
     expect(c.evs(t).filter((e) => e.type === "turn.completed")).toHaveLength(2);
   });
 
-  it("allow: approval is resolved once and the tool result follows", async () => {
-    const c = setup();
-    const t = await c.ready;
-    await c.send(t, prompts.approval);
-    await waitFor(() => !!pendingApproval(c.evs(t)));
-    const req = pendingApproval(c.evs(t));
-    const allow = req?.options?.find((o) => o.kind === "allow");
-    await c.orch.handle({
-      type: "approval.respond",
-      threadId: t,
-      approvalId: req?.approvalId ?? "",
-      decision: "allow",
-      optionId: allow?.id,
-    });
-    await c.idle(t);
-    const evs = c.evs(t);
-    expect(evs.filter((e) => e.type === "approval.resolved")).toHaveLength(1);
-    expect(evs.find((e) => e.type === "tool.result")).toMatchObject({ isError: false });
-    expect(evs.at(-1)).toMatchObject({ outcome: "success" });
-  });
+  it.skipIf(!approvals)(
+    "allow: approval is resolved once and the tool result follows",
+    async () => {
+      const c = setup();
+      const t = await c.ready;
+      await c.send(t, prompts.approval);
+      await waitFor(() => !!pendingApproval(c.evs(t)));
+      const req = pendingApproval(c.evs(t));
+      const allow = req?.options?.find((o) => o.kind === "allow");
+      await c.orch.handle({
+        type: "approval.respond",
+        threadId: t,
+        approvalId: req?.approvalId ?? "",
+        decision: "allow",
+        optionId: allow?.id,
+      });
+      await c.idle(t);
+      const evs = c.evs(t);
+      expect(evs.filter((e) => e.type === "approval.resolved")).toHaveLength(1);
+      expect(evs.find((e) => e.type === "tool.result")).toMatchObject({ isError: false });
+      expect(evs.at(-1)).toMatchObject({ outcome: "success" });
+    },
+  );
 
-  it("deny: the tool result is an error and the turn still completes", async () => {
-    const c = setup();
-    const t = await c.ready;
-    await c.send(t, prompts.approval);
-    await waitFor(() => !!pendingApproval(c.evs(t)));
-    const req = pendingApproval(c.evs(t));
-    await c.orch.handle({
-      type: "approval.respond",
-      threadId: t,
-      approvalId: req?.approvalId ?? "",
-      decision: "deny",
-    });
-    await c.idle(t);
-    expect(c.evs(t).find((e) => e.type === "tool.result")).toMatchObject({ isError: true });
-    expect(c.evs(t).at(-1)).toMatchObject({ type: "turn.completed" });
-  });
+  it.skipIf(!approvals)(
+    "deny: the tool result is an error and the turn still completes",
+    async () => {
+      const c = setup();
+      const t = await c.ready;
+      await c.send(t, prompts.approval);
+      await waitFor(() => !!pendingApproval(c.evs(t)));
+      const req = pendingApproval(c.evs(t));
+      await c.orch.handle({
+        type: "approval.respond",
+        threadId: t,
+        approvalId: req?.approvalId ?? "",
+        decision: "deny",
+      });
+      await c.idle(t);
+      expect(c.evs(t).find((e) => e.type === "tool.result")).toMatchObject({ isError: true });
+      expect(c.evs(t).at(-1)).toMatchObject({ type: "turn.completed" });
+    },
+  );
 
-  it("stop while waiting on approval: denied, interrupted, thread reusable", async () => {
-    const c = setup();
-    const t = await c.ready;
-    await c.send(t, prompts.approval);
-    await waitFor(() => !!pendingApproval(c.evs(t)));
-    await c.orch.handle({ type: "turn.interrupt", threadId: t });
-    await c.idle(t);
-    const evs = c.evs(t);
-    expect(evs.find((e) => e.type === "approval.resolved")).toMatchObject({ decision: "deny" });
-    expect(evs.at(-1)).toMatchObject({ outcome: "interrupted" });
-    await c.send(t, prompts.reply);
-    await c.idle(t);
-    expect(c.evs(t).at(-1)).toMatchObject({ outcome: "success" });
-  });
+  it.skipIf(!approvals)(
+    "stop while waiting on approval: denied, interrupted, thread reusable",
+    async () => {
+      const c = setup();
+      const t = await c.ready;
+      await c.send(t, prompts.approval);
+      await waitFor(() => !!pendingApproval(c.evs(t)));
+      await c.orch.handle({ type: "turn.interrupt", threadId: t });
+      await c.idle(t);
+      const evs = c.evs(t);
+      expect(evs.find((e) => e.type === "approval.resolved")).toMatchObject({ decision: "deny" });
+      expect(evs.at(-1)).toMatchObject({ outcome: "interrupted" });
+      await c.send(t, prompts.reply);
+      await c.idle(t);
+      expect(c.evs(t).at(-1)).toMatchObject({ outcome: "success" });
+    },
+  );
 
   it("stop while working: interrupted", async () => {
     const c = setup();

@@ -54,7 +54,22 @@ export class AgentProcess {
         this.pushStderr(err.message);
         done({ code: -1, signal: null });
       });
-      this.child.once("exit", (code, signal) => done({ code, signal }));
+      // "exit" can fire before the last stdout lines are read: wait for the stream to end,
+      // but not forever (a leftover grandchild may keep the pipe open).
+      let stdoutEnded = false;
+      let onEnded: (() => void) | null = null;
+      this.child.stdout?.once("close", () => {
+        stdoutEnded = true;
+        onEnded?.();
+      });
+      this.child.once("exit", (code, signal) => {
+        if (stdoutEnded || !this.child.stdout) return done({ code, signal });
+        const t = setTimeout(() => done({ code, signal }), 500);
+        onEnded = () => {
+          clearTimeout(t);
+          done({ code, signal });
+        };
+      });
     });
     this.pid = this.child.pid ?? -1;
     if (this.child.pid) {
@@ -62,17 +77,15 @@ export class AgentProcess {
       notifyLive();
     }
 
-    this.child.stdout?.on(
-      "data",
-      lineSplitter(opts.onLine, (m) => opts.onWarning?.(m)),
+    const out = lineSplitter(opts.onLine, (m) => opts.onWarning?.(m));
+    this.child.stdout?.on("data", out);
+    this.child.stdout?.on("end", () => out.flush());
+    const err = lineSplitter(
+      (l) => this.pushStderr(l),
+      () => {},
     );
-    this.child.stderr?.on(
-      "data",
-      lineSplitter(
-        (l) => this.pushStderr(l),
-        () => {},
-      ),
-    );
+    this.child.stderr?.on("data", err);
+    this.child.stderr?.on("end", () => err.flush());
     // Writing to a dead process must not crash the server.
     this.child.stdin?.on("error", () => {});
   }
@@ -140,7 +153,7 @@ export class AgentProcess {
 export function lineSplitter(onLine: (line: string) => void, onWarning: (msg: string) => void) {
   let buf = "";
   let skipping = false;
-  return (chunk: Buffer | string) => {
+  const feed = (chunk: Buffer | string) => {
     buf += chunk.toString();
     for (;;) {
       const i = buf.indexOf("\n");
@@ -159,4 +172,12 @@ export function lineSplitter(onLine: (line: string) => void, onWarning: (msg: st
       skipping = true;
     }
   };
+  /** Emits a final line that had no trailing newline. */
+  const flush = () => {
+    const line = buf.replace(/\r$/, "");
+    buf = "";
+    if (line.length && !skipping) onLine(line);
+    skipping = false;
+  };
+  return Object.assign(feed, { flush });
 }

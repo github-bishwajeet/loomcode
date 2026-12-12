@@ -66,6 +66,17 @@ describe("lineSplitter", () => {
     expect(lines).toEqual(['{"a":1}', "two", "three"]);
   });
 
+  it("flushes a final line without a trailing newline", () => {
+    const lines: string[] = [];
+    const feed = lineSplitter(
+      (l) => lines.push(l),
+      () => {},
+    );
+    feed("a\nlast");
+    feed.flush();
+    expect(lines).toEqual(["a", "last"]);
+  });
+
   it("drops an oversized line but keeps the following ones", () => {
     const lines: string[] = [];
     const warnings: string[] = [];

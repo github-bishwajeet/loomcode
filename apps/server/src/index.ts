@@ -18,6 +18,7 @@ import { Orchestrator } from "./orchestrator.js";
 import { geminiProvider, opencodeProvider } from "./providers/acp.js";
 import { claudeProvider } from "./providers/claude.js";
 import { codexProvider } from "./providers/codex.js";
+import { cursorProvider } from "./providers/cursor.js";
 import { fakeProvider } from "./providers/fake.js";
 import { ProviderRegistry, upcomingProviders } from "./providers/registry.js";
 import type { ProviderAdapter } from "./providers/types.js";
@@ -64,6 +65,7 @@ const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
       codex: codexProvider,
       gemini: geminiProvider,
       opencode: opencodeProvider,
+      cursor: cursorProvider,
     };
 const providers = new ProviderRegistry(adapters);
 const info: ServerInfo = {

@@ -2,6 +2,7 @@ import { formatChecks, liveCheck, runChecks } from "./doctor.js";
 import { geminiProvider, opencodeProvider } from "./providers/acp.js";
 import { claudeProvider } from "./providers/claude.js";
 import { codexProvider } from "./providers/codex.js";
+import { cursorProvider } from "./providers/cursor.js";
 import { ProviderRegistry } from "./providers/registry.js";
 
 const checks = await runChecks();
@@ -13,6 +14,7 @@ const providers = await new ProviderRegistry({
   codex: codexProvider,
   gemini: geminiProvider,
   opencode: opencodeProvider,
+  cursor: cursorProvider,
 }).refresh();
 await Promise.all([codexProvider, geminiProvider, opencodeProvider].map((p) => p.shutdown?.()));
 console.log("Agents\n");
