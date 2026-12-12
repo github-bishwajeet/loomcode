@@ -214,7 +214,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           }}
           className="flex-1 overflow-y-auto"
         >
-          <div className="mx-auto max-w-3xl space-y-3 px-5 py-6 text-sm">
+          <div className="mx-auto max-w-[46rem] space-y-4 px-5 py-6 text-sm">
             {events.length === 0 && !running && (
               <div className="flex flex-col items-center gap-3 pt-20 text-center">
                 <ProviderIcon id={thread.provider} size={28} className="opacity-90" />

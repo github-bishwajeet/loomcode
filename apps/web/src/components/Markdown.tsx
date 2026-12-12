@@ -15,7 +15,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
   return (
-    <div className="group/code relative">
+    <div className="rig-code group/code relative">
       <pre ref={ref}>{children}</pre>
       <button
         type="button"
@@ -36,7 +36,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 export function Markdown({ text }: { text: string }) {
   return (
-    <div className="prose-rig leading-relaxed break-words">
+    <div className="prose-rig leading-relaxed break-words [overflow-wrap:anywhere]">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={rehypePlugins}

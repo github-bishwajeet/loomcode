@@ -9,51 +9,91 @@ body,
 #root {
   height: 100%;
 }
-.prose-rig p {
-  margin: 0.4em 0;
+/* Chat markdown, spaced like T3 Code: 14px text at 1.625, 0.65rem between blocks. */
+.prose-rig > :first-child {
+  margin-top: 0;
 }
-.prose-rig pre {
-  background: #0a0a0a;
-  border: 1px solid #262626;
-  border-radius: 6px;
-  padding: 0.75em;
-  overflow-x: auto;
-  margin: 0.5em 0;
+.prose-rig > :last-child {
+  margin-bottom: 0;
 }
-.prose-rig code {
-  font-size: 0.85em;
+.prose-rig :is(p, ul, ol, blockquote, table, .rig-code) {
+  margin: 0.65rem 0;
 }
-.prose-rig :not(pre) > code {
-  background: #262626;
-  padding: 0.1em 0.35em;
-  border-radius: 4px;
+.prose-rig li + li {
+  margin-top: 0.25rem;
+}
+.prose-rig :is(li > ul, li > ol) {
+  margin: 0.25rem 0;
 }
 .prose-rig ul {
   list-style: disc;
-  padding-left: 1.4em;
+  padding-inline-start: 1.25rem;
 }
 .prose-rig ol {
   list-style: decimal;
-  padding-left: 1.4em;
+  padding-inline-start: 1.25rem;
+}
+.prose-rig :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--foreground);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 1.25rem 0 0.5rem;
+}
+.prose-rig h1 {
+  font-size: 1.25rem;
+}
+.prose-rig h2 {
+  font-size: 1.125rem;
+}
+.prose-rig h3 {
+  font-size: 1rem;
+}
+.prose-rig :is(h4, h5, h6) {
+  font-size: 0.875rem;
+}
+.prose-rig blockquote {
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 0.8rem;
+}
+.prose-rig pre {
+  margin: 0;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.8rem 0.9rem;
+  overflow-x: auto;
+  font-size: 0.75rem;
+  line-height: 1.375;
+}
+.prose-rig :not(pre) > code {
+  color: var(--foreground);
+  background: var(--muted);
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+  border-radius: 0.25rem;
 }
 .prose-rig a {
   color: #93c5fd;
   text-decoration: underline;
-}
-.prose-rig h1,
-.prose-rig h2,
-.prose-rig h3 {
-  font-weight: 600;
-  margin: 0.6em 0 0.3em;
+  text-underline-offset: 2px;
 }
 .prose-rig table {
   border-collapse: collapse;
-  margin: 0.5em 0;
+  width: 100%;
+  font-size: 0.875rem;
 }
 .prose-rig th,
 .prose-rig td {
-  border: 1px solid #404040;
-  padding: 0.25em 0.5em;
+  border-bottom: 1px solid var(--border);
+  padding: 0.45rem 0.75rem;
+  text-align: start;
+  vertical-align: top;
+}
+.prose-rig :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+.prose-rig thead th {
+  font-weight: 600;
 }
 
 /* Desktop app: window drag regions and room for the macOS traffic lights. */
