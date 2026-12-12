@@ -29,6 +29,7 @@ import {
   slugify,
   updateFromBase,
 } from "./git.js";
+import { createPr, githubStatus, push } from "./github.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type {
   ApprovalAnswer,
@@ -153,6 +154,21 @@ export class Orchestrator {
       }
       case "git.status":
         return this.withGit(() => this.status(cmd.projectId, cmd.threadId));
+      case "git.github":
+        return githubStatus(this.gitCwd(cmd.projectId, cmd.threadId));
+      case "git.push": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
+        return this.serial(this.requireProject(cmd.projectId).path, () =>
+          this.withGit(() => push(cwd)),
+        );
+      }
+      case "git.createPr": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
+        const { title, body, base, draft } = cmd;
+        return this.serial(this.requireProject(cmd.projectId).path, () =>
+          this.withGit(() => createPr(cwd, { title, body, base, draft })),
+        );
+      }
       case "git.diff":
         return this.withGit(() => gitDiff(this.gitCwd(cmd.projectId, cmd.threadId), cmd.path));
       case "git.commit": {

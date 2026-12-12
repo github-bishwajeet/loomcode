@@ -46,6 +46,7 @@ import { displayName, rememberProvider } from "../lib/providers";
 import { set, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
+import { PrBadge } from "./GitHubSection";
 import { Markdown } from "./Markdown";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
@@ -182,6 +183,11 @@ export function ThreadView({ thread }: { thread: Thread }) {
           <AgentPicker thread={thread} />
           <ModelPicker thread={thread} />
           <ModeToggle thread={thread} agent={agent} />
+          <PrBadge
+            projectId={thread.projectId}
+            threadId={thread.worktree ? thread.id : undefined}
+            running={running}
+          />
           <Hint text="Show changed files and commit">
             <Button
               variant="outline"
@@ -273,6 +279,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           agentRunning={folderBusy}
           onClose={toggleChanges}
           onCount={setChangeCount}
+          defaultTitle={thread.title === "New thread" ? "" : thread.title}
         />
       )}
     </div>

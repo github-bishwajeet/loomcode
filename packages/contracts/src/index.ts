@@ -109,6 +109,38 @@ export type GitStatus = {
   worktree?: { branch: string; base: string | null; ahead: number; behind: number } | null;
 };
 
+/** The repository's GitHub remote, when `origin` points at GitHub. */
+export type GitHubRepo = { owner: string; repo: string; url: string };
+
+/** Pull request of the current branch, as `gh` reports it. */
+export type PullRequest = {
+  number: number;
+  url: string;
+  title: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  base: string;
+  /** CI checks: counts by outcome. */
+  checks: { passed: number; failed: number; pending: number };
+  review: "approved" | "changes_requested" | "review_required" | null;
+};
+
+/**
+ * GitHub state of a branch. `gh` is the GitHub CLI: without it (or signed out) Rig can still push,
+ * and opens the "new pull request" page in the browser instead of creating it.
+ */
+export type GitHubStatus = {
+  repo: GitHubRepo | null;
+  gh: "ready" | "missing" | "signed-out";
+  branch: string | null;
+  /** The repo's default branch (e.g. main), when known. */
+  defaultBranch: string | null;
+  pr: PullRequest | null;
+};
+
+export type GitPushResult = { branch: string; remote: string };
+export type CreatePrResult = { url: string; created: boolean };
+
 export type GitDiff = { path: string; diff: string; binary: boolean; truncated: boolean };
 export type GitCommitResult = { sha: string; summary: string };
 export type GitMergeResult = { into: string; commits: number; sha: string };
@@ -251,6 +283,28 @@ export const Command = z.discriminatedUnion("type", [
     projectId: z.string(),
     threadId: z.string().optional(),
     path: z.string().min(1),
+  }),
+  /** GitHub remote, `gh` availability and the branch's pull request. */
+  z.object({
+    type: z.literal("git.github"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+  }),
+  /** Pushes the current branch to origin, setting it as upstream. */
+  z.object({
+    type: z.literal("git.push"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+  }),
+  /** Opens a pull request for the current branch (pushing it first), or returns the compare URL. */
+  z.object({
+    type: z.literal("git.createPr"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    title: z.string().min(1).max(256),
+    body: z.string().max(60_000),
+    base: z.string().min(1).max(255),
+    draft: z.boolean(),
   }),
   /** Commits the listed changed files, or every change when `paths` is empty. Never pushes. */
   z.object({

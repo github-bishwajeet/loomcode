@@ -23,12 +23,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
 import { showToast } from "../store";
+import { ActionButton } from "./ActionButton";
 import { confirmAction } from "./confirm";
 import { UnifiedDiff } from "./Diff";
+import { GitHubSection } from "./GitHubSection";
 import { IconButton } from "./IconButton";
 
 const KIND: Record<GitFile["kind"], { letter: string; className: string; label: string }> = {
@@ -40,13 +41,14 @@ const KIND: Record<GitFile["kind"], { letter: string; className: string; label: 
   conflicted: { letter: "!", className: "text-red-400", label: "Conflict" },
 };
 
-/** Working-tree changes of a project, with per-file diffs and commit. Never pushes. */
+/** Working-tree changes of a project: per-file diffs, commit, and push or open a pull request. */
 export function ChangesPanel({
   projectId,
   threadId,
   agentRunning,
   onClose,
   onCount,
+  defaultTitle,
 }: {
   projectId: string;
   /** Set for threads with their own worktree: Git commands run there. */
@@ -54,6 +56,8 @@ export function ChangesPanel({
   agentRunning: boolean;
   onClose: () => void;
   onCount?: (n: number) => void;
+  /** Suggested pull request title (the thread's). */
+  defaultTitle?: string;
 }) {
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -309,6 +313,18 @@ export function ChangesPanel({
         </div>
       )}
 
+      {status?.isRepo && (
+        <GitHubSection
+          projectId={projectId}
+          threadId={threadId}
+          status={status}
+          version={version}
+          agentRunning={agentRunning}
+          defaultTitle={defaultTitle ?? ""}
+          onChanged={() => void refresh()}
+        />
+      )}
+
       {merging && (
         <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           <p className="flex-1">
@@ -514,36 +530,5 @@ function FileRow(props: {
         </div>
       )}
     </li>
-  );
-}
-
-function ActionButton(props: {
-  icon: React.ReactNode;
-  label: string;
-  why: string;
-  busy: boolean;
-  disabled: boolean;
-  primary?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {/* The span keeps the tooltip working while the button is disabled. */}
-        <span className="min-w-0">
-          <Button
-            size="xs"
-            variant={props.primary ? "default" : "outline"}
-            disabled={props.disabled}
-            onClick={props.onClick}
-            className="max-w-full"
-          >
-            {props.busy ? <Spinner /> : props.icon}
-            <span className="truncate">{props.label}</span>
-          </Button>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-64">{props.why}</TooltipContent>
-    </Tooltip>
   );
 }
