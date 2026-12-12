@@ -2,8 +2,9 @@ import type { ProviderId, ProviderStatus, SystemCheck } from "@rigcode/contracts
 import { CheckCircle2, ExternalLink, Loader2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { request } from "../../lib/connection";
-import { displayName, PROVIDER_BADGE } from "../../lib/providers";
+import { displayName } from "../../lib/providers";
 import { useRig } from "../../store";
+import { ProviderIcon } from "../ProviderIcon";
 import { FixCommand } from "./FixCommand";
 import { Modal, usePoll } from "./Modal";
 
@@ -150,7 +151,6 @@ export function SetupGuide() {
 }
 
 function AgentStep({ p }: { p: ProviderStatus }) {
-  const badge = PROVIDER_BADGE[p.id];
   const detail = p.ready
     ? [p.version && `Version ${p.version}`, p.detail].filter(Boolean).join(" · ") || "Ready"
     : (p.detail ?? "Needs setup");
@@ -158,11 +158,7 @@ function AgentStep({ p }: { p: ProviderStatus }) {
     <Step
       ok={p.ready}
       title={displayName(p, p.id)}
-      badge={
-        <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${badge.className}`}>
-          {badge.short}
-        </span>
-      }
+      badge={<ProviderIcon id={p.id} size={16} />}
       detail={detail}
       fix={p.ready ? null : p.fix}
       guide={p.ready ? undefined : INSTALL_GUIDES[p.id]}

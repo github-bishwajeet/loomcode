@@ -2,8 +2,9 @@ import type { ProviderStatus } from "@rigcode/contracts";
 import { CheckCircle2, CircleDashed, RefreshCw, XCircle } from "lucide-react";
 import { useState } from "react";
 import { request } from "../lib/connection";
-import { displayName, PROVIDER_BADGE } from "../lib/providers";
+import { displayName } from "../lib/providers";
 import { showToast, useRig } from "../store";
+import { ProviderIcon } from "./ProviderIcon";
 import { FixCommand } from "./setup/FixCommand";
 
 /** Status of every coding agent Rig knows about, with the fix for anything not ready. */
@@ -56,7 +57,6 @@ export function AgentsPanel() {
 }
 
 function AgentRow({ p }: { p: ProviderStatus }) {
-  const badge = PROVIDER_BADGE[p.id];
   const state = p.ready
     ? { icon: <CheckCircle2 size={15} className="text-emerald-400" />, text: "Ready" }
     : !p.supported
@@ -70,11 +70,7 @@ function AgentRow({ p }: { p: ProviderStatus }) {
   return (
     <li className="rounded-lg border border-neutral-800 bg-neutral-900/50 p-3">
       <div className="flex items-center gap-3">
-        <span
-          className={`rounded px-1.5 py-0.5 font-mono text-[10px] leading-tight ${badge.className}`}
-        >
-          {badge.short}
-        </span>
+        <ProviderIcon id={p.id} size={18} />
         <span className="font-medium text-neutral-100">{displayName(p, p.id)}</span>
         {p.version && <span className="font-mono text-xs text-neutral-500">{p.version}</span>}
         <span className="ml-auto flex items-center gap-1.5 text-sm text-neutral-300">
@@ -82,7 +78,7 @@ function AgentRow({ p }: { p: ProviderStatus }) {
         </span>
       </div>
       {(p.detail || showFix) && (
-        <div className="mt-2 space-y-1.5 pl-10 text-sm">
+        <div className="mt-2 space-y-1.5 pl-[30px] text-sm">
           {p.detail && p.supported && <p className="text-neutral-400">{p.detail}</p>}
           {showFix && <FixCommand text={p.fix as string} />}
           {p.capabilities.approvals === "none" && p.supported && (

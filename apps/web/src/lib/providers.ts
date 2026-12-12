@@ -3,14 +3,6 @@ import { run } from "./connection";
 
 const LAST_PROVIDER = "rig.lastProvider";
 
-export const PROVIDER_BADGE: Record<ProviderId, { short: string; className: string }> = {
-  claude: { short: "CL", className: "bg-orange-500/15 text-orange-300" },
-  codex: { short: "CX", className: "bg-sky-500/15 text-sky-300" },
-  gemini: { short: "GE", className: "bg-violet-500/15 text-violet-300" },
-  opencode: { short: "OC", className: "bg-emerald-500/15 text-emerald-300" },
-  cursor: { short: "CU", className: "bg-neutral-500/20 text-neutral-300" },
-};
-
 /** Name without the "(simulated)" suffix used in fake mode. */
 export const displayName = (p: ProviderStatus | undefined, id: ProviderId) =>
   p?.name.replace(/ \(simulated\)$/, "") ?? id;

@@ -18,10 +18,11 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadThread, request, run } from "../lib/connection";
-import { displayName, PROVIDER_BADGE, rememberProvider } from "../lib/providers";
+import { displayName, rememberProvider } from "../lib/providers";
 import { set, showToast, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Markdown } from "./Markdown";
+import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { ToolCall, ToolPreview } from "./ToolCall";
 
@@ -424,10 +425,10 @@ function AgentPicker({ thread }: { thread: Thread }) {
       void run({ type: "thread.setModel", threadId: thread.id, model: next });
   };
   const listId = `models-${thread.id}`;
-  const badge = PROVIDER_BADGE[thread.provider];
 
   return (
     <div className="flex items-center gap-1.5">
+      {canSwitch && <ProviderIcon id={thread.provider} size={16} />}
       {canSwitch ? (
         <select
           aria-label="Agent"
@@ -456,8 +457,9 @@ function AgentPicker({ thread }: { thread: Thread }) {
       ) : (
         <span
           title="The agent can't change after the conversation starts"
-          className={`rounded px-1.5 py-0.5 text-xs ${badge.className}`}
+          className="flex items-center gap-1.5 rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-200"
         >
+          <ProviderIcon id={thread.provider} size={14} />
           {displayName(status, thread.provider)}
         </span>
       )}

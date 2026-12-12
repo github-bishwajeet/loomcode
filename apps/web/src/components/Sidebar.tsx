@@ -13,9 +13,10 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request, run } from "../lib/connection";
-import { createThread, PROVIDER_BADGE } from "../lib/providers";
+import { createThread } from "../lib/providers";
 import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
+import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 
 export function Sidebar() {
@@ -233,12 +234,7 @@ function ThreadRow({ thread: t }: { thread: Thread }) {
               <GitBranch size={11} />
             </span>
           )}
-          <span
-            title={providerName ?? t.provider}
-            className={`shrink-0 rounded px-1 py-px font-mono text-[9px] leading-tight ${PROVIDER_BADGE[t.provider].className}`}
-          >
-            {PROVIDER_BADGE[t.provider].short}
-          </span>
+          <ProviderIcon id={t.provider} size={12} title={providerName ?? t.provider} />
         </button>
       )}
       {!editing && (
