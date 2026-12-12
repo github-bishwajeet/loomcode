@@ -1,10 +1,14 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  createReadStream,
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,20 +23,73 @@ const run = promisify(execFile);
 
 /**
  * Self-updater for builds that aren't signed with an Apple Developer ID (Squirrel.Mac, and so
- * electron-updater, refuse those). It reads latest.json from the newest GitHub release, downloads
- * the disk image with Node (so macOS doesn't quarantine it), checks its SHA-256, and stages the new
- * Rig.app. The swap happens after Rig quits: right away when the user clicks Restart, or on the next
+ * electron-updater, refuse those). It reads latest.json from the newest GitHub release and builds
+ * the new Rig.app from the running one plus only the packs that changed (usually a megabyte or two),
+ * falling back to the full disk image. Downloads go through Node, so macOS doesn't quarantine them,
+ * and everything is checked against SHA-256 hashes before it's used. The swap happens after Rig quits: right away when the user clicks Restart, or on the next
  * normal quit.
  */
 
 /** Published next to the DMG on every release by scripts/package.mjs. */
 export type Manifest = {
   version: string;
+  /** The full disk image, used when packs aren't available or fail. */
   url: string;
   sha256: string;
   size: number;
   notes?: string;
+  packs?: Pack[];
+  files?: ManifestFile[];
 };
+
+/** A .tar.gz of part of Rig.app (see apps/desktop/scripts/packs.mjs). */
+type Pack = { name: string; id: string; file: string; url: string; size: number; sha256: string };
+/** One file (k "f": hash, size, executable) or symlink (k "l": target) in the released app. */
+type ManifestFile = {
+  p: string;
+  k: "f" | "l";
+  h?: string;
+  s?: number;
+  x?: boolean;
+  t?: string;
+  pk: string;
+};
+
+/** Whether `root/f.p` is exactly the released file or symlink. Streams, so the UI stays responsive. */
+async function matches(root: string, f: ManifestFile): Promise<boolean> {
+  const path = join(root, f.p);
+  try {
+    const st = lstatSync(path);
+    if (f.k === "l") return st.isSymbolicLink() && readlinkSync(path) === f.t;
+    if (!st.isFile() || st.size !== f.s || ((st.mode & 0o111) !== 0) !== !!f.x) return false;
+    const hash = createHash("sha256");
+    await pipeline(createReadStream(path), hash);
+    return hash.digest("hex") === f.h;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether every file in the list matches under root. */
+async function allMatch(root: string, files: ManifestFile[]): Promise<boolean> {
+  for (const f of files) if (!(await matches(root, f))) return false;
+  return true;
+}
+
+/** Deletes files, links and leftover empty folders under root that aren't in `want`. */
+function pruneExtra(root: string, rel: string, want: Set<string>): boolean {
+  let kept = false;
+  for (const name of readdirSync(join(root, rel))) {
+    const p = rel ? `${rel}/${name}` : name;
+    const st = lstatSync(join(root, p));
+    if (st.isDirectory() && !st.isSymbolicLink()) {
+      if (pruneExtra(root, p, want)) kept = true;
+      else rmSync(join(root, p), { recursive: true, force: true });
+    } else if (want.has(p)) kept = true;
+    else rmSync(join(root, p), { force: true });
+  }
+  return kept;
+}
 
 export type UpdateState =
   | { status: "idle" | "checking" | "current" }
@@ -149,38 +206,19 @@ export class Updater {
     const work = join(this.dir, m.version);
     rmSync(work, { recursive: true, force: true });
     mkdirSync(work, { recursive: true });
-    const dmg = join(work, "Rig.dmg");
-
-    const res = await fetch(m.url);
-    if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
-    const total = Number(res.headers.get("content-length")) || m.size || 0;
-    let received = 0;
-    let lastEmit = 0;
-    const hash = createHash("sha256");
-    const body = Readable.fromWeb(res.body as never);
-    body.on("data", (chunk: Buffer) => {
-      received += chunk.length;
-      hash.update(chunk);
-      if (Date.now() - lastEmit > 250) {
-        lastEmit = Date.now();
-        this.set({ status: "downloading", version: m.version, received, total });
-      }
-    });
-    await pipeline(body, createWriteStream(dmg));
-    if (hash.digest("hex") !== m.sha256)
-      throw new Error("The download was damaged. Try again later.");
-
-    // Unpack the app next to the download; the swap happens after Rig quits.
-    const mount = join(work, "mnt");
-    mkdirSync(mount);
-    await run("hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", mount, dmg]);
     const staged = join(work, "Rig.app");
-    try {
-      await run("ditto", [join(mount, "Rig.app"), staged]);
-    } finally {
-      await run("hdiutil", ["detach", "-quiet", mount]).catch(() => {});
+
+    let how = "full";
+    const bundle = currentBundle();
+    if (m.packs?.length && m.files?.length && bundle) {
+      try {
+        how = await this.applyPacks(m, bundle, work, staged);
+      } catch (err) {
+        this.log(`Small update failed (${(err as Error).message}); downloading the full app`);
+        rmSync(staged, { recursive: true, force: true });
+      }
     }
-    rmSync(dmg, { force: true });
+    if (!existsSync(staged)) await this.fullDownload(m, work, staged);
 
     const plist = readFileSync(join(staged, "Contents", "Info.plist"), "utf8");
     const version = plist.match(/CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)?.[1];
@@ -188,8 +226,95 @@ export class Updater {
     await run("codesign", ["--verify", "--deep", staged]);
 
     this.staged = { app: staged, version: m.version };
-    this.log(`Update ${m.version} ready`);
+    this.log(`Update ${m.version} ready (${how})`);
     this.set({ status: "ready", version: m.version, notes: m.notes });
+  }
+
+  /** Downloads `url` to `dest`, reporting progress, and checks its SHA-256. */
+  private async fetchTo(
+    url: string,
+    dest: string,
+    sha: string,
+    progress: (bytes: number) => void,
+  ): Promise<void> {
+    const res = await fetch(url);
+    if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+    const hash = createHash("sha256");
+    const body = Readable.fromWeb(res.body as never);
+    body.on("data", (chunk: Buffer) => {
+      hash.update(chunk);
+      progress(chunk.length);
+    });
+    await pipeline(body, createWriteStream(dest));
+    if (hash.digest("hex") !== sha) throw new Error("The download was damaged. Try again later.");
+  }
+
+  private progress(version: string, total: number) {
+    let received = 0;
+    let lastEmit = 0;
+    return (bytes: number) => {
+      received += bytes;
+      if (Date.now() - lastEmit > 250) {
+        lastEmit = Date.now();
+        this.set({ status: "downloading", version, received, total });
+      }
+    };
+  }
+
+  /** The whole disk image: always works, but it's the full size of the app. */
+  private async fullDownload(m: Manifest, work: string, staged: string) {
+    const dmg = join(work, "Rig.dmg");
+    await this.fetchTo(m.url, dmg, m.sha256, this.progress(m.version, m.size));
+    const mount = join(work, "mnt");
+    mkdirSync(mount, { recursive: true });
+    await run("hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", mount, dmg]);
+    try {
+      await run("ditto", [join(mount, "Rig.app"), staged]);
+    } finally {
+      await run("hdiutil", ["detach", "-quiet", mount]).catch(() => {});
+    }
+    rmSync(dmg, { force: true });
+  }
+
+  /**
+   * The small path: copy the running app (an instant clone on APFS), download only the packs whose
+   * files differ, unpack them over the copy, delete files the new version dropped, then check every
+   * file against the manifest. The result is byte for byte the released app, signature included.
+   */
+  private async applyPacks(m: Manifest, bundle: string, work: string, staged: string) {
+    const files = m.files as ManifestFile[];
+    const needed: Pack[] = [];
+    for (const p of m.packs as Pack[])
+      if (
+        !(await allMatch(
+          bundle,
+          files.filter((f) => f.pk === p.name),
+        ))
+      )
+        needed.push(p);
+    const total = needed.reduce((n, p) => n + p.size, 0);
+    this.log(
+      `Updating with ${needed.map((p) => p.name).join(", ") || "no"} pack(s): ${(total / 1e6).toFixed(1)} MB instead of ${(m.size / 1e6).toFixed(0)} MB`,
+    );
+
+    await run("cp", ["-cR", bundle, staged]).catch(() => run("ditto", [bundle, staged]));
+    const tick = this.progress(m.version, total);
+    for (const p of needed) {
+      const archive = join(work, p.file);
+      await this.fetchTo(p.url, archive, p.sha256, tick);
+      // Remove the pack's old files first so a file can't survive as a stale symlink or directory.
+      for (const f of files.filter((x) => x.pk === p.name))
+        rmSync(join(staged, f.p), { recursive: true, force: true });
+      await run("tar", ["-xzf", archive, "-C", staged]);
+      rmSync(archive, { force: true });
+    }
+
+    // Drop what the new version no longer has, then verify everything.
+    const want = new Set(files.map((f) => f.p));
+    pruneExtra(staged, "", want);
+    for (const f of files)
+      if (!(await matches(staged, f))) throw new Error(`${f.p} doesn't match the release`);
+    return needed.length ? `${(total / 1e6).toFixed(1)} MB download` : "no download";
   }
 
   /**

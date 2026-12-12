@@ -79,8 +79,13 @@ normally. Notarized builds are planned.
 
 Rig keeps itself up to date. It checks GitHub for a new release a few seconds after it opens and
 every few hours after that, downloads it in the background, and installs it the next time you
-quit (or right away from **Restart to update** in the sidebar). Releases need a `latest.json`
-next to the DMG; `bun run package:desktop` writes it to `apps/desktop/release/`.
+quit (or right away from **Restart to update** in the sidebar). Updates are small: the app is split
+into packs (Electron, the bundled Claude binary, and Rig itself), and only packs that changed are
+downloaded, usually a megabyte or two. It falls back to the full disk image if anything goes wrong.
+
+To publish a release: `bun run package:desktop` (writes the DMG, the packs and `latest.json` to
+`apps/desktop/release/`), push the `vX.Y.Z` tag, then `node scripts/release.mjs --notes notes.md`.
+Packs that an earlier release already published are reused from there instead of uploaded again.
 
 Once Rig is open, it walks you through the rest: a setup guide checks Git and every agent, runs
 install and sign-in commands in Terminal for you, and turns each step green as soon as it's done.

@@ -22,6 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packager } from "@electron/packager";
 import { build } from "esbuild";
+import { buildPacks } from "./packs.mjs";
 
 const FIRST_LAUNCH_NOTE = `Installing Rig
 
@@ -158,13 +159,21 @@ if (platform === "darwin") {
     dmg,
   ]);
   rmSync(dmgDir, { recursive: true, force: true });
-  // The updater's feed: upload it to the release with the DMG (named Rig-macOS-arm64.dmg there).
+  // The updater's feed, uploaded with the release by scripts/release.mjs. The DMG (published as
+  // Rig-macOS-<arch>.dmg) is the fallback; normally the updater fetches only the packs that changed.
+  step("Building update packs");
   const bytes = readFileSync(dmg);
+  const base = `https://github.com/github-bishwajeet/rigcode/releases/download/v${pkg.version}`;
+  const { files, packs } = buildPacks(appPath, join(release, "packs"));
+  for (const p of packs)
+    console.log(`  ${p.name.padEnd(9)} ${(p.size / 1e6).toFixed(1).padStart(6)} MB  ${p.file}`);
   const manifest = {
     version: pkg.version,
-    url: `https://github.com/github-bishwajeet/rigcode/releases/download/v${pkg.version}/Rig-macOS-${arch}.dmg`,
+    url: `${base}/Rig-macOS-${arch}.dmg`,
     sha256: createHash("sha256").update(bytes).digest("hex"),
     size: bytes.length,
+    packs: packs.map((p) => ({ ...p, url: `${base}/${p.file}` })),
+    files,
   };
   writeFileSync(join(release, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`\n✔ App: ${appPath}\n✔ DMG: ${dmg}\n✔ Feed: ${join(release, "latest.json")}`);
