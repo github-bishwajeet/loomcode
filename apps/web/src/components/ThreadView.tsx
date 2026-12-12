@@ -14,6 +14,7 @@ import {
   Info,
   ShieldAlert,
   ShieldCheck,
+  SquareTerminal,
   X,
 } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -50,9 +51,12 @@ import { PrBadge } from "./GitHubSection";
 import { Markdown } from "./Markdown";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
+import { TerminalPanel } from "./TerminalPanel";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
+/** Threads whose terminal panel is open, kept while Rig runs. */
+const openTerminals = new Set<string>();
 type Results = Map<string, { isError: boolean; content: string }>;
 type Resolved = Map<string, { decision: "allow" | "deny"; optionId?: string }>;
 
@@ -144,6 +148,27 @@ export function ThreadView({ thread }: { thread: Thread }) {
           (t) => t.projectId === thread.projectId && !t.worktree && t.status === "running",
         ),
   );
+  // The terminal's open state is per thread, for this session; ⌘J toggles it.
+  const [showTerminal, setShowTerminal] = useState(() => openTerminals.has(thread.id));
+  const toggleTerminal = () =>
+    setShowTerminal((v) => {
+      if (v) openTerminals.delete(thread.id);
+      else openTerminals.add(thread.id);
+      return !v;
+    });
+  const toggleTerminalRef = useRef(toggleTerminal);
+  toggleTerminalRef.current = toggleTerminal;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        toggleTerminalRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const toggleChanges = () =>
     setShowChanges((v) => {
       localStorage.setItem("rig.changes", v ? "0" : "1");
@@ -188,6 +213,17 @@ export function ThreadView({ thread }: { thread: Thread }) {
             threadId={thread.worktree ? thread.id : undefined}
             running={running}
           />
+          <Hint text="A shell in this thread's folder (⌘J)">
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={showTerminal}
+              onClick={toggleTerminal}
+              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            >
+              <SquareTerminal /> Terminal
+            </Button>
+          </Hint>
           <Hint text="Show changed files and commit">
             <Button
               variant="outline"
@@ -270,6 +306,13 @@ export function ThreadView({ thread }: { thread: Thread }) {
         </div>
 
         <Composer thread={thread} agent={agent} events={events} />
+        {showTerminal && (
+          <TerminalPanel
+            projectId={thread.projectId}
+            threadId={thread.id}
+            onClose={toggleTerminal}
+          />
+        )}
       </div>
       {showChanges && (
         <ChangesPanel

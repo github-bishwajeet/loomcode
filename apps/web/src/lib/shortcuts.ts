@@ -9,6 +9,7 @@ export const SHORTCUTS = [
   { label: "Search threads", keys: [mod, "K"] },
   { label: "New thread in this project", keys: [mod, "N"] },
   { label: "Stop the agent", keys: [mod, "."] },
+  { label: "Show or hide the terminal", keys: [mod, "J"] },
   { label: "Settings", keys: [mod, ","] },
   { label: "Previous or next thread", keys: [mod, "⇧", "[ ]"] },
 ];

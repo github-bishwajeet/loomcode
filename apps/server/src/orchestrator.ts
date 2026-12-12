@@ -38,6 +38,7 @@ import type {
   TurnInput,
 } from "./providers/types.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
+import { Terminals } from "./terminals.js";
 
 type PendingApproval = {
   options: ApprovalOption[];
@@ -97,7 +98,10 @@ export class Orchestrator {
     this.idleTimeoutMs = opts.idleTimeoutMs ?? envNumber("RIG_AGENT_IDLE_TIMEOUT_MS", 30 * 60_000);
     this.maxRunning = opts.maxRunning ?? envNumber("RIG_MAX_RUNNING_TURNS", 8);
     this.worktreeRoot = opts.worktreeRoot ?? join(dataDir(), "worktrees");
+    this.terminals = new Terminals(broadcast);
   }
+
+  private terminals: Terminals;
 
   /** Repairs state left behind by a crash or restart. Call once on boot. */
   recover() {
@@ -213,7 +217,24 @@ export class Orchestrator {
       case "system.check":
         return systemChecks();
       case "thread.delete":
+        this.terminals.close(`t:${cmd.threadId}`);
         return this.deleteThread(cmd.threadId);
+      case "terminal.open": {
+        // One per thread, in the folder its agent works in (its worktree, or the project).
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
+        const key = cmd.threadId ? `t:${cmd.threadId}` : `p:${cmd.projectId}`;
+        try {
+          return this.terminals.open(key, cwd, cmd.cols, cmd.rows);
+        } catch (err) {
+          throw new UserError(`Couldn't start a terminal: ${(err as Error).message}`);
+        }
+      }
+      case "terminal.input":
+        return this.terminals.write(cmd.id, cmd.data);
+      case "terminal.resize":
+        return this.terminals.resize(cmd.id, cmd.cols, cmd.rows);
+      case "terminal.close":
+        return this.terminals.close(cmd.id);
       case "thread.rename":
         this.requireThread(cmd.threadId);
         return this.emitThread(
@@ -267,6 +288,7 @@ export class Orchestrator {
 
   /** Aborts every running turn and waits for them to settle. */
   async shutdown() {
+    this.terminals.shutdown();
     const turns = [...this.running.values()];
     for (const t of turns) t.abort.abort();
     await Promise.allSettled(turns.map((t) => t.done));

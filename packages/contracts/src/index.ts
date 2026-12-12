@@ -138,6 +138,8 @@ export type GitHubStatus = {
   pr: PullRequest | null;
 };
 
+export type TerminalInfo = { id: string; cwd: string; shell: string; pid: number };
+
 export type GitPushResult = { branch: string; remote: string };
 export type CreatePrResult = { url: string; created: boolean };
 
@@ -306,6 +308,22 @@ export const Command = z.discriminatedUnion("type", [
     base: z.string().min(1).max(255),
     draft: z.boolean(),
   }),
+  /** Opens (or reattaches to) the thread's terminal; returns its scrollback. */
+  z.object({
+    type: z.literal("terminal.open"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    cols: z.number().int().min(2).max(1000),
+    rows: z.number().int().min(1).max(500),
+  }),
+  z.object({ type: z.literal("terminal.input"), id: z.string(), data: z.string().max(1_000_000) }),
+  z.object({
+    type: z.literal("terminal.resize"),
+    id: z.string(),
+    cols: z.number().int().min(2).max(1000),
+    rows: z.number().int().min(1).max(500),
+  }),
+  z.object({ type: z.literal("terminal.close"), id: z.string() }),
   /** Commits the listed changed files, or every change when `paths` is empty. Never pushes. */
   z.object({
     type: z.literal("git.commit"),
@@ -387,6 +405,9 @@ export type ServerMessage =
   | { type: "event"; event: ThreadEvent }
   /** Streaming text; `reasoning` is the model's thinking, shown until the answer starts. */
   | { type: "delta"; threadId: string; text: string; reasoning?: boolean }
+  | { type: "terminal.output"; id: string; data: string }
+  /** `code` is null when Rig closed it. */
+  | { type: "terminal.exit"; id: string; code: number | null }
   | { type: "ack"; id: string; ok: true; result?: unknown }
   | { type: "ack"; id: string; ok: false; error: string; code?: ErrorCode };
 

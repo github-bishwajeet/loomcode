@@ -3,12 +3,14 @@
 //   stage/
 //     main.cjs, preload.cjs        Electron main process
 //     server/index.mjs             Rig server + Agent SDK, bundled into one file
+//     server/node_modules/node-pty the terminal's native PTY (prebuilt, this platform only)
 //     web/                         built UI
 //     runtime.json                 the Claude binary to download on first launch (not shipped:
 //                                  it's half the app's size; see apps/desktop/src/runtime.ts)
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -80,8 +82,23 @@ await build({
   banner: {
     js: 'import { createRequire as __rigRequire } from "node:module"; const require = __rigRequire(import.meta.url);',
   },
+  // Native: loaded from server/node_modules (copied below), not bundled.
+  external: ["node-pty"],
   logLevel: "warning",
 });
+
+// The terminal's PTY. Only what this platform needs: the JS, and its N-API prebuild (works in
+// Electron without rebuilding) plus spawn-helper, which must stay executable.
+{
+  const src = realpathSync(join(serverDir, "node_modules/node-pty"));
+  const dest = join(stage, "server/node_modules/node-pty");
+  mkdirSync(dest, { recursive: true });
+  cpSync(join(src, "package.json"), join(dest, "package.json"));
+  cpSync(join(src, "lib"), join(dest, "lib"), { recursive: true });
+  const prebuild = `prebuilds/${platform}-${arch}`;
+  cpSync(join(src, prebuild), join(dest, prebuild), { recursive: true });
+  if (platform !== "win32") chmodSync(join(dest, prebuild, "spawn-helper"), 0o755);
+}
 
 step("Bundling Electron main + preload");
 run("node", ["scripts/build.mjs", stage], desktopDir);

@@ -36,6 +36,20 @@ export async function connect() {
   };
 }
 
+type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>;
+const terminalListeners = new Map<string, Set<(msg: TerminalMessage) => void>>();
+
+/** Output and exit of one terminal. Returns the unsubscribe function. */
+export function onTerminal(id: string, fn: (msg: TerminalMessage) => void) {
+  const set = terminalListeners.get(id) ?? new Set();
+  set.add(fn);
+  terminalListeners.set(id, set);
+  return () => {
+    set.delete(fn);
+    if (!set.size) terminalListeners.delete(id);
+  };
+}
+
 /**
  * Deltas arrive many times per frame. They're queued and applied once per frame, so a long reply
  * re-renders at most 60 times a second instead of once per token.
@@ -221,6 +235,10 @@ function onMessage(msg: ServerMessage) {
       return;
     case "delta":
       queueDelta(msg.threadId, msg.text, msg.reasoning === true);
+      return;
+    case "terminal.output":
+    case "terminal.exit":
+      for (const fn of terminalListeners.get(msg.id) ?? []) fn(msg);
       return;
     case "ack": {
       const p = pending.get(msg.id);
