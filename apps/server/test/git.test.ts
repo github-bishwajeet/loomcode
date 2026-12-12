@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -245,5 +245,169 @@ describe("git commands via the orchestrator", () => {
     await expect(orch.handle({ type: "git.diff", projectId: p.id, path: "a.txt" })).rejects.toThrow(
       /no changes/,
     );
+  });
+});
+
+describe("worktree per thread", () => {
+  async function setupWt() {
+    const dir = repo();
+    const data = mkdtempSync(join(tmpdir(), "loom-wt-data-"));
+    const store = new Store(join(data, "t.db"));
+    const orch = new Orchestrator(
+      store,
+      new ProviderRegistry({ claude: fakeProvider }, []),
+      () => {},
+      {
+        worktreeRoot: join(data, "worktrees"),
+      },
+    );
+    const p = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
+    const newThread = async () =>
+      (await orch.handle({ type: "thread.create", projectId: p.id })) as { id: string };
+    const enable = async (id: string) =>
+      (await orch.handle({ type: "thread.setWorktree", threadId: id, enabled: true })) as {
+        worktree: { path: string; branch: string; baseBranch: string | null };
+      };
+    const idle = async (id: string) => {
+      for (let i = 0; i < 300 && orch.isRunning(id); i++)
+        await new Promise((r) => setTimeout(r, 10));
+    };
+    return { dir, data, store, orch, projectId: p.id, newThread, enable, idle };
+  }
+  const exists = (p: string) => {
+    try {
+      return !!statSync(p);
+    } catch {
+      return false;
+    }
+  };
+
+  it("creates an isolated checkout on its own branch, and the agent runs inside it", async () => {
+    const c = await setupWt();
+    const t = await c.newThread();
+    const { worktree } = await c.enable(t.id);
+    expect(worktree).toMatchObject({
+      branch: expect.stringMatching(/^loom\//),
+      baseBranch: "main",
+    });
+    expect(exists(join(worktree.path, "a.txt"))).toBe(true);
+    await c.orch.handle({ type: "turn.send", threadId: t.id, text: "use a tool" });
+    let req: { input: { file_path: string } } | undefined;
+    for (let i = 0; i < 200 && !req; i++) {
+      req = c.store.eventsAfter(t.id, 0).find((e) => e.type === "approval.requested") as typeof req;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(req?.input.file_path.startsWith(worktree.path)).toBe(true);
+    await c.orch.shutdown();
+  });
+
+  it("keeps changes and commits separate from the project folder", async () => {
+    const c = await setupWt();
+    const t = await c.newThread();
+    const { worktree } = await c.enable(t.id);
+    writeFileSync(join(worktree.path, "a.txt"), "changed in worktree\n");
+    const inWt = (await c.orch.handle({
+      type: "git.status",
+      projectId: c.projectId,
+      threadId: t.id,
+    })) as { files: unknown[] };
+    const inProject = (await c.orch.handle({ type: "git.status", projectId: c.projectId })) as {
+      files: unknown[];
+    };
+    expect(inWt.files).toHaveLength(1);
+    expect(inProject.files).toHaveLength(0);
+    await c.orch.handle({
+      type: "git.commit",
+      projectId: c.projectId,
+      threadId: t.id,
+      message: "wt work",
+      paths: [],
+    });
+    expect(sh(c.dir, "log", "--format=%s", "-1", worktree.branch).trim()).toBe("wt work");
+    expect(sh(c.dir, "log", "--format=%s", "-1", "main").trim()).toBe("init");
+  });
+
+  it("deleting a thread removes a clean worktree but keeps a dirty one, and always keeps the branch", async () => {
+    const c = await setupWt();
+    const clean = await c.newThread();
+    const a = (await c.enable(clean.id)).worktree;
+    expect(await c.orch.handle({ type: "thread.delete", threadId: clean.id })).toEqual({
+      note: null,
+    });
+    expect(exists(a.path)).toBe(false);
+    expect(sh(c.dir, "branch", "--list", a.branch).trim()).toContain(a.branch);
+
+    const dirty = await c.newThread();
+    const b = (await c.enable(dirty.id)).worktree;
+    writeFileSync(join(b.path, "wip.txt"), "unsaved\n");
+    const r = (await c.orch.handle({ type: "thread.delete", threadId: dirty.id })) as {
+      note: string;
+    };
+    expect(r.note).toMatch(/Kept the worktree .* 1 uncommitted change/);
+    expect(exists(join(b.path, "wip.txt"))).toBe(true);
+  });
+
+  it("recreates a missing worktree folder from its branch, with a notice", async () => {
+    const c = await setupWt();
+    const t = await c.newThread();
+    const { worktree } = await c.enable(t.id);
+    writeFileSync(join(worktree.path, "a.txt"), "committed in wt\n");
+    await c.orch.handle({
+      type: "git.commit",
+      projectId: c.projectId,
+      threadId: t.id,
+      message: "save",
+      paths: [],
+    });
+    rmSync(worktree.path, { recursive: true, force: true });
+    await c.orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
+    await c.idle(t.id);
+    const evs = c.store.eventsAfter(t.id, 0);
+    expect(evs.find((e) => e.type === "notice")).toMatchObject({
+      text: expect.stringMatching(/recreated it from branch/),
+    });
+    expect(evs.at(-1)).toMatchObject({ outcome: "success" });
+    expect(readFileSync(join(worktree.path, "a.txt"), "utf8")).toBe("committed in wt\n");
+  });
+
+  it("fails the turn clearly when the worktree branch is gone too", async () => {
+    const c = await setupWt();
+    const t = await c.newThread();
+    const { worktree } = await c.enable(t.id);
+    rmSync(worktree.path, { recursive: true, force: true });
+    sh(c.dir, "worktree", "prune");
+    sh(c.dir, "branch", "-D", worktree.branch);
+    await c.orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
+    await c.idle(t.id);
+    expect(c.store.eventsAfter(t.id, 0).at(-1)).toMatchObject({
+      outcome: "error",
+      message: expect.stringMatching(/no longer exists/),
+    });
+  });
+
+  it("only changes before the first message, and needs a repo with a commit", async () => {
+    const c = await setupWt();
+    const t = await c.newThread();
+    const { worktree } = await c.enable(t.id);
+    expect(
+      await c.orch.handle({ type: "thread.setWorktree", threadId: t.id, enabled: false }),
+    ).toMatchObject({ worktree: null });
+    expect(exists(worktree.path)).toBe(false);
+    await c.orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
+    await c.idle(t.id);
+    await expect(c.enable(t.id)).rejects.toThrow(/before its first message/);
+
+    const noRepo = mkdtempSync(join(tmpdir(), "loom-plain-"));
+    const fresh = repo(false);
+    for (const [path, msg] of [
+      [noRepo, /need a Git repository/],
+      [fresh, /at least one commit/],
+    ] as const) {
+      const p = (await c.orch.handle({ type: "project.add", path })) as { id: string };
+      const th = (await c.orch.handle({ type: "thread.create", projectId: p.id })) as {
+        id: string;
+      };
+      await expect(c.enable(th.id)).rejects.toThrow(msg);
+    }
   });
 });

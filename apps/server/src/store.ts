@@ -42,6 +42,10 @@ const MIGRATIONS: string[] = [
   `,
   // v2: multi-provider (provider column already existed; every old thread is Claude)
   `ALTER TABLE threads ADD COLUMN model TEXT;`,
+  // v3: optional worktree per thread
+  `ALTER TABLE threads ADD COLUMN worktree_path TEXT;
+   ALTER TABLE threads ADD COLUMN worktree_branch TEXT;
+   ALTER TABLE threads ADD COLUMN worktree_base TEXT;`,
 ];
 
 type ThreadRow = {
@@ -50,6 +54,9 @@ type ThreadRow = {
   title: string;
   provider: string;
   model: string | null;
+  worktree_path: string | null;
+  worktree_branch: string | null;
+  worktree_base: string | null;
   session_id: string | null;
   mode: string;
   status: string;
@@ -64,6 +71,10 @@ const toThread = (r: ThreadRow): Thread => ({
   title: r.title,
   provider: r.provider as ProviderId,
   model: r.model,
+  worktree:
+    r.worktree_path && r.worktree_branch
+      ? { path: r.worktree_path, branch: r.worktree_branch, baseBranch: r.worktree_base }
+      : null,
   sessionId: r.session_id,
   mode: r.mode as ApprovalMode,
   status: r.status as ThreadStatus,
@@ -199,6 +210,15 @@ export class Store {
     this.db
       .prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`)
       .run(...(values as (string | number | null)[]));
+    return this.getThread(id) as Thread;
+  }
+
+  setWorktree(id: string, wt: Thread["worktree"]): Thread {
+    this.db
+      .prepare(
+        "UPDATE threads SET worktree_path = ?, worktree_branch = ?, worktree_base = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(wt?.path ?? null, wt?.branch ?? null, wt?.baseBranch ?? null, Date.now(), id);
     return this.getThread(id) as Thread;
   }
 

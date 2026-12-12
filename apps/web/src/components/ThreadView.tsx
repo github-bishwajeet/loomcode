@@ -71,10 +71,13 @@ export function ThreadView({ thread }: { thread: Thread }) {
     () => localStorage.getItem("loom.changes") === "1",
   );
   const [changeCount, setChangeCount] = useState<number | null>(null);
-  const projectBusy = useLoom((s) =>
-    Object.values(s.threads).some(
-      (t) => t.projectId === thread.projectId && t.status === "running",
-    ),
+  // Commits wait for agents working in the same folder (this worktree, or the shared project folder).
+  const folderBusy = useLoom((s) =>
+    thread.worktree
+      ? thread.status === "running"
+      : Object.values(s.threads).some(
+          (t) => t.projectId === thread.projectId && !t.worktree && t.status === "running",
+        ),
   );
   const toggleChanges = () =>
     setShowChanges((v) => {
@@ -85,11 +88,18 @@ export function ThreadView({ thread }: { thread: Thread }) {
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="titlebar flex items-center gap-3 border-b border-neutral-800 px-5 py-2.5">
-          <div className="min-w-0 flex-1">
+        {/* Controls wrap onto a second line when the window (or Changes panel) leaves too little room. */}
+        <header className="titlebar flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-b border-neutral-800 px-5 py-2.5">
+          <div className="min-w-48 flex-1 basis-48">
             <div className="truncate font-medium text-neutral-100">{thread.title}</div>
-            <div className="truncate font-mono text-xs text-neutral-500">{cwd}</div>
+            <div
+              className="truncate font-mono text-xs text-neutral-500"
+              title={thread.worktree?.path ?? cwd}
+            >
+              {thread.worktree?.path ?? cwd}
+            </div>
           </div>
+          <WorktreeToggle thread={thread} />
           <AgentPicker thread={thread} />
           <ModeToggle thread={thread} agent={agent} />
           <button
@@ -148,8 +158,10 @@ export function ThreadView({ thread }: { thread: Thread }) {
       </div>
       {showChanges && (
         <ChangesPanel
+          key={thread.worktree?.path ?? thread.projectId}
           projectId={thread.projectId}
-          agentRunning={projectBusy}
+          threadId={thread.worktree ? thread.id : undefined}
+          agentRunning={folderBusy}
           onClose={toggleChanges}
           onCount={setChangeCount}
         />
@@ -311,6 +323,46 @@ function ApprovalCard({
         ))}
       </div>
     </div>
+  );
+}
+
+/** Opt-in isolated Git worktree, only before the first message; afterwards shows the branch. */
+function WorktreeToggle({ thread }: { thread: Thread }) {
+  const [busy, setBusy] = useState(false);
+  const canChange = thread.lastSeq === 0 && thread.status !== "running";
+  const toggle = async (enabled: boolean) => {
+    setBusy(true);
+    await run({ type: "thread.setWorktree", threadId: thread.id, enabled });
+    setBusy(false);
+  };
+  if (thread.worktree)
+    return (
+      <button
+        type="button"
+        disabled={!canChange || busy}
+        onClick={() => void toggle(false)}
+        title={`Works in its own checkout: ${thread.worktree.path}${thread.worktree.baseBranch ? ` (from ${thread.worktree.baseBranch})` : ""}${canChange ? ". Click to work in the project folder instead." : ""}`}
+        className="flex max-w-52 items-center gap-1.5 rounded-md border border-violet-800/70 bg-violet-950/40 px-2 py-1 font-mono text-xs text-violet-200 enabled:hover:bg-violet-900/40"
+      >
+        {busy ? (
+          <Loader2 size={12} className="shrink-0 animate-spin" />
+        ) : (
+          <GitBranch size={12} className="shrink-0" />
+        )}
+        <span className="truncate">{thread.worktree.branch}</span>
+      </button>
+    );
+  if (!canChange) return null;
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => void toggle(true)}
+      title="Give this thread its own Git worktree and branch, so its changes don't touch your project folder or other threads"
+      className="flex items-center gap-1.5 rounded-md border border-dashed border-neutral-700 px-2.5 py-1 text-xs text-neutral-400 hover:border-neutral-500 hover:text-neutral-200 disabled:opacity-50"
+    >
+      {busy ? <Loader2 size={13} className="animate-spin" /> : <GitBranch size={13} />} Worktree
+    </button>
   );
 }
 

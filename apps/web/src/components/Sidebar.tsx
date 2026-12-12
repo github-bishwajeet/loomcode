@@ -1,8 +1,8 @@
-import { Bot, FolderPlus, Plus, Trash2, X } from "lucide-react";
+import { Bot, FolderPlus, GitBranch, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { run } from "../lib/connection";
 import { createThread, PROVIDER_BADGE } from "../lib/providers";
-import { selectThread, set, useLoom } from "../store";
+import { selectThread, set, showToast, useLoom } from "../store";
 import { AddProject } from "./AddProject";
 
 export function Sidebar() {
@@ -92,6 +92,14 @@ export function Sidebar() {
                       className={`size-1.5 shrink-0 rounded-full ${t.status === "running" ? "animate-pulse bg-emerald-400" : "bg-transparent"}`}
                     />
                     <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                    {t.worktree && (
+                      <span
+                        title={`Worktree: ${t.worktree.branch}`}
+                        className="shrink-0 text-violet-300/80"
+                      >
+                        <GitBranch size={11} />
+                      </span>
+                    )}
                     <span
                       title={providers.find((p) => p.id === t.provider)?.name ?? t.provider}
                       className={`shrink-0 rounded px-1 py-px font-mono text-[9px] leading-tight ${PROVIDER_BADGE[t.provider].className}`}
@@ -102,10 +110,17 @@ export function Sidebar() {
                   <button
                     type="button"
                     title="Delete thread"
-                    onClick={() =>
-                      confirm(`Delete "${t.title}"?`) &&
-                      run({ type: "thread.delete", threadId: t.id })
-                    }
+                    onClick={async () => {
+                      const extra = t.worktree
+                        ? " Its worktree folder is removed if it has no uncommitted changes; the branch is kept."
+                        : "";
+                      if (!confirm(`Delete "${t.title}"?${extra}`)) return;
+                      const r = await run<{ note: string | null }>({
+                        type: "thread.delete",
+                        threadId: t.id,
+                      });
+                      if (r?.note) showToast(r.note, "info");
+                    }}
                     className="mr-1 rounded p-1 text-neutral-500 opacity-0 group-hover:opacity-100 hover:text-red-400"
                   >
                     <Trash2 size={13} />

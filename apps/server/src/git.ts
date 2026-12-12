@@ -244,3 +244,76 @@ export async function gitCommit(
   const summary = (await gitOk(cwd, ["log", "-1", "--format=%s"])).trim();
   return { sha, summary };
 }
+
+// ---------- Worktrees (one isolated checkout per thread) ----------
+
+export type Worktree = { path: string; branch: string; baseBranch: string | null };
+
+/** Makes a branch-safe slug from free text. */
+export function slugify(text: string, max = 32): string {
+  const s = text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, max)
+    .replace(/-+$/, "");
+  return s || "thread";
+}
+
+/**
+ * Creates `<root>/<name>` as a new worktree on a new branch `loom/<name>`, starting at HEAD.
+ * Requires a repository with at least one commit.
+ */
+export async function createWorktree(repo: string, root: string, name: string): Promise<Worktree> {
+  const status = await gitStatus(repo);
+  if (!status.isRepo)
+    throw new GitError("Worktrees need a Git repository. Run `git init` in the project first.");
+  if (!status.hasCommits)
+    throw new GitError(
+      "Worktrees need at least one commit in the project. Commit once, then try again.",
+    );
+  const branch = `loom/${name}`;
+  const path = join(root, name);
+  const exists = await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+  if (exists.code === 0) throw new GitError(`A branch named ${branch} already exists`);
+  await gitOk(repo, ["worktree", "add", "-b", branch, path, "HEAD"], 120_000);
+  return { path, branch, baseBranch: status.branch };
+}
+
+/** Recreates a missing worktree folder from its branch (e.g. after the user deleted it). */
+export async function ensureWorktree(repo: string, wt: Worktree): Promise<"ok" | "restored"> {
+  try {
+    if (statSync(wt.path).isDirectory()) {
+      const inside = await git(wt.path, ["rev-parse", "--is-inside-work-tree"]);
+      if (inside.code === 0) return "ok";
+    }
+  } catch {}
+  await git(repo, ["worktree", "prune"]);
+  const branch = await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${wt.branch}`]);
+  if (branch.code !== 0)
+    throw new GitError(
+      `This thread's worktree branch ${wt.branch} no longer exists, so its files can't be restored. Start a new thread.`,
+    );
+  await gitOk(repo, ["worktree", "add", wt.path, wt.branch], 120_000);
+  return "restored";
+}
+
+/**
+ * Removes the worktree folder if it has no uncommitted changes. The branch is always kept.
+ * Returns why it was kept, or null when removed (or already gone).
+ */
+export async function removeWorktree(repo: string, wt: Worktree): Promise<string | null> {
+  try {
+    statSync(wt.path);
+  } catch {
+    await git(repo, ["worktree", "prune"]);
+    return null;
+  }
+  const status = await gitStatus(wt.path).catch(() => null);
+  if (status?.isRepo && status.files.length)
+    return `Kept the worktree at ${wt.path} because it has ${status.files.length} uncommitted change${status.files.length === 1 ? "" : "s"}. Branch ${wt.branch} is kept too.`;
+  const r = await git(repo, ["worktree", "remove", wt.path], 60_000);
+  if (r.code !== 0) return `Couldn't remove the worktree at ${wt.path}: ${r.stderr.trim()}`;
+  return null;
+}

@@ -399,6 +399,7 @@ describe("database migration", () => {
       title: "Old thread",
       provider: "claude",
       model: null,
+      worktree: null,
       sessionId: "sess-1",
     });
     store.close();

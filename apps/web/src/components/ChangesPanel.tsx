@@ -26,11 +26,14 @@ const KIND: Record<GitFile["kind"], { letter: string; className: string; label: 
 /** Working-tree changes of a project, with per-file diffs and commit. Never pushes. */
 export function ChangesPanel({
   projectId,
+  threadId,
   agentRunning,
   onClose,
   onCount,
 }: {
   projectId: string;
+  /** Set for threads with their own worktree: Git commands run there. */
+  threadId?: string;
   agentRunning: boolean;
   onClose: () => void;
   onCount?: (n: number) => void;
@@ -50,7 +53,7 @@ export function ChangesPanel({
     const mine = ++seq.current;
     setLoading(true);
     try {
-      const s = await request<GitStatus>({ type: "git.status", projectId });
+      const s = await request<GitStatus>({ type: "git.status", projectId, threadId });
       if (mine !== seq.current) return; // a newer refresh won
       setStatus(s);
       setVersion((v) => v + 1);
@@ -64,7 +67,7 @@ export function ChangesPanel({
     } finally {
       if (mine === seq.current) setLoading(false);
     }
-  }, [projectId, onCount]);
+  }, [projectId, threadId, onCount]);
 
   // Refresh on open, whenever the agent finishes, and when the window regains focus.
   useEffect(() => {
@@ -88,7 +91,13 @@ export function ChangesPanel({
     try {
       // Empty list = everything; send explicit paths when the user unchecked some.
       const paths = chosen.length === files.length ? [] : chosen.map((f) => f.path);
-      const r = await request<GitCommitResult>({ type: "git.commit", projectId, message, paths });
+      const r = await request<GitCommitResult>({
+        type: "git.commit",
+        projectId,
+        threadId,
+        message,
+        paths,
+      });
       setMessage("");
       showToast(`Committed ${r.sha}: ${r.summary}`, "info");
     } catch (e) {
@@ -172,6 +181,7 @@ export function ChangesPanel({
               <FileRow
                 key={f.path}
                 projectId={projectId}
+                threadId={threadId}
                 file={f}
                 version={version}
                 checked={!excluded.has(f.path)}
@@ -216,8 +226,11 @@ export function ChangesPanel({
             ) : (
               <GitCommitHorizontal size={14} />
             )}
-            Commit {chosen.length === files.length ? "all" : chosen.length}{" "}
-            {chosen.length === 1 ? "file" : "files"}
+            {chosen.length === 1
+              ? "Commit 1 file"
+              : chosen.length === files.length
+                ? `Commit all ${chosen.length} files`
+                : `Commit ${chosen.length} files`}
           </button>
           <p className="text-center text-[11px] text-neutral-600">
             Commits locally. Loom never pushes.
@@ -230,6 +243,7 @@ export function ChangesPanel({
 
 function FileRow(props: {
   projectId: string;
+  threadId?: string;
   file: GitFile;
   version: number;
   checked: boolean;
@@ -237,7 +251,7 @@ function FileRow(props: {
   onToggle: () => void;
   onOpen: () => void;
 }) {
-  const { projectId, file, version, checked, open, onToggle, onOpen } = props;
+  const { projectId, threadId, file, version, checked, open, onToggle, onOpen } = props;
   const [diff, setDiff] = useState<GitDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const k = KIND[file.kind];
@@ -248,13 +262,13 @@ function FileRow(props: {
     let cancelled = false;
     setDiff(null);
     setError(null);
-    request<GitDiff>({ type: "git.diff", projectId, path: file.path })
+    request<GitDiff>({ type: "git.diff", projectId, threadId, path: file.path })
       .then((d) => !cancelled && setDiff(d))
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => {
       cancelled = true;
     };
-  }, [open, projectId, file.path, version]);
+  }, [open, projectId, threadId, file.path, version]);
 
   const slash = file.path.lastIndexOf("/");
   return (

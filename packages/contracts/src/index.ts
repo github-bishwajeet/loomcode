@@ -101,6 +101,10 @@ export const Thread = z.object({
   provider: ProviderId,
   /** null = the provider's default model. */
   model: z.string().nullable(),
+  /** Isolated Git worktree the agent works in, or null to work in the project folder. */
+  worktree: z
+    .object({ path: z.string(), branch: z.string(), baseBranch: z.string().nullable() })
+    .nullable(),
   sessionId: z.string().nullable(),
   mode: ApprovalMode,
   status: ThreadStatus,
@@ -175,6 +179,8 @@ export const Command = z.discriminatedUnion("type", [
     provider: ProviderId.optional(),
     model: z.string().nullable().optional(),
   }),
+  /** Turns the thread's own worktree on or off. Only before the first message. */
+  z.object({ type: z.literal("thread.setWorktree"), threadId: z.string(), enabled: z.boolean() }),
   /** Only allowed before the thread's first message (sessions aren't portable between agents). */
   z.object({ type: z.literal("thread.setProvider"), threadId: z.string(), provider: ProviderId }),
   z.object({
@@ -182,12 +188,23 @@ export const Command = z.discriminatedUnion("type", [
     threadId: z.string(),
     model: z.string().nullable(),
   }),
-  z.object({ type: z.literal("git.status"), projectId: z.string() }),
-  z.object({ type: z.literal("git.diff"), projectId: z.string(), path: z.string().min(1) }),
+  // Git commands run in the thread's worktree when `threadId` has one, else in the project folder.
+  z.object({
+    type: z.literal("git.status"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("git.diff"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    path: z.string().min(1),
+  }),
   /** Commits the listed changed files, or every change when `paths` is empty. Never pushes. */
   z.object({
     type: z.literal("git.commit"),
     projectId: z.string(),
+    threadId: z.string().optional(),
     message: z.string().min(1).max(10_000),
     paths: z.array(z.string().min(1)).max(5_000),
   }),

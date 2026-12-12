@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   type ApprovalOption,
   type Command,
@@ -10,7 +10,17 @@ import {
   type ServerMessage,
   type Thread,
 } from "@loomcode/contracts";
-import { GitError, gitCommit, gitDiff, gitStatus } from "./git.js";
+import { dataDir } from "./config.js";
+import {
+  createWorktree,
+  ensureWorktree,
+  GitError,
+  gitCommit,
+  gitDiff,
+  gitStatus,
+  removeWorktree,
+  slugify,
+} from "./git.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type { ApprovalAnswer, ApprovalDecision, ApprovalRequest } from "./providers/types.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
@@ -33,6 +43,8 @@ export type OrchestratorOptions = {
   idleTimeoutMs?: number;
   /** Most turns that may run at once across all threads. */
   maxRunning?: number;
+  /** Where per-thread worktrees are created. */
+  worktreeRoot?: string;
 };
 
 const envNumber = (name: string, fallback: number) => {
@@ -46,6 +58,7 @@ export class Orchestrator {
   private running = new Map<string, RunningTurn>();
   private idleTimeoutMs: number;
   private maxRunning: number;
+  private worktreeRoot: string;
 
   constructor(
     private store: Store,
@@ -55,6 +68,7 @@ export class Orchestrator {
   ) {
     this.idleTimeoutMs = opts.idleTimeoutMs ?? envNumber("LOOM_AGENT_IDLE_TIMEOUT_MS", 30 * 60_000);
     this.maxRunning = opts.maxRunning ?? envNumber("LOOM_MAX_RUNNING_TURNS", 8);
+    this.worktreeRoot = opts.worktreeRoot ?? join(dataDir(), "worktrees");
   }
 
   /** Repairs state left behind by a crash or restart. Call once on boot. */
@@ -111,20 +125,28 @@ export class Orchestrator {
         return this.emitThread(this.store.updateThread(cmd.threadId, { model }));
       }
       case "git.status":
-        return this.withGit(() => gitStatus(this.requireProject(cmd.projectId).path));
+        return this.withGit(() => gitStatus(this.gitCwd(cmd.projectId, cmd.threadId)));
       case "git.diff":
-        return this.withGit(() => gitDiff(this.requireProject(cmd.projectId).path, cmd.path));
+        return this.withGit(() => gitDiff(this.gitCwd(cmd.projectId, cmd.threadId), cmd.path));
       case "git.commit": {
-        const project = this.requireProject(cmd.projectId);
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
+        // Only agents working in the same folder can conflict with this commit.
         const busy = this.store
           .listThreads()
-          .some((t) => t.projectId === project.id && this.running.has(t.id));
+          .some(
+            (t) =>
+              t.projectId === cmd.projectId &&
+              this.running.has(t.id) &&
+              (t.worktree?.path ?? this.requireProject(t.projectId).path) === cwd,
+          );
         if (busy)
           throw new UserError(
-            "An agent is working in this project. Wait for it to finish before committing.",
+            "An agent is working in this folder. Wait for it to finish before committing.",
           );
-        return this.withGit(() => gitCommit(project.path, cmd.message, cmd.paths));
+        return this.withGit(() => gitCommit(cwd, cmd.message, cmd.paths));
       }
+      case "thread.setWorktree":
+        return this.setWorktree(cmd.threadId, cmd.enabled);
       case "providers.list": {
         if (!cmd.refresh && this.providers.list().length) return this.providers.list();
         const providers = await this.providers.refresh();
@@ -191,14 +213,52 @@ export class Orchestrator {
     return project;
   }
 
-  private async deleteThread(threadId: string) {
+  /** Returns a note when the thread's worktree had to be kept (uncommitted changes). */
+  private async deleteThread(threadId: string): Promise<{ note: string | null }> {
     const run = this.running.get(threadId);
     if (run) {
       run.abort.abort();
       await run.done;
     }
+    const thread = this.store.getThread(threadId);
+    const project = thread && this.store.getProject(thread.projectId);
     this.store.deleteThread(threadId);
     this.broadcast({ type: "thread.removed", threadId });
+    let note: string | null = null;
+    if (thread?.worktree && project)
+      note = await removeWorktree(project.path, thread.worktree).catch(
+        (e: Error) => `Couldn't remove the worktree at ${thread.worktree?.path}: ${e.message}`,
+      );
+    return { note };
+  }
+
+  /** Folder that Git commands for this project (and optional thread) should run in. */
+  private gitCwd(projectId: string, threadId?: string) {
+    const project = this.requireProject(projectId);
+    if (!threadId) return project.path;
+    const t = this.requireThread(threadId);
+    if (t.projectId !== projectId) throw new UserError("Thread is not in this project");
+    return t.worktree?.path ?? project.path;
+  }
+
+  private async setWorktree(threadId: string, enabled: boolean) {
+    const thread = this.requireThread(threadId);
+    const project = this.requireProject(thread.projectId);
+    if (enabled === !!thread.worktree) return thread;
+    if (thread.lastSeq > 0 || this.running.has(threadId))
+      throw new UserError(
+        "A thread's worktree can only be changed before its first message. Start a new thread instead.",
+      );
+    if (enabled) {
+      const name = `${slugify(project.name, 24)}-${threadId.slice(0, 8)}`;
+      const wt = await this.withGit(() => createWorktree(project.path, this.worktreeRoot, name));
+      return this.emitThread(this.store.setWorktree(threadId, wt));
+    }
+    const kept = await this.withGit(() =>
+      removeWorktree(project.path, thread.worktree as NonNullable<Thread["worktree"]>),
+    );
+    if (kept) throw new UserError(kept);
+    return this.emitThread(this.store.setWorktree(threadId, null));
   }
 
   private requireProject(id: string) {
@@ -273,7 +333,14 @@ export class Orchestrator {
       stalled: false,
     };
     this.running.set(threadId, turn);
-    turn.done = this.runTurn(adapter, threadId, project.path, text, thread, turn);
+    turn.done = this.runTurn(
+      adapter,
+      threadId,
+      thread.worktree?.path ?? project.path,
+      text,
+      thread,
+      turn,
+    );
   }
 
   private async runTurn(
@@ -350,6 +417,18 @@ export class Orchestrator {
     };
 
     try {
+      if (thread.worktree) {
+        const project = this.requireProject(thread.projectId);
+        const state = await this.withGit(() =>
+          ensureWorktree(project.path, thread.worktree as NonNullable<Thread["worktree"]>),
+        );
+        if (state === "restored")
+          this.append(threadId, {
+            type: "notice",
+            level: "warning",
+            text: `The worktree folder was missing, so Loom recreated it from branch ${thread.worktree.branch}. Committed work is there; uncommitted changes from before are not.`,
+          });
+      }
       for await (const out of adapter.runTurn({
         cwd,
         prompt,

@@ -113,7 +113,7 @@ settings (key, value JSON)
 - [x] Multiple threads running concurrently
 - [x] Permission/approval flow (allow/deny tool use, per-thread modes)
 - [x] Git integration: branch status, diff of working tree, commit from UI (section 13)
-- [ ] Git worktree per thread (optional toggle)
+- [x] Git worktree per thread (optional toggle, section 14)
 - [ ] Model + settings selection (done in 12), thread rename/archive/search
 - [ ] Markdown + code highlighting, long-transcript virtualization
 - [ ] Error handling: agent crash, auth missing, process cleanup
@@ -200,7 +200,7 @@ env vars (`ANTHROPIC_API_KEY`, AWS/Bedrock) from the server, so `envMode` is now
 
 ## 11. Immediate next step
 
-Next: continue **Phase 2**: worktree per thread, thread rename/archive/search in the UI, code highlighting, and long-transcript virtualization. Real signed-in smoke tests for Codex, Gemini CLI and Cursor are still owed.
+Next: continue **Phase 2**: thread rename/archive/search in the UI, code highlighting, and long-transcript virtualization. Real signed-in smoke tests for Codex, Gemini CLI and Cursor are still owed.
 
 ## 12. Multi-provider plan (Claude, Codex, Gemini, OpenCode, Cursor)
 
@@ -510,3 +510,24 @@ All five agents now run through Loom. Real signed-in runs are still owed for Cod
   It refreshes when it opens, when the agent finishes, and when the window gets focus. Open diffs reload on every refresh.
 - Found during end-to-end testing and fixed: the server acked invalid commands with id "unknown", which left the client waiting forever. Acks now always carry the request id, and errors name the invalid field. `test/http.test.ts` covers the real WebSocket server (invalid commands, snapshot, origin check).
 - Tests: 126, plus 3 skipped. Git cases run against real temporary repos, isolated from the user's Git config.
+
+## 14. Worktree per thread (2026-12-12)
+
+- Opt-in per thread, before the first message: `thread.setWorktree`.
+  - Loom runs `git worktree add -b loom/<project>-<id> ~/.loomcode/worktrees/<project>-<id> HEAD`. The folder sits outside the project, so other agents and tools don't see it nested.
+  - It needs a repo with at least one commit, and gives a clear message otherwise.
+  - DB migration v3 adds `threads.worktree_path`, `worktree_branch` and `worktree_base`.
+- Agent turns run with the worktree as `cwd`.
+- Git commands (`git.status`, `git.diff` and `git.commit` with `threadId`) run in the thread's folder. A commit is only blocked by agents working in that same folder, so parallel worktree threads don't block each other.
+- If the worktree folder was deleted, it's recreated from the branch before the next turn, with a notice. If the branch is gone too, the turn fails with a clear explanation.
+- Deleting a thread:
+  - removes a clean worktree folder;
+  - keeps a dirty one and tells the user why;
+  - **never deletes the branch**, so committed work is safe.
+- UI:
+  - a "Worktree" toggle on new threads; once on, a branch chip (click it to undo, before the first message);
+  - a branch icon in the sidebar and the worktree path in the header;
+  - the Changes panel follows the thread's folder;
+  - the header wraps when space is tight.
+- Tests: 6 new worktree cases against real repos (isolation, commits on the branch only, delete clean or dirty, restore, missing branch, preconditions). Total 135, plus 3 skipped.
+- Not done yet: merging a worktree branch back from the UI. For now, merge `loom/…` with Git.
