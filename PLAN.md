@@ -425,6 +425,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - Tests: 41.
 
 **Step C done, except a real signed-in smoke test (2026-12-12).**
+
 - `providers/codex.ts`: one shared `codex app-server` (started lazily, restarted after a crash), with turns routed by Codex thread id.
 - Sessions: `thread/start` and `thread/resume`. A resume that fails (e.g. after the app-server lost its state) starts a new thread and shows a notice.
 - Modes:
@@ -446,3 +447,24 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
   - doctor shows "Not signed in → codex login";
   - thread creation is refused with that fix.
 - **Still to do:** one real signed-in Codex turn (needs `codex login`).
+
+**Step D done (2026-12-12).**
+- `providers/acp.ts`: a generic ACP v1 client with one shared process per agent and sessions routed by id.
+- Gemini CLI (`gemini --acp`) and OpenCode (`opencode acp`) are config entries on top of it.
+- Sessions:
+  - `session/resume` when the agent supports it, otherwise `session/load` with the history replay suppressed;
+  - a failure starts a new session with a notice.
+- Model: chosen through `session/set_config_option` (config id `model`), with `session/set_model` as a fallback. A rejected model leaves a notice and the default is used.
+- Tool cards appear only once the input is known (agents send an empty `rawInput` first). They map to Bash, Edit or Write (from ACP diffs or raw input), Read, Grep and WebFetch.
+- Approvals use the agent's own options (Allow once / Always allow / Reject). A request arriving after Stop is answered `cancelled`.
+- Stop: `session/cancel`, with a 5 s fallback for agents that never answer.
+- OpenCode doesn't ask before edits by default. Loom sets `permission.edit/bash/webfetch = ask` through `OPENCODE_CONFIG_CONTENT`, merged with any inline config the user already has.
+- Sign-in:
+  - Gemini is signed in if an API key or Vertex env var is set, or OAuth credentials exist in `~/.gemini`. Its auth errors explain what to run;
+  - OpenCode works without an account using its free models, and `opencode models` feeds the model picker.
+- Tests: 97, including `test/fixtures/fake-acp.mjs` in the shared contract suite plus ACP-specific cases (replay suppression, model switching, crash recovery, an agent that ignores cancel, signed-out Gemini).
+- **Verified for real with OpenCode 1.19.6** (free `opencode/big-pickle` model, no account):
+  - read a file, asked before editing with OpenCode's own options, and applied the edit after approval;
+  - the follow-up message resumed the session with context;
+  - no processes were left behind.
+- Gemini was verified signed out: doctor shows "Not signed in → gemini".

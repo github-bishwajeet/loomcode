@@ -15,6 +15,7 @@ import {
   writeServerFile,
 } from "./lifecycle.js";
 import { Orchestrator } from "./orchestrator.js";
+import { geminiProvider, opencodeProvider } from "./providers/acp.js";
 import { claudeProvider } from "./providers/claude.js";
 import { codexProvider } from "./providers/codex.js";
 import { fakeProvider } from "./providers/fake.js";
@@ -58,7 +59,12 @@ const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
         { ...fakeProvider, name: `${p.name} (simulated)`, capabilities: p.capabilities },
       ]),
     )
-  : { claude: claudeProvider, codex: codexProvider };
+  : {
+      claude: claudeProvider,
+      codex: codexProvider,
+      gemini: geminiProvider,
+      opencode: opencodeProvider,
+    };
 const providers = new ProviderRegistry(adapters);
 const info: ServerInfo = {
   version: VERSION,

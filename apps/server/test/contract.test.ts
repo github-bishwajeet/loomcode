@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { ProviderId, ThreadEvent } from "@loomcode/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { Orchestrator } from "../src/orchestrator.js";
+import { createAcpProvider, opencodeSpec } from "../src/providers/acp.js";
 import { createCodexProvider } from "../src/providers/codex.js";
 import { fakeProvider } from "../src/providers/fake.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
@@ -37,6 +38,17 @@ const CASES: Case[] = [
         log: () => {},
       }),
     prompts: { reply: "hello", approval: "cmd", slow: "slow", fail: "fail" },
+  },
+  {
+    name: "acp (fake agent)",
+    id: "opencode",
+    make: () =>
+      createAcpProvider(opencodeSpec, {
+        command: () => process.execPath,
+        args: [fixture("fake-acp.mjs")],
+        log: () => {},
+      }),
+    prompts: { reply: "hello", approval: "tool", slow: "slow", fail: "fail" },
   },
 ];
 

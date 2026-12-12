@@ -1,4 +1,5 @@
 import { formatChecks, liveCheck, runChecks } from "./doctor.js";
+import { geminiProvider, opencodeProvider } from "./providers/acp.js";
 import { claudeProvider } from "./providers/claude.js";
 import { codexProvider } from "./providers/codex.js";
 import { ProviderRegistry } from "./providers/registry.js";
@@ -10,8 +11,10 @@ console.log(`\nLoom doctor\n\n${formatChecks(checks)}\n`);
 const providers = await new ProviderRegistry({
   claude: claudeProvider,
   codex: codexProvider,
+  gemini: geminiProvider,
+  opencode: opencodeProvider,
 }).refresh();
-await codexProvider.shutdown?.();
+await Promise.all([codexProvider, geminiProvider, opencodeProvider].map((p) => p.shutdown?.()));
 console.log("Agents\n");
 for (const p of providers) {
   const state = p.ready
