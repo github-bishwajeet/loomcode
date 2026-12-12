@@ -1,0 +1,249 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { gitCommit, gitDiff, gitStatus, parseStatus } from "../src/git.js";
+import { Orchestrator } from "../src/orchestrator.js";
+import { fakeProvider } from "../src/providers/fake.js";
+import { ProviderRegistry } from "../src/providers/registry.js";
+import { Store } from "../src/store.js";
+
+// Isolate from the developer's own Git config.
+const saved = { ...process.env };
+const home = mkdtempSync(join(tmpdir(), "loom-git-home-"));
+const globalConfig = join(home, "gitconfig");
+beforeAll(() => {
+  writeFileSync(
+    globalConfig,
+    "[user]\n\tname = Loom Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n",
+  );
+  process.env.GIT_CONFIG_GLOBAL = globalConfig;
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+});
+afterAll(() => {
+  process.env = saved;
+});
+
+const sh = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function repo(commit = true) {
+  const dir = mkdtempSync(join(tmpdir(), "loom-git-"));
+  sh(dir, "init", "-q");
+  if (commit) {
+    writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
+    writeFileSync(join(dir, "gone.txt"), "bye\n");
+    writeFileSync(join(dir, "old name.txt"), "rename me\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-qm", "init");
+  }
+  return dir;
+}
+
+describe("git status", () => {
+  it("reports non-repos without throwing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "loom-norepo-"));
+    expect(await gitStatus(dir)).toMatchObject({ isRepo: false, files: [] });
+  });
+
+  it("lists modified, deleted, renamed, untracked (in folders, with spaces) files", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "a.txt"), "one\nTWO\n");
+    rmSync(join(dir, "gone.txt"));
+    sh(dir, "mv", "old name.txt", "new name.txt");
+    mkdirSync(join(dir, "src/deep"), { recursive: true });
+    writeFileSync(join(dir, "src/deep/new file.ts"), "export {}\n");
+    const s = await gitStatus(dir);
+    expect(s).toMatchObject({
+      isRepo: true,
+      branch: "main",
+      detached: false,
+      hasCommits: true,
+      upstream: null,
+    });
+    const byPath = Object.fromEntries(s.files.map((f) => [f.path, f]));
+    expect(byPath["a.txt"]).toMatchObject({ kind: "modified", worktree: "M" });
+    expect(byPath["gone.txt"]).toMatchObject({ kind: "deleted" });
+    expect(byPath["new name.txt"]).toMatchObject({ kind: "renamed", origPath: "old name.txt" });
+    expect(byPath["src/deep/new file.ts"]).toMatchObject({ kind: "untracked" });
+  });
+
+  it("handles a repo with no commits and a detached HEAD", async () => {
+    const fresh = repo(false);
+    writeFileSync(join(fresh, "x.txt"), "x\n");
+    expect(await gitStatus(fresh)).toMatchObject({
+      isRepo: true,
+      hasCommits: false,
+      branch: "main",
+    });
+    const dir = repo();
+    sh(dir, "checkout", "-q", "--detach");
+    expect(await gitStatus(dir)).toMatchObject({ detached: true, branch: null });
+  });
+
+  it("parses ahead/behind and conflicts", () => {
+    const out = [
+      "# branch.oid abc",
+      "# branch.head feat",
+      "# branch.upstream origin/feat",
+      "# branch.ab +2 -3",
+      "u UU N... 100644 100644 100644 100644 h1 h2 h3 both.txt",
+      "",
+    ].join("\0");
+    expect(parseStatus(out)).toMatchObject({
+      branch: "feat",
+      upstream: "origin/feat",
+      ahead: 2,
+      behind: 3,
+      files: [{ path: "both.txt", kind: "conflicted" }],
+    });
+  });
+});
+
+describe("git diff", () => {
+  it("diffs modified, new, renamed, and binary files", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "a.txt"), "one\nTWO\n");
+    writeFileSync(join(dir, "fresh.txt"), "hello\nworld\n");
+    writeFileSync(join(dir, "img.bin"), Buffer.from([0, 1, 2, 0, 255]));
+    sh(dir, "mv", "old name.txt", "new name.txt");
+    expect((await gitDiff(dir, "a.txt")).diff).toMatch(/-two\n\+TWO/);
+    expect(await gitDiff(dir, "fresh.txt")).toMatchObject({
+      binary: false,
+      diff: expect.stringContaining("+hello\n+world"),
+    });
+    expect(await gitDiff(dir, "img.bin")).toMatchObject({ binary: true });
+    expect((await gitDiff(dir, "new name.txt")).diff).toMatch(/rename from old name.txt/);
+  });
+
+  it("works before the first commit", async () => {
+    const dir = repo(false);
+    writeFileSync(join(dir, "x.txt"), "x\n");
+    sh(dir, "add", "x.txt");
+    expect((await gitDiff(dir, "x.txt")).diff).toMatch(/\+x/);
+  });
+
+  it("refuses paths that aren't changed files", async () => {
+    const dir = repo();
+    await expect(gitDiff(dir, "a.txt")).rejects.toThrow(/no changes/);
+    await expect(gitDiff(dir, "../../etc/passwd")).rejects.toThrow(/no changes/);
+  });
+});
+
+describe("git commit", () => {
+  it("commits only the chosen files, including deletions and renames", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "a.txt"), "changed\n");
+    rmSync(join(dir, "gone.txt"));
+    sh(dir, "mv", "old name.txt", "new name.txt");
+    writeFileSync(join(dir, "keep-out.txt"), "not this one\n");
+    const r = await gitCommit(dir, "  Update a, remove gone, rename  ", [
+      "a.txt",
+      "gone.txt",
+      "new name.txt",
+    ]);
+    expect(r.summary).toBe("Update a, remove gone, rename");
+    expect(r.sha).toMatch(/^[0-9a-f]{7,}$/);
+    const left = (await gitStatus(dir)).files.map((f) => f.path);
+    expect(left).toEqual(["keep-out.txt"]);
+  });
+
+  it("leaves other staged work alone", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "a.txt"), "changed\n");
+    writeFileSync(join(dir, "staged.txt"), "staged by the user\n");
+    sh(dir, "add", "staged.txt");
+    await gitCommit(dir, "only a", ["a.txt"]);
+    expect((await gitStatus(dir)).files).toMatchObject([{ path: "staged.txt", index: "A" }]);
+  });
+
+  it("commits everything when no paths are given, even before the first commit", async () => {
+    const dir = repo(false);
+    writeFileSync(join(dir, "x.txt"), "x\n");
+    mkdirSync(join(dir, "d"));
+    writeFileSync(join(dir, "d/y.txt"), "y\n");
+    await gitCommit(dir, "first", []);
+    expect((await gitStatus(dir)).files).toEqual([]);
+    expect(sh(dir, "log", "--oneline").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("rejects empty messages, nothing to commit, unknown or escaping paths", async () => {
+    const dir = repo();
+    await expect(gitCommit(dir, "   ", [])).rejects.toThrow(/commit message/);
+    await expect(gitCommit(dir, "msg", [])).rejects.toThrow(/nothing to commit/);
+    writeFileSync(join(dir, "a.txt"), "changed\n");
+    await expect(gitCommit(dir, "msg", ["../outside.txt"])).rejects.toThrow(/no changes to commit/);
+    await expect(gitCommit(dir, "msg", ["a.txt", "nope.txt"])).rejects.toThrow(
+      /no changes to commit/,
+    );
+    // Nothing was committed by the failed attempts.
+    expect(sh(dir, "log", "--oneline").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("explains a missing Git identity and a failing hook", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "a.txt"), "changed\n");
+    const empty = join(home, "empty-config");
+    writeFileSync(empty, "");
+    process.env.GIT_CONFIG_GLOBAL = empty;
+    const savedHome = process.env.HOME;
+    process.env.HOME = home;
+    process.env.GIT_AUTHOR_NAME = "";
+    try {
+      sh(dir, "config", "user.useConfigOnly", "true");
+      await expect(gitCommit(dir, "msg", ["a.txt"])).rejects.toThrow(/doesn't know who you are/);
+    } finally {
+      process.env.GIT_CONFIG_GLOBAL = globalConfig;
+      process.env.HOME = savedHome;
+      delete process.env.GIT_AUTHOR_NAME;
+      sh(dir, "config", "--unset", "user.useConfigOnly");
+    }
+    writeFileSync(
+      join(dir, ".git/hooks/pre-commit"),
+      "#!/bin/sh\necho 'lint failed: fix foo.ts' >&2\nexit 1\n",
+      { mode: 0o755 },
+    );
+    await expect(gitCommit(dir, "msg", ["a.txt"])).rejects.toThrow(/lint failed: fix foo.ts/);
+  });
+
+  it("refuses to commit with unresolved conflicts", async () => {
+    const dir = repo();
+    sh(dir, "checkout", "-qb", "other");
+    writeFileSync(join(dir, "a.txt"), "other\n");
+    sh(dir, "commit", "-qam", "other");
+    sh(dir, "checkout", "-q", "main");
+    writeFileSync(join(dir, "a.txt"), "main\n");
+    sh(dir, "commit", "-qam", "main");
+    try {
+      sh(dir, "merge", "other");
+    } catch {}
+    await expect(gitCommit(dir, "msg", [])).rejects.toThrow(/merge conflicts/);
+  });
+});
+
+describe("git commands via the orchestrator", () => {
+  it("blocks commits while an agent works in the project", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "a.txt"), "changed\n");
+    const store = new Store(join(mkdtempSync(join(tmpdir(), "loom-db-")), "t.db"));
+    const orch = new Orchestrator(
+      store,
+      new ProviderRegistry({ claude: fakeProvider }, []),
+      () => {},
+    );
+    const p = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
+    const t = (await orch.handle({ type: "thread.create", projectId: p.id })) as { id: string };
+    await orch.handle({ type: "turn.send", threadId: t.id, text: "slow" });
+    await expect(
+      orch.handle({ type: "git.commit", projectId: p.id, message: "m", paths: [] }),
+    ).rejects.toThrow(/agent is working/);
+    await orch.handle({ type: "turn.interrupt", threadId: t.id });
+    await orch.shutdown();
+    expect(
+      await orch.handle({ type: "git.commit", projectId: p.id, message: "m", paths: [] }),
+    ).toMatchObject({ summary: "m" });
+    await expect(orch.handle({ type: "git.diff", projectId: p.id, path: "a.txt" })).rejects.toThrow(
+      /no changes/,
+    );
+  });
+});

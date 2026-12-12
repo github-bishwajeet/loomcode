@@ -66,8 +66,15 @@ export function App() {
         </main>
       </div>
       {toast && (
-        <div className="fixed right-4 bottom-4 max-w-md rounded-md border border-red-800 bg-red-950 px-4 py-2 text-sm text-red-100 shadow-lg">
-          {toast}
+        <div
+          role={toast.kind === "error" ? "alert" : "status"}
+          className={`fixed right-4 bottom-4 z-50 max-w-md rounded-md border px-4 py-2 text-sm shadow-lg ${
+            toast.kind === "error"
+              ? "border-red-800 bg-red-950 text-red-100"
+              : "border-neutral-700 bg-neutral-900 text-neutral-100"
+          }`}
+        >
+          {toast.text}
         </div>
       )}
     </div>

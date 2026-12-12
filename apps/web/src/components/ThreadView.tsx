@@ -8,6 +8,7 @@ import {
   ArrowUp,
   Brain,
   Check,
+  GitBranch,
   Info,
   Loader2,
   ShieldAlert,
@@ -19,6 +20,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadThread, request, run } from "../lib/connection";
 import { displayName, PROVIDER_BADGE, rememberProvider } from "../lib/providers";
 import { showToast, useLoom } from "../store";
+import { ChangesPanel } from "./ChangesPanel";
 import { Markdown } from "./Markdown";
 import { ToolCall, ToolPreview } from "./ToolCall";
 
@@ -64,58 +66,94 @@ export function ThreadView({ thread }: { thread: Thread }) {
   });
 
   const cwd = project?.path ?? "";
+  // Changes panel: open state is remembered; commits wait until no agent works in the project.
+  const [showChanges, setShowChanges] = useState(
+    () => localStorage.getItem("loom.changes") === "1",
+  );
+  const [changeCount, setChangeCount] = useState<number | null>(null);
+  const projectBusy = useLoom((s) =>
+    Object.values(s.threads).some(
+      (t) => t.projectId === thread.projectId && t.status === "running",
+    ),
+  );
+  const toggleChanges = () =>
+    setShowChanges((v) => {
+      localStorage.setItem("loom.changes", v ? "0" : "1");
+      return !v;
+    });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="titlebar flex items-center gap-3 border-b border-neutral-800 px-5 py-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium text-neutral-100">{thread.title}</div>
-          <div className="truncate font-mono text-xs text-neutral-500">{cwd}</div>
-        </div>
-        <AgentPicker thread={thread} />
-        <ModeToggle thread={thread} agent={agent} />
-      </header>
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="titlebar flex items-center gap-3 border-b border-neutral-800 px-5 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium text-neutral-100">{thread.title}</div>
+            <div className="truncate font-mono text-xs text-neutral-500">{cwd}</div>
+          </div>
+          <AgentPicker thread={thread} />
+          <ModeToggle thread={thread} agent={agent} />
+          <button
+            type="button"
+            onClick={toggleChanges}
+            title="Show changed files and commit"
+            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${showChanges ? "border-neutral-500 bg-neutral-800 text-neutral-100" : "border-neutral-700 text-neutral-300"}`}
+          >
+            <GitBranch size={13} /> Changes
+            {changeCount ? (
+              <span className="rounded bg-neutral-700 px-1 text-[10px]">{changeCount}</span>
+            ) : null}
+          </button>
+        </header>
 
-      <div
-        ref={scroller}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-        className="flex-1 overflow-y-auto"
-      >
-        <div className="mx-auto max-w-3xl space-y-3 px-5 py-6">
-          {events.length === 0 && !running && (
-            <p className="pt-16 text-center text-neutral-500">
-              Ask {agent} to do something in {project?.name}.
-            </p>
-          )}
-          {events.map((e) => (
-            <EventItem
-              key={e.seq}
-              event={e}
-              cwd={cwd}
-              results={results}
-              resolved={resolved}
-              running={running}
-              threadId={thread.id}
-              agent={agent}
-            />
-          ))}
-          {streaming && (
-            <div className="text-neutral-200">
-              <Markdown text={streaming} />
-            </div>
-          )}
-          {running && !streaming && (
-            <div className="flex items-center gap-2 text-sm text-neutral-500">
-              <Loader2 size={14} className="animate-spin" /> Working…
-            </div>
-          )}
+        <div
+          ref={scroller}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          }}
+          className="flex-1 overflow-y-auto"
+        >
+          <div className="mx-auto max-w-3xl space-y-3 px-5 py-6">
+            {events.length === 0 && !running && (
+              <p className="pt-16 text-center text-neutral-500">
+                Ask {agent} to do something in {project?.name}.
+              </p>
+            )}
+            {events.map((e) => (
+              <EventItem
+                key={e.seq}
+                event={e}
+                cwd={cwd}
+                results={results}
+                resolved={resolved}
+                running={running}
+                threadId={thread.id}
+                agent={agent}
+              />
+            ))}
+            {streaming && (
+              <div className="text-neutral-200">
+                <Markdown text={streaming} />
+              </div>
+            )}
+            {running && !streaming && (
+              <div className="flex items-center gap-2 text-sm text-neutral-500">
+                <Loader2 size={14} className="animate-spin" /> Working…
+              </div>
+            )}
+          </div>
         </div>
+
+        <Composer thread={thread} agent={agent} />
       </div>
-
-      <Composer thread={thread} agent={agent} />
+      {showChanges && (
+        <ChangesPanel
+          projectId={thread.projectId}
+          agentRunning={projectBusy}
+          onClose={toggleChanges}
+          onCount={setChangeCount}
+        />
+      )}
     </div>
   );
 }

@@ -16,7 +16,7 @@ type State = {
   selectedThreadId: string | null;
   /** Main area: the selected thread, or the agents status page. */
   view: "thread" | "agents";
-  toast: string | null;
+  toast: { text: string; kind: "error" | "info" } | null;
 };
 
 export const useLoom = create<State>(() => ({
@@ -50,8 +50,8 @@ export function selectThread(id: string | null) {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-export function showToast(message: string) {
+export function showToast(message: string, kind: "error" | "info" = "error") {
   clearTimeout(toastTimer);
-  set({ toast: message });
+  set({ toast: { text: message, kind } });
   toastTimer = setTimeout(() => set({ toast: null }), 5000);
 }

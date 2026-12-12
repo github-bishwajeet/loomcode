@@ -1,0 +1,246 @@
+/**
+ * Read-mostly Git helpers for the Changes panel: status, per-file diff, and commit.
+ * Never pushes, never rewrites history, and only touches paths that `git status` reported.
+ */
+import { execFile } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, normalize } from "node:path";
+import type { GitFile, GitStatus } from "@loomcode/contracts";
+
+const MAX_DIFF_BYTES = 400_000;
+const MAX_UNTRACKED_BYTES = 200_000;
+/** Git's well-known empty tree, used to diff in repos without any commits. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+export class GitError extends Error {}
+
+type Result = { code: number; stdout: string; stderr: string };
+
+function git(cwd: string, args: string[], timeoutMs = 15_000): Promise<Result> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      args,
+      {
+        cwd,
+        timeout: timeoutMs,
+        maxBuffer: 32 * 1024 * 1024,
+        env: {
+          ...process.env,
+          LC_ALL: "C",
+          GIT_TERMINAL_PROMPT: "0",
+          // Don't fight the agent for .git/index.lock while only reading.
+          GIT_OPTIONAL_LOCKS: "0",
+        },
+      },
+      (err, stdout, stderr) => {
+        const e = err as
+          | (NodeJS.ErrnoException & { killed?: boolean; code?: number | string })
+          | null;
+        if (e?.code === "ENOENT")
+          return reject(
+            new GitError("Git isn't installed. Install it with: xcode-select --install"),
+          );
+        if (e?.killed) return reject(new GitError(`git ${args[0]} took too long and was stopped`));
+        resolve({
+          code: e ? (typeof e.code === "number" ? e.code : 1) : 0,
+          stdout: String(stdout),
+          stderr: String(stderr),
+        });
+      },
+    );
+  });
+}
+
+async function gitOk(cwd: string, args: string[], timeoutMs?: number): Promise<string> {
+  const r = await git(cwd, args, timeoutMs);
+  if (r.code !== 0)
+    throw new GitError(friendly(r.stderr.trim() || r.stdout.trim() || `git ${args[0]} failed`));
+  return r.stdout;
+}
+
+function friendly(message: string): string {
+  if (/please tell me who you are|unable to auto-detect email/i.test(message))
+    return 'Git doesn\'t know who you are yet. Run: git config --global user.name "Your Name" && git config --global user.email you@example.com';
+  if (/index\.lock/.test(message))
+    return "Another Git process is running in this project (maybe the agent). Try again in a moment.";
+  return message;
+}
+
+const kindOf = (x: string, y: string): GitFile["kind"] => {
+  if (x === "D" || y === "D") return "deleted";
+  if (x === "A") return "added";
+  if (x === "R" || x === "C") return "renamed";
+  return "modified";
+};
+
+/** Parses `git status --porcelain=v2 --branch -z`. Exported for tests. */
+export function parseStatus(out: string): Omit<GitStatus, "isRepo"> {
+  const s: Omit<GitStatus, "isRepo"> = {
+    branch: null,
+    detached: false,
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    hasCommits: true,
+    files: [],
+  };
+  const parts = out.split("\0");
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i] ?? "";
+    if (!p) continue;
+    if (p.startsWith("# branch.oid ")) s.hasCommits = p.slice(13) !== "(initial)";
+    else if (p.startsWith("# branch.head ")) {
+      const head = p.slice(14);
+      s.detached = head === "(detached)";
+      s.branch = s.detached ? null : head;
+    } else if (p.startsWith("# branch.upstream ")) s.upstream = p.slice(18);
+    else if (p.startsWith("# branch.ab ")) {
+      const m = p.match(/\+(\d+) -(\d+)/);
+      if (m) {
+        s.ahead = Number(m[1]);
+        s.behind = Number(m[2]);
+      }
+    } else if (p.startsWith("1 ")) {
+      const f = p.split(" ");
+      const xy = f[1] ?? "..";
+      s.files.push({
+        path: f.slice(8).join(" "),
+        index: xy[0] ?? ".",
+        worktree: xy[1] ?? ".",
+        kind: kindOf(xy[0] ?? ".", xy[1] ?? "."),
+      });
+    } else if (p.startsWith("2 ")) {
+      const f = p.split(" ");
+      const xy = f[1] ?? "..";
+      const origPath = parts[++i] ?? "";
+      s.files.push({
+        path: f.slice(9).join(" "),
+        origPath,
+        index: xy[0] ?? ".",
+        worktree: xy[1] ?? ".",
+        kind: "renamed",
+      });
+    } else if (p.startsWith("u ")) {
+      const f = p.split(" ");
+      const xy = f[1] ?? "UU";
+      s.files.push({
+        path: f.slice(10).join(" "),
+        index: xy[0] ?? "U",
+        worktree: xy[1] ?? "U",
+        kind: "conflicted",
+      });
+    } else if (p.startsWith("? "))
+      s.files.push({ path: p.slice(2), index: "?", worktree: "?", kind: "untracked" });
+  }
+  return s;
+}
+
+export async function gitStatus(cwd: string): Promise<GitStatus> {
+  const inside = await git(cwd, ["rev-parse", "--is-inside-work-tree"]);
+  if (inside.code !== 0 || inside.stdout.trim() !== "true")
+    return {
+      isRepo: false,
+      branch: null,
+      detached: false,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      hasCommits: false,
+      files: [],
+    };
+  const out = await gitOk(cwd, [
+    "status",
+    "--porcelain=v2",
+    "--branch",
+    "-z",
+    "--untracked-files=all",
+  ]);
+  return { isRepo: true, ...parseStatus(out) };
+}
+
+/** Rejects paths that aren't plain repo-relative paths. */
+function safeRelative(path: string) {
+  const n = normalize(path);
+  if (!path || isAbsolute(path) || n.startsWith("..") || n.includes("\0"))
+    throw new GitError(`Invalid path: ${path}`);
+  return n;
+}
+
+const looksBinary = (buf: Buffer) => buf.subarray(0, 8000).includes(0);
+
+/** Unified diff of one changed file against HEAD (or nothing, for new files). */
+export async function gitDiff(
+  cwd: string,
+  path: string,
+): Promise<{ path: string; diff: string; binary: boolean; truncated: boolean }> {
+  const status = await gitStatus(cwd);
+  if (!status.isRepo) throw new GitError("This project isn't a Git repository");
+  const file = status.files.find((f) => f.path === path);
+  if (!file) throw new GitError(`${path} has no changes`);
+  const rel = safeRelative(file.path);
+
+  if (file.kind === "untracked") {
+    const abs = join(cwd, rel);
+    const st = statSync(abs);
+    if (!st.isFile()) return { path, diff: "", binary: false, truncated: false };
+    const buf = readFileSync(abs).subarray(0, MAX_UNTRACKED_BYTES + 1);
+    if (looksBinary(buf)) return { path, diff: "", binary: true, truncated: false };
+    const truncated = st.size > MAX_UNTRACKED_BYTES;
+    const text = buf.subarray(0, MAX_UNTRACKED_BYTES).toString("utf8");
+    const lines = text.replace(/\n$/, "").split("\n");
+    const diff = `--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join("\n")}\n`;
+    return { path, diff, binary: false, truncated };
+  }
+
+  const base = status.hasCommits ? "HEAD" : EMPTY_TREE;
+  const paths = file.origPath ? [safeRelative(file.origPath), rel] : [rel];
+  const out = await gitOk(cwd, ["diff", "--no-color", "--no-ext-diff", "-M", base, "--", ...paths]);
+  const binary = /^Binary files .* differ$/m.test(out);
+  const truncated = out.length > MAX_DIFF_BYTES;
+  return { path, diff: truncated ? out.slice(0, MAX_DIFF_BYTES) : out, binary, truncated };
+}
+
+/**
+ * Commits the given changed files (or every change when `paths` is empty).
+ * Only paths currently reported by `git status` are accepted.
+ */
+export async function gitCommit(
+  cwd: string,
+  message: string,
+  paths: string[],
+): Promise<{ sha: string; summary: string }> {
+  const msg = message.trim();
+  if (!msg) throw new GitError("Write a commit message first");
+  const status = await gitStatus(cwd);
+  if (!status.isRepo) throw new GitError("This project isn't a Git repository");
+  if (status.files.some((f) => f.kind === "conflicted"))
+    throw new GitError("Resolve the merge conflicts before committing");
+  const changed = new Map(status.files.map((f) => [f.path, f]));
+  if (!changed.size) throw new GitError("There's nothing to commit");
+  const chosen = paths.length ? paths : [...changed.keys()];
+  const toAdd: string[] = [];
+  const pathspec: string[] = [];
+  for (const p of chosen) {
+    const f = changed.get(p);
+    if (!f) throw new GitError(`${p} has no changes to commit`);
+    toAdd.push(safeRelative(f.path));
+    pathspec.push(safeRelative(f.path));
+    // A rename is already staged (its old path is gone from disk and index), but the
+    // commit must include the removal of the old path too.
+    if (f.origPath) pathspec.push(safeRelative(f.origPath));
+  }
+  // Stage exactly these paths (including deletions and new files), then commit only them,
+  // leaving anything else the user staged untouched.
+  await gitOk(cwd, ["add", "-A", "--", ...toAdd], 60_000);
+  const r = await git(cwd, ["commit", "--no-edit", "-m", msg, "--", ...pathspec], 120_000);
+  if (r.code !== 0) {
+    const text = r.stderr.trim() || r.stdout.trim();
+    if (/nothing (added )?to commit|no changes added/i.test(text))
+      throw new GitError("There's nothing to commit");
+    throw new GitError(friendly(text || "git commit failed"));
+  }
+  const sha = (await gitOk(cwd, ["rev-parse", "--short", "HEAD"])).trim();
+  const summary = (await gitOk(cwd, ["log", "-1", "--format=%s"])).trim();
+  return { sha, summary };
+}

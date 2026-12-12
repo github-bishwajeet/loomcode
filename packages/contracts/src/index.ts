@@ -56,6 +56,34 @@ export const DEFAULT_APPROVAL_OPTIONS: ApprovalOption[] = [
   { id: "deny", label: "Deny", kind: "deny" },
 ];
 
+// ---------- Git ----------
+
+export type GitFile = {
+  /** Repo-relative path. */
+  path: string;
+  /** Previous path for renames. */
+  origPath?: string;
+  /** Porcelain status letters for the index and the working tree ("." = unchanged). */
+  index: string;
+  worktree: string;
+  kind: "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+};
+
+export type GitStatus = {
+  isRepo: boolean;
+  branch: string | null;
+  detached: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** False in a fresh repo with no commits yet. */
+  hasCommits: boolean;
+  files: GitFile[];
+};
+
+export type GitDiff = { path: string; diff: string; binary: boolean; truncated: boolean };
+export type GitCommitResult = { sha: string; summary: string };
+
 // ---------- Entities ----------
 
 export const Project = z.object({
@@ -153,6 +181,15 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("thread.setModel"),
     threadId: z.string(),
     model: z.string().nullable(),
+  }),
+  z.object({ type: z.literal("git.status"), projectId: z.string() }),
+  z.object({ type: z.literal("git.diff"), projectId: z.string(), path: z.string().min(1) }),
+  /** Commits the listed changed files, or every change when `paths` is empty. Never pushes. */
+  z.object({
+    type: z.literal("git.commit"),
+    projectId: z.string(),
+    message: z.string().min(1).max(10_000),
+    paths: z.array(z.string().min(1)).max(5_000),
   }),
   /** Re-detects installed agents. Returns ProviderStatus[]. */
   z.object({ type: z.literal("providers.list"), refresh: z.boolean().optional() }),

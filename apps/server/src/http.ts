@@ -71,9 +71,17 @@ export function createHttpApp(opts: {
       async onMessage(evt, ws) {
         let id = "unknown";
         try {
-          const parsed = ClientMessage.safeParse(JSON.parse(String(evt.data)));
-          if (!parsed.success)
-            throw new UserError(`Invalid command: ${parsed.error.issues[0]?.message}`);
+          const raw: unknown = JSON.parse(String(evt.data));
+          // Answer with the request's id even when the command is invalid, so the caller isn't left waiting.
+          const rawId = (raw as { id?: unknown } | null)?.id;
+          if (typeof rawId === "string") id = rawId;
+          const parsed = ClientMessage.safeParse(raw);
+          if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            throw new UserError(
+              `Invalid command${issue?.path.length ? ` (${issue.path.join(".")})` : ""}: ${issue?.message}`,
+            );
+          }
           id = parsed.data.id;
           const result = await opts.getOrchestrator().handle(parsed.data.command);
           ws.send(JSON.stringify({ type: "ack", id, ok: true, result } satisfies ServerMessage));

@@ -10,6 +10,7 @@ import {
   type ServerMessage,
   type Thread,
 } from "@loomcode/contracts";
+import { GitError, gitCommit, gitDiff, gitStatus } from "./git.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type { ApprovalAnswer, ApprovalDecision, ApprovalRequest } from "./providers/types.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
@@ -109,6 +110,21 @@ export class Orchestrator {
         const model = cmd.model?.trim() || null;
         return this.emitThread(this.store.updateThread(cmd.threadId, { model }));
       }
+      case "git.status":
+        return this.withGit(() => gitStatus(this.requireProject(cmd.projectId).path));
+      case "git.diff":
+        return this.withGit(() => gitDiff(this.requireProject(cmd.projectId).path, cmd.path));
+      case "git.commit": {
+        const project = this.requireProject(cmd.projectId);
+        const busy = this.store
+          .listThreads()
+          .some((t) => t.projectId === project.id && this.running.has(t.id));
+        if (busy)
+          throw new UserError(
+            "An agent is working in this project. Wait for it to finish before committing.",
+          );
+        return this.withGit(() => gitCommit(project.path, cmd.message, cmd.paths));
+      }
       case "providers.list": {
         if (!cmd.refresh && this.providers.list().length) return this.providers.list();
         const providers = await this.providers.refresh();
@@ -183,6 +199,22 @@ export class Orchestrator {
     }
     this.store.deleteThread(threadId);
     this.broadcast({ type: "thread.removed", threadId });
+  }
+
+  private requireProject(id: string) {
+    const p = this.store.getProject(id);
+    if (!p) throw new UserError("Project not found");
+    return p;
+  }
+
+  /** Turns Git failures into user-facing errors. */
+  private async withGit<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof GitError) throw new UserError(e.message);
+      throw e;
+    }
   }
 
   /** Rejects providers Loom can't run, or that are known to be missing or signed out. */

@@ -112,9 +112,9 @@ settings (key, value JSON)
 
 - [x] Multiple threads running concurrently
 - [x] Permission/approval flow (allow/deny tool use, per-thread modes)
-- [ ] Git integration: branch status, diff of working tree, commit from UI
+- [x] Git integration: branch status, diff of working tree, commit from UI (section 13)
 - [ ] Git worktree per thread (optional toggle)
-- [ ] Model + settings selection, thread rename/archive/search
+- [ ] Model + settings selection (done in 12), thread rename/archive/search
 - [ ] Markdown + code highlighting, long-transcript virtualization
 - [ ] Error handling: agent crash, auth missing, process cleanup
 - **Done when:** you use Loom instead of the CLI for a full day.
@@ -200,7 +200,7 @@ env vars (`ANTHROPIC_API_KEY`, AWS/Bedrock) from the server, so `envMode` is now
 
 ## 11. Immediate next step
 
-Next: **multi-provider support (section 12, step A)**, then continue **Phase 2**: git status/diff panel, worktree per thread, model picker, thread rename in UI, code highlighting, and long-transcript virtualization.
+Next: continue **Phase 2**: worktree per thread, thread rename/archive/search in the UI, code highlighting, and long-transcript virtualization. Real signed-in smoke tests for Codex, Gemini CLI and Cursor are still owed.
 
 ## 12. Multi-provider plan (Claude, Codex, Gemini, OpenCode, Cursor)
 
@@ -471,6 +471,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - Gemini was verified signed out: doctor shows "Not signed in → gemini".
 
 **Step E done, except a real signed-in smoke test (2026-12-12).**
+
 - `providers/cursor.ts`: one `cursor-agent -p --output-format stream-json` process per turn.
 - Modes:
   - Ask first runs **read-only** (`--mode ask`), because headless Cursor can't ask per action and plain `-p` would write without asking;
@@ -486,3 +487,26 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - Verified for real on cursor-agent 2026.01.28 while signed out: doctor shows "Not signed in → cursor-agent login".
 
 All five agents now run through Loom. Real signed-in runs are still owed for Codex, Gemini and Cursor (they need accounts). Claude and OpenCode are verified end to end.
+
+## 13. Git integration (2026-12-12)
+
+- `apps/server/src/git.ts`:
+  - status comes from `git status --porcelain=v2 --branch -z --untracked-files=all`;
+  - diff for each file, against HEAD or, in a repo with no commits yet, against the empty tree;
+  - commit of the selected files.
+- Safety:
+  - Loom only ever touches paths that `git status` reported, and escaping paths are rejected;
+  - `GIT_OPTIONAL_LOCKS=0` for reads, so Loom doesn't fight the agent for `index.lock`;
+  - no push and no history rewrites;
+  - commits are blocked while an agent works in the project, and while merge conflicts exist.
+- Commit stages exactly the chosen paths, then runs `git commit -- <paths>`, so other staged work is left alone. Renames include the old path; deletions and new files work.
+- Errors are made readable: missing Git identity (with the config command), failing hooks (their output), index.lock contention, and Git not installed.
+- UI: a **Changes** panel next to the thread shows:
+  - the branch, how far it is ahead of or behind its remote, and a detached HEAD;
+  - a file list with status letters and checkboxes;
+  - inline diffs, with notices for binary and truncated files;
+  - a commit message box (⌘↩ commits).
+
+  It refreshes when it opens, when the agent finishes, and when the window gets focus. Open diffs reload on every refresh.
+- Found during end-to-end testing and fixed: the server acked invalid commands with id "unknown", which left the client waiting forever. Acks now always carry the request id, and errors name the invalid field. `test/http.test.ts` covers the real WebSocket server (invalid commands, snapshot, origin check).
+- Tests: 126, plus 3 skipped. Git cases run against real temporary repos, isolated from the user's Git config.
