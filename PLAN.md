@@ -380,6 +380,7 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 ### 12.7 Progress
 
 **Step A done (2026-12-12).**
+
 - Contracts v2:
   - `ProviderId`, `Thread.model`, approval `kind`/`title`/`options`, `optionId` on responses;
   - `notice` and `reasoning.text` events;
@@ -407,3 +408,17 @@ supports; Cursor: Cursor account). Steps A, B and every fake/contract test can p
 - Verified with real Claude: Write approval through the new options path.
 
 **Carried into step C:** the shared contract suite gets parameterized over adapters once a second real adapter (Codex) exists. Today it runs against the fake adapter.
+
+**Step B done (2026-12-12).**
+- Thread header:
+  - agent picker, changeable until the first message (`thread.setProvider`, enforced on the server);
+  - model field with suggestions; blank means the default.
+- New threads use the last agent you picked, if it's still ready.
+- Each thread in the sidebar has an agent badge.
+- New **Agents** page:
+  - ready, needs setup, or coming soon, with version and reason;
+  - a copyable fix command and a "Check again" button;
+  - the sidebar shows a dot when an agent needs attention.
+- Claude model suggestions: `opus`, `sonnet`, `haiku` aliases. Verified on Bedrock (`haiku` resolved to Claude Haiku 4.5).
+- `LOOM_PROVIDER=fake` simulates all five agents, so the whole UI can be driven offline.
+- Tests: 41.

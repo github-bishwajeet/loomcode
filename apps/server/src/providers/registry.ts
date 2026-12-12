@@ -1,4 +1,9 @@
-import type { ProviderCapabilities, ProviderId, ProviderStatus } from "@loomcode/contracts";
+import type {
+  ModelOption,
+  ProviderCapabilities,
+  ProviderId,
+  ProviderStatus,
+} from "@loomcode/contracts";
 import { compareVersions, findBinary, parseVersion, runQuick } from "../agents/detect.js";
 import type { Detection, ProviderAdapter } from "./types.js";
 
@@ -8,6 +13,7 @@ export type ProviderSpec = {
   name: string;
   capabilities: ProviderCapabilities;
   detect: () => Promise<Detection>;
+  listModels?: () => Promise<ModelOption[]>;
 };
 
 type CliSpec = {
@@ -169,6 +175,7 @@ export class ProviderRegistry {
         name: a.name,
         capabilities: a.capabilities,
         detect: () => a.detect(),
+        listModels: a.listModels ? () => a.listModels?.() ?? Promise.resolve([]) : undefined,
         supported: true,
       });
 
@@ -184,6 +191,10 @@ export class ProviderRegistry {
             fix: null,
           }),
         );
+        const models =
+          s.supported && d.ok && s.listModels
+            ? await withTimeout(s.listModels(), 10_000).catch(() => [])
+            : [];
         this.statuses.set(s.id, {
           id: s.id,
           name: s.name,
@@ -195,6 +206,7 @@ export class ProviderRegistry {
           detail: s.supported ? d.detail : (d.detail ?? "Coming in a future Loom update"),
           fix: d.fix,
           capabilities: s.capabilities,
+          models,
         });
       }),
     );

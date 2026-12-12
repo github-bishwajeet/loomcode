@@ -3,6 +3,7 @@ import type {
   ApprovalMode,
   ApprovalOption,
   EventBody,
+  ModelOption,
   ProviderCapabilities,
   ProviderId,
 } from "@loomcode/contracts";
@@ -55,6 +56,8 @@ export interface ProviderAdapter {
   capabilities: ProviderCapabilities;
   /** Checks install + sign-in. Must not throw and must finish within a few seconds. */
   detect(): Promise<Detection>;
+  /** Suggested models for the picker. Must not throw. */
+  listModels?(): Promise<ModelOption[]>;
   /** Runs one turn. Must end by yielding a `turn.completed` event or throwing. */
   runTurn(input: TurnInput): AsyncIterable<ProviderOutput>;
   /** Stops any long-lived processes. */

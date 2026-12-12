@@ -178,10 +178,11 @@ export class Store {
 
   updateThread(
     id: string,
-    patch: Partial<Pick<Thread, "title" | "sessionId" | "mode" | "status" | "model">>,
+    patch: Partial<Pick<Thread, "title" | "sessionId" | "mode" | "status" | "model" | "provider">>,
   ): Thread {
     const cols: Record<string, string> = {
       title: "title",
+      provider: "provider",
       model: "model",
       sessionId: "session_id",
       mode: "mode",

@@ -17,6 +17,8 @@ export type ProviderCapabilities = {
   resume: boolean;
 };
 
+export type ModelOption = { id: string; label: string };
+
 /** What Loom knows about one agent on this machine. */
 export type ProviderStatus = {
   id: ProviderId;
@@ -34,6 +36,8 @@ export type ProviderStatus = {
   /** Command or step that fixes the problem. */
   fix: string | null;
   capabilities: ProviderCapabilities;
+  /** Suggested models; any other id can still be typed in. Empty = unknown. */
+  models: ModelOption[];
 };
 
 export const ApprovalOption = z.object({
@@ -143,6 +147,8 @@ export const Command = z.discriminatedUnion("type", [
     provider: ProviderId.optional(),
     model: z.string().nullable().optional(),
   }),
+  /** Only allowed before the thread's first message (sessions aren't portable between agents). */
+  z.object({ type: z.literal("thread.setProvider"), threadId: z.string(), provider: ProviderId }),
   z.object({
     type: z.literal("thread.setModel"),
     threadId: z.string(),

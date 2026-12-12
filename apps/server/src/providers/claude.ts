@@ -117,8 +117,10 @@ export async function detectClaude(): Promise<Detection> {
     return {
       ...base,
       signedIn: viaEnv ? true : null,
-      detail: viaEnv ? `${viaEnv} is set` : "Could not check sign-in",
-      fix: viaEnv ? null : "Run `claude auth login`, or set ANTHROPIC_API_KEY",
+      detail: viaEnv
+        ? `${viaEnv} is set`
+        : "Could not check sign-in. Sign in with the command below, or set ANTHROPIC_API_KEY.",
+      fix: viaEnv ? null : "claude auth login",
     };
   const r = await runQuick(bin, ["auth", "status"], 15_000);
   try {
@@ -139,7 +141,7 @@ export async function detectClaude(): Promise<Detection> {
       ok: false,
       signedIn: false,
       detail: "Not signed in",
-      fix: "Run `claude auth login`",
+      fix: "claude auth login",
     };
   } catch {
     return {
@@ -155,6 +157,12 @@ export const claudeProvider: ProviderAdapter = {
   name: "Claude Code",
   capabilities: { approvals: "per-tool", resume: true },
   detect: detectClaude,
+  // Aliases resolve to the latest model of each family, also on Bedrock and Vertex.
+  listModels: async () => [
+    { id: "opus", label: "Opus (latest)" },
+    { id: "sonnet", label: "Sonnet (latest)" },
+    { id: "haiku", label: "Haiku (latest)" },
+  ],
   async *runTurn(input: TurnInput) {
     const abortController = new AbortController();
     input.signal.addEventListener("abort", () => abortController.abort(), { once: true });

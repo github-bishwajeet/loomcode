@@ -90,6 +90,18 @@ export class Orchestrator {
         this.broadcast({ type: "thread.upserted", thread });
         return thread;
       }
+      case "thread.setProvider": {
+        const thread = this.requireThread(cmd.threadId);
+        if (thread.provider === cmd.provider) return thread;
+        if (thread.lastSeq > 0 || this.running.has(cmd.threadId))
+          throw new UserError(
+            "The agent can't be changed after the conversation started. Start a new thread instead.",
+          );
+        this.requireUsableProvider(cmd.provider);
+        return this.emitThread(
+          this.store.updateThread(cmd.threadId, { provider: cmd.provider, model: null }),
+        );
+      }
       case "thread.setModel": {
         this.requireThread(cmd.threadId);
         if (this.running.has(cmd.threadId))

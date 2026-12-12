@@ -19,6 +19,10 @@ export const fakeProvider: ProviderAdapter = {
   name: "Fake",
   capabilities: { approvals: "per-tool", resume: true },
   detect: fakeDetect,
+  listModels: async () => [
+    { id: "fake-large", label: "Fake Large" },
+    { id: "fake-small", label: "Fake Small" },
+  ],
   async *runTurn(input: TurnInput): AsyncGenerator<ProviderOutput> {
     yield {
       kind: "session",

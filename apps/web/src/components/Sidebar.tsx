@@ -1,18 +1,21 @@
-import type { Thread } from "@loomcode/contracts";
-import { FolderPlus, Plus, Trash2, X } from "lucide-react";
+import { Bot, FolderPlus, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { run } from "../lib/connection";
-import { selectThread, useLoom } from "../store";
+import { createThread, PROVIDER_BADGE } from "../lib/providers";
+import { selectThread, set, useLoom } from "../store";
 import { AddProject } from "./AddProject";
 
 export function Sidebar() {
   const projects = useLoom((s) => s.projects);
   const threads = useLoom((s) => s.threads);
-  const selected = useLoom((s) => s.selectedThreadId);
+  const selected = useLoom((s) => (s.view === "thread" ? s.selectedThreadId : null));
+  const view = useLoom((s) => s.view);
+  const providers = useLoom((s) => s.providers);
+  const notReady = providers.filter((p) => p.supported && !p.ready).length;
   const [adding, setAdding] = useState(false);
 
   const newThread = async (projectId: string) => {
-    const t = await run<Thread>({ type: "thread.create", projectId });
+    const t = await createThread(projectId, providers);
     if (t) selectThread(t.id);
   };
 
@@ -88,7 +91,13 @@ export function Sidebar() {
                     <span
                       className={`size-1.5 shrink-0 rounded-full ${t.status === "running" ? "animate-pulse bg-emerald-400" : "bg-transparent"}`}
                     />
-                    <span className="truncate">{t.title}</span>
+                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                    <span
+                      title={providers.find((p) => p.id === t.provider)?.name ?? t.provider}
+                      className={`shrink-0 rounded px-1 py-px font-mono text-[9px] leading-tight ${PROVIDER_BADGE[t.provider].className}`}
+                    >
+                      {PROVIDER_BADGE[t.provider].short}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -116,6 +125,21 @@ export function Sidebar() {
           );
         })}
       </nav>
+      <div className="border-t border-neutral-800 p-2">
+        <button
+          type="button"
+          onClick={() => set({ view: "agents" })}
+          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm ${view === "agents" ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-200"}`}
+        >
+          <Bot size={15} /> Agents
+          {notReady > 0 && (
+            <span
+              className="ml-auto size-1.5 rounded-full bg-amber-400"
+              title="An agent needs attention"
+            />
+          )}
+        </button>
+      </div>
     </aside>
   );
 }

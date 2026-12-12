@@ -1,4 +1,5 @@
 import { AlertTriangle, WifiOff } from "lucide-react";
+import { AgentsPanel } from "./components/AgentsPanel";
 import { Onboarding } from "./components/Onboarding";
 import { Sidebar } from "./components/Sidebar";
 import { ThreadView } from "./components/ThreadView";
@@ -11,6 +12,7 @@ export function App() {
   const toast = useLoom((s) => s.toast);
   const hasProjects = useLoom((s) => Object.keys(s.projects).length > 0);
   const thread = useLoom((s) => (s.selectedThreadId ? s.threads[s.selectedThreadId] : undefined));
+  const view = useLoom((s) => s.view);
 
   if (!server)
     return (
@@ -49,8 +51,10 @@ export function App() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="flex min-w-0 flex-1 flex-col">
-          {!thread && desktop && <div className="titlebar h-11 shrink-0" />}
-          {thread ? (
+          {(view === "agents" || !thread) && desktop && <div className="titlebar h-11 shrink-0" />}
+          {view === "agents" ? (
+            <AgentsPanel />
+          ) : thread ? (
             <ThreadView key={thread.id} thread={thread} />
           ) : hasProjects ? (
             <div className="flex flex-1 items-center justify-center text-neutral-500">

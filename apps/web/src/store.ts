@@ -14,6 +14,8 @@ type State = {
   /** Text being streamed for the current assistant message. */
   streaming: Record<string, string>;
   selectedThreadId: string | null;
+  /** Main area: the selected thread, or the agents status page. */
+  view: "thread" | "agents";
   toast: string | null;
 };
 
@@ -26,6 +28,7 @@ export const useLoom = create<State>(() => ({
   events: {},
   streaming: {},
   selectedThreadId: localStorage.getItem("loom.selectedThread"),
+  view: "thread",
   toast: null,
 }));
 
@@ -43,7 +46,7 @@ export function mergeEvents(a: ThreadEvent[], b: ThreadEvent[]): ThreadEvent[] {
 export function selectThread(id: string | null) {
   if (id) localStorage.setItem("loom.selectedThread", id);
   else localStorage.removeItem("loom.selectedThread");
-  set({ selectedThreadId: id });
+  set({ selectedThreadId: id, view: "thread" });
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;

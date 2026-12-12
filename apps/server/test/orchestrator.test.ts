@@ -196,6 +196,37 @@ describe("providers", () => {
     });
   });
 
+  it("switches the agent only before the first message, and resets the model", async () => {
+    const o = setup();
+    const t = await newThread(o, { model: "fake-large" });
+    const switched = await o.orch.handle({
+      type: "thread.setProvider",
+      threadId: t.id,
+      provider: "codex",
+    });
+    expect(switched).toMatchObject({ provider: "codex", model: null });
+    await expect(
+      o.orch.handle({ type: "thread.setProvider", threadId: t.id, provider: "gemini" }),
+    ).rejects.toThrow(/isn't supported/);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
+    await waitIdle(o.orch, t.id);
+    await expect(
+      o.orch.handle({ type: "thread.setProvider", threadId: t.id, provider: "claude" }),
+    ).rejects.toThrow(/after the conversation started/);
+    // Same provider is a no-op, even after messages.
+    await expect(
+      o.orch.handle({ type: "thread.setProvider", threadId: t.id, provider: "codex" }),
+    ).resolves.toMatchObject({ provider: "codex" });
+  });
+
+  it("includes suggested models in provider status", async () => {
+    const o = setup();
+    const list = (await o.orch.handle({ type: "providers.list" })) as {
+      models: { id: string }[];
+    }[];
+    expect(list[0]?.models.map((m) => m.id)).toEqual(["fake-large", "fake-small"]);
+  });
+
   it("rejects providers Loom can't run", async () => {
     const o = setup();
     await expect(newThread(o, { provider: "gemini" })).rejects.toThrow(/isn't supported/);

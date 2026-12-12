@@ -7,8 +7,8 @@ export function Onboarding() {
         <img src="/icon.svg" alt="" className="mb-4 size-10" />
         <h1 className="mb-1 text-2xl font-semibold text-neutral-100">Welcome to Loom</h1>
         <p className="mb-6 text-neutral-400">
-          Point Loom at a project folder. Claude will work inside it, and you'll approve file edits
-          and commands before they run.
+          Point Loom at a project folder. Your coding agent works inside it, and you approve file
+          edits and commands before they run.
         </p>
         <AddProject autoFocus />
       </div>

@@ -1,8 +1,9 @@
-import type { Project, Thread } from "@loomcode/contracts";
+import type { Project } from "@loomcode/contracts";
 import { useState } from "react";
 import { run } from "../lib/connection";
 import { desktop } from "../lib/desktop";
-import { selectThread } from "../store";
+import { createThread } from "../lib/providers";
+import { get, selectThread } from "../store";
 
 /** Adds a project by folder path and opens a first thread in it. */
 export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?: () => void }) {
@@ -14,7 +15,7 @@ export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?
     setBusy(true);
     const project = await run<Project>({ type: "project.add", path: folder });
     if (project) {
-      const thread = await run<Thread>({ type: "thread.create", projectId: project.id });
+      const thread = await createThread(project.id, get().providers);
       if (thread) selectThread(thread.id);
       setPath("");
       onDone?.();

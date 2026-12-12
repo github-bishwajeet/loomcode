@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadThread, request, run } from "../lib/connection";
+import { displayName, PROVIDER_BADGE, rememberProvider } from "../lib/providers";
 import { showToast, useLoom } from "../store";
 import { Markdown } from "./Markdown";
 import { ToolCall, ToolPreview } from "./ToolCall";
@@ -71,6 +72,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           <div className="truncate font-medium text-neutral-100">{thread.title}</div>
           <div className="truncate font-mono text-xs text-neutral-500">{cwd}</div>
         </div>
+        <AgentPicker thread={thread} />
         <ModeToggle thread={thread} agent={agent} />
       </header>
 
@@ -270,6 +272,86 @@ function ApprovalCard({
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Agent (changeable until the first message) and model (changeable while idle). */
+function AgentPicker({ thread }: { thread: Thread }) {
+  const providers = useLoom((s) => s.providers);
+  const status = providers.find((p) => p.id === thread.provider);
+  const running = thread.status === "running";
+  const canSwitch = thread.lastSeq === 0 && !running;
+  const [model, setModel] = useState(thread.model ?? "");
+  useEffect(() => setModel(thread.model ?? ""), [thread.model]);
+
+  const saveModel = () => {
+    const next = model.trim() || null;
+    if (next !== thread.model)
+      void run({ type: "thread.setModel", threadId: thread.id, model: next });
+  };
+  const listId = `models-${thread.id}`;
+  const badge = PROVIDER_BADGE[thread.provider];
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {canSwitch ? (
+        <select
+          aria-label="Agent"
+          value={thread.provider}
+          onChange={async (e) => {
+            const provider = e.target.value as Thread["provider"];
+            const t = await run<Thread>({
+              type: "thread.setProvider",
+              threadId: thread.id,
+              provider,
+            });
+            if (t) rememberProvider(provider);
+          }}
+          className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-neutral-500"
+        >
+          {providers.length === 0 && <option value={thread.provider}>{thread.provider}</option>}
+          {providers
+            .filter((p) => p.supported)
+            .map((p) => (
+              <option key={p.id} value={p.id} disabled={!p.ready && p.id !== thread.provider}>
+                {displayName(p, p.id)}
+                {p.ready ? "" : " (needs setup)"}
+              </option>
+            ))}
+        </select>
+      ) : (
+        <span
+          title="The agent can't change after the conversation starts"
+          className={`rounded px-1.5 py-0.5 text-xs ${badge.className}`}
+        >
+          {displayName(status, thread.provider)}
+        </span>
+      )}
+      <input
+        aria-label="Model"
+        list={listId}
+        value={model}
+        disabled={running}
+        placeholder="Default model"
+        onChange={(e) => setModel(e.target.value)}
+        onBlur={saveModel}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setModel(thread.model ?? "");
+            e.currentTarget.blur();
+          }
+        }}
+        className="w-36 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-200 outline-none placeholder:font-sans placeholder:text-neutral-500 focus:border-neutral-500 disabled:opacity-50"
+      />
+      <datalist id={listId}>
+        {status?.models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
+      </datalist>
     </div>
   );
 }
