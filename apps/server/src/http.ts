@@ -88,7 +88,10 @@ export function createHttpApp(opts: {
         } catch (err) {
           if (!(err instanceof UserError)) console.error("[rig] command failed:", err);
           const error = err instanceof Error ? err.message : String(err);
-          ws.send(JSON.stringify({ type: "ack", id, ok: false, error } satisfies ServerMessage));
+          const code = err instanceof UserError ? err.code : undefined;
+          ws.send(
+            JSON.stringify({ type: "ack", id, ok: false, error, code } satisfies ServerMessage),
+          );
         }
       },
       onClose(_evt, ws) {

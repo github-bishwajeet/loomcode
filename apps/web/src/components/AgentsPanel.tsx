@@ -1,9 +1,10 @@
 import type { ProviderStatus } from "@rigcode/contracts";
-import { Check, CheckCircle2, CircleDashed, Clipboard, RefreshCw, XCircle } from "lucide-react";
+import { CheckCircle2, CircleDashed, RefreshCw, XCircle } from "lucide-react";
 import { useState } from "react";
 import { request } from "../lib/connection";
 import { displayName, PROVIDER_BADGE } from "../lib/providers";
 import { showToast, useRig } from "../store";
+import { FixCommand } from "./setup/FixCommand";
 
 /** Status of every coding agent Rig knows about, with the fix for anything not ready. */
 export function AgentsPanel() {
@@ -93,33 +94,5 @@ function AgentRow({ p }: { p: ProviderStatus }) {
         </div>
       )}
     </li>
-  );
-}
-
-function FixCommand({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      showToast("Couldn't copy. Select the text instead.");
-    }
-  };
-  return (
-    <div className="flex items-center gap-2">
-      <code className="min-w-0 flex-1 truncate rounded bg-neutral-950 px-2 py-1 font-mono text-xs text-neutral-300 select-all">
-        {text}
-      </code>
-      <button
-        type="button"
-        title="Copy, then run it in Terminal and click Check again"
-        onClick={copy}
-        className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
-      >
-        {copied ? <Check size={13} className="text-emerald-400" /> : <Clipboard size={13} />}
-      </button>
-    </div>
   );
 }

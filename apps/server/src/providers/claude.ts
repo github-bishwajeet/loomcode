@@ -112,7 +112,10 @@ export async function detectClaude(): Promise<Detection> {
   if (process.env.ANTHROPIC_API_KEY)
     return { ...base, signedIn: true, detail: "ANTHROPIC_API_KEY is set" };
   const viaEnv = THIRD_PARTY_ENV.find((k) => process.env[k] === "1" || process.env[k] === "true");
-  const bin = findBinary(["claude"]) ?? bundledClaudeBinary();
+  const onPath = findBinary(["claude"]);
+  const bin = onPath ?? bundledClaudeBinary();
+  // Without a `claude` on PATH, sign in with the copy bundled inside Rig.
+  const signIn = onPath || !bin ? "claude auth login" : `'${bin}' auth login`;
   if (!bin)
     return {
       ...base,
@@ -141,7 +144,7 @@ export async function detectClaude(): Promise<Detection> {
       ok: false,
       signedIn: false,
       detail: "Not signed in",
-      fix: "claude auth login",
+      fix: signIn,
     };
   } catch {
     return {

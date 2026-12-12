@@ -75,7 +75,10 @@ const info: ServerInfo = {
   version: VERSION,
   pid: process.pid,
   dataDir: dir,
-  warnings: problems.map((c) => `${c.name}: ${c.detail}${c.fix ? ` — ${c.fix}` : ""}`),
+  // Agent sign-in is shown live in the app's setup guide and Agents page, not as a fixed banner.
+  warnings: problems
+    .filter((c) => c.name !== "Claude auth")
+    .map((c) => `${c.name}: ${c.detail}${c.fix ? ` — ${c.fix}` : ""}`),
 };
 
 let orchestrator!: Orchestrator;

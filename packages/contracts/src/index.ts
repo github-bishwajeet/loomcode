@@ -229,6 +229,8 @@ export const Command = z.discriminatedUnion("type", [
   }),
   /** Re-detects installed agents. Returns ProviderStatus[]. */
   z.object({ type: z.literal("providers.list"), refresh: z.boolean().optional() }),
+  /** Checks the tools Rig itself needs (Git). Returns SystemCheck[]. */
+  z.object({ type: z.literal("system.check") }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
   z.object({
     type: z.literal("thread.rename"),
@@ -277,7 +279,19 @@ export type ServerMessage =
   | { type: "event"; event: ThreadEvent }
   | { type: "delta"; threadId: string; text: string }
   | { type: "ack"; id: string; ok: true; result?: unknown }
-  | { type: "ack"; id: string; ok: false; error: string };
+  | { type: "ack"; id: string; ok: false; error: string; code?: ErrorCode };
+
+/** Machine-readable reason for a failed command, so the UI can offer a guided fix. */
+export type ErrorCode = "folder-access";
+
+/** A tool Rig needs on this machine, and how to get it when it's missing. */
+export type SystemCheck = {
+  id: "git";
+  name: string;
+  ok: boolean;
+  detail: string;
+  fix: string | null;
+};
 
 export type ServerInfo = { version: string; pid: number; dataDir: string; warnings: string[] };
 

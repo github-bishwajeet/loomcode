@@ -161,7 +161,7 @@ function onMessage(msg: ServerMessage) {
       if (!p) return;
       pending.delete(msg.id);
       if (msg.ok) p.resolve(msg.result);
-      else p.reject(new Error(msg.error));
+      else p.reject(Object.assign(new Error(msg.error), { code: msg.code }));
       return;
     }
   }

@@ -58,8 +58,17 @@ Claude binary, and reads your login shell's environment, so your agents' logins 
 API key / Bedrock / Vertex settings) and CLIs on your PATH work when launched from the Dock. Logs:
 `~/.rigcode/logs/desktop.log`.
 
-The build is ad-hoc signed, not notarized yet, so on first launch macOS says it "could not verify
-Rig is free of malware". To open it once:
+The easiest way to install the latest release is this command in Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/github-bishwajeet/rigcode/main/scripts/install-mac.sh | sh
+```
+
+It downloads the `.dmg` from GitHub Releases, copies `Rig.app` into Applications and opens it.
+
+Rig is ad-hoc signed, not notarized yet. If you download the `.dmg` in a browser instead, macOS
+says it "could not verify Rig is free of malware" the first time, before Rig itself gets to run.
+To open it once:
 
 1. Try to open Rig, then click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
@@ -67,6 +76,11 @@ Rig is free of malware". To open it once:
 
 Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Rig.app`. After that, Rig opens
 normally. Notarized builds are planned.
+
+Once Rig is open, it walks you through the rest: a setup guide checks Git and every agent, runs
+install and sign-in commands in Terminal for you, and turns each step green as soon as it's done.
+If macOS blocks a project folder (Desktop, Documents, Downloads, external drives), Rig opens the
+right System Settings pane and adds the folder by itself once access is on.
 
 ## Commands
 

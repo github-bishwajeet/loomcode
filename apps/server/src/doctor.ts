@@ -1,4 +1,6 @@
 import { accessSync, constants, mkdirSync } from "node:fs";
+import type { SystemCheck } from "@rigcode/contracts";
+import { findBinary, parseVersion, runQuick } from "./agents/detect.js";
 import { dataDir } from "./config.js";
 import { detectClaude } from "./providers/claude.js";
 
@@ -62,6 +64,25 @@ export async function runChecks(): Promise<Check[]> {
   });
 
   return checks;
+}
+
+/** Tools Rig needs at runtime, shown in the app's setup guide. */
+export async function systemChecks(): Promise<SystemCheck[]> {
+  return [await checkGit()];
+}
+
+async function checkGit(): Promise<SystemCheck> {
+  const name = "Git";
+  const install =
+    process.platform === "darwin" ? "xcode-select --install" : "Install Git from git-scm.com";
+  const bin = findBinary(["git"]);
+  if (!bin) return { id: "git", name, ok: false, detail: "Not installed", fix: install };
+  // On a fresh Mac /usr/bin/git is only a stub until the Command Line Tools are installed.
+  const r = await runQuick(bin, ["--version"]);
+  const version = parseVersion(r.stdout);
+  return r.ok && version
+    ? { id: "git", name, ok: true, detail: `Version ${version}`, fix: null }
+    : { id: "git", name, ok: false, detail: "Needs Apple's Command Line Tools", fix: install };
 }
 
 /** Sends a tiny real prompt to prove the agent works end-to-end. Costs a few tokens. */

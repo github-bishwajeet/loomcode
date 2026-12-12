@@ -2,6 +2,7 @@ import { AlertTriangle, WifiOff } from "lucide-react";
 import { AgentsPanel } from "./components/AgentsPanel";
 import { Onboarding } from "./components/Onboarding";
 import { Sidebar } from "./components/Sidebar";
+import { SetupGuide } from "./components/setup/SetupGuide";
 import { ThreadView } from "./components/ThreadView";
 import { desktop } from "./lib/desktop";
 import { useRig } from "./store";
@@ -65,6 +66,7 @@ export function App() {
           )}
         </main>
       </div>
+      <SetupGuide />
       {toast && (
         <div
           role={toast.kind === "error" ? "alert" : "status"}

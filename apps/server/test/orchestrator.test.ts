@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -155,6 +155,32 @@ describe("orchestrator", () => {
     const a = await o.orch.handle({ type: "project.add", path: o.dir });
     const b = await o.orch.handle({ type: "project.add", path: `${o.dir}/` });
     expect(a).toEqual(b);
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "flags folders it can't read, so the UI can guide the user",
+    async () => {
+      const o = setup();
+      const locked = join(o.dir, "locked");
+      mkdirSync(locked);
+      chmodSync(locked, 0o000);
+      try {
+        await expect(o.orch.handle({ type: "project.add", path: locked })).rejects.toMatchObject({
+          code: "folder-access",
+        });
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    },
+  );
+
+  it("reports whether Git works", async () => {
+    const o = setup();
+    const [git] = (await o.orch.handle({ type: "system.check" })) as {
+      id: string;
+      ok: boolean;
+    }[];
+    expect(git).toMatchObject({ id: "git", ok: true });
   });
 });
 

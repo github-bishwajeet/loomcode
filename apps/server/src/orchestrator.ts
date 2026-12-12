@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import {
   type ApprovalOption,
   type Command,
   DEFAULT_APPROVAL_OPTIONS,
+  type ErrorCode,
   type EventBody,
   type ServerMessage,
   type Thread,
 } from "@rigcode/contracts";
 import { dataDir } from "./config.js";
+import { systemChecks } from "./doctor.js";
 import {
   abortMerge,
   compareBranches,
@@ -56,7 +58,14 @@ const envNumber = (name: string, fallback: number) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-export class UserError extends Error {}
+export class UserError extends Error {
+  constructor(
+    message: string,
+    readonly code?: ErrorCode,
+  ) {
+    super(message);
+  }
+}
 
 export class Orchestrator {
   private running = new Map<string, RunningTurn>();
@@ -171,6 +180,8 @@ export class Orchestrator {
         this.broadcast({ type: "providers", providers });
         return providers;
       }
+      case "system.check":
+        return systemChecks();
       case "thread.delete":
         return this.deleteThread(cmd.threadId);
       case "thread.rename":
@@ -239,6 +250,16 @@ export class Orchestrator {
       isDir = statSync(path).isDirectory();
     } catch {}
     if (!isDir) throw new UserError(`Folder not found: ${path}`);
+    // macOS can let Rig see a folder but not read inside it (Desktop, Documents, Downloads,
+    // external drives) until the user allows it in System Settings.
+    try {
+      readdirSync(path);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "EACCES")
+        throw new UserError(`macOS isn't letting Rig read ${path}`, "folder-access");
+      throw e;
+    }
     // Use the real path (e.g. /tmp → /private/tmp on macOS) so it matches the paths the agent reports.
     path = realpathSync(path);
     const existing = this.store.findProjectByPath(path);

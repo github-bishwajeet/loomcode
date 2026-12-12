@@ -1,5 +1,13 @@
 import { type ChildProcess, fork } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, renameSync, symlinkSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
@@ -43,12 +51,16 @@ function log(line: string) {
   } catch {}
 }
 
+// The app icon's stamped R, small enough to inline.
+const LOADING_MARK = `<svg width="48" height="48" viewBox="0 0 1024 1024" style="display:block;margin:0 auto 16px">
+<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c1f"/><stop offset="1" stop-color="#000"/></linearGradient></defs>
+<rect width="1024" height="1024" rx="228" fill="url(#t)" stroke="#333" stroke-width="8"/>
+<path fill="#f2f2f3" fill-rule="evenodd" d="M300 300H724V724H300Z M456 384H580V472H456Z M456 724V590L590 724Z M724 520L640 590L724 660Z"/></svg>`;
+
 const LOADING_HTML = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
 <html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
 background:#0a0a0a;color:#a3a3a3;font:14px -apple-system,system-ui,sans-serif;-webkit-app-region:drag">
-<div style="text-align:center"><div style="width:48px;height:48px;border-radius:11px;background:#0d9488;color:#fff;
-font:600 24px system-ui;display:flex;align-items:center;justify-content:center;margin:0 auto 16px">L</div>
-Starting Rig…</div></body></html>`)}`;
+<div style="text-align:center">${LOADING_MARK}Starting Rig…</div></body></html>`)}`;
 
 function createWindow() {
   win = new BrowserWindow({
@@ -171,6 +183,90 @@ async function boot(env: NodeJS.ProcessEnv) {
   }
 }
 
+/** System Settings panes the setup guide can open directly. */
+const SETTINGS_PANES: Record<string, string> = {
+  "files-and-folders":
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+  "full-disk-access": "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+  security: "x-apple.systempreferences:com.apple.preference.security?Security",
+};
+
+/** The only commands the UI may open in Terminal: the install and sign-in steps Rig suggests. */
+const SETUP_COMMANDS = [
+  /^xcode-select --install$/,
+  /^claude auth login$/,
+  /^'\/[^']*\/claude' auth login$/,
+  /^codex login$/,
+  /^gemini$/,
+  /^opencode auth login$/,
+  /^cursor-agent (login|update)$/,
+  /^npm install -g (@openai\/codex|@google\/gemini-cli|opencode-ai)(@latest)?$/,
+  /^curl https:\/\/cursor\.com\/install -fsS \| bash$/,
+];
+
+const isSetupCommand = (command: string) => SETUP_COMMANDS.some((re) => re.test(command));
+
+/** Opens Terminal running `command` in the user's login shell, via a .command file. */
+async function runInTerminal(command: string): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  const dir = join(dataDir, "setup");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "rig-setup.command");
+  writeFileSync(
+    file,
+    `#!/bin/zsh -l
+clear
+echo "Rig setup: ${command.replace(/["$`\\]/g, "\\$&")}"
+echo
+${command}
+echo
+echo "Finished. Close this window and go back to Rig; it notices the change by itself."
+`,
+  );
+  chmodSync(file, 0o755);
+  const error = await shell.openPath(file);
+  if (error) log(`Could not open Terminal: ${error}`);
+  return !error;
+}
+
+const MOVE_PROMPT_OFF = join(dataDir, "no-move-prompt");
+
+/** Offers to move a packaged app that runs from Downloads or a disk image. True when relaunching. */
+async function offerMoveToApplications(): Promise<boolean> {
+  if (isDev || process.platform !== "darwin" || app.isInApplicationsFolder()) return false;
+  if (existsSync(MOVE_PROMPT_OFF)) return false;
+  const { response, checkboxChecked } = await dialog.showMessageBox({
+    type: "question",
+    message: "Move Rig to your Applications folder?",
+    detail:
+      "Rig is running from outside Applications, for example straight from the disk image or Downloads. Moving it lets macOS remember your approvals and keeps Rig in one place.",
+    buttons: ["Move to Applications", "Not Now"],
+    defaultId: 0,
+    cancelId: 1,
+    checkboxLabel: "Don't ask again",
+  });
+  if (response !== 0) {
+    if (checkboxChecked) writeFileSync(MOVE_PROMPT_OFF, "");
+    return false;
+  }
+  try {
+    // Quits and relaunches from /Applications on success.
+    return app.moveToApplicationsFolder({
+      conflictHandler: (conflict) => {
+        if (conflict !== "existsAndRunning") return true;
+        dialog.showErrorBox(
+          "Rig",
+          "Another copy of Rig is running from Applications. Quit it first.",
+        );
+        return false;
+      },
+    });
+  } catch (err) {
+    dialog.showErrorBox("Couldn't move Rig", (err as Error).message);
+    return false;
+  }
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -190,9 +286,22 @@ if (!app.requestSingleInstanceLock()) {
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
 
+  ipcMain.handle("rig:open-settings", async (_e, pane: unknown) => {
+    const url = typeof pane === "string" ? SETTINGS_PANES[pane] : undefined;
+    if (!url || process.platform !== "darwin") return false;
+    await shell.openExternal(url);
+    return true;
+  });
+
+  ipcMain.handle("rig:run-in-terminal", async (_e, command: unknown) => {
+    if (typeof command !== "string" || !isSetupCommand(command)) return false;
+    return runInTerminal(command);
+  });
+
   app.whenReady().then(async () => {
     mkdirSync(join(dataDir, "logs"), { recursive: true });
     log(`Rig desktop ${app.getVersion()} starting (${isDev ? "dev" : "packaged"})`);
+    if (await offerMoveToApplications()) return;
     createWindow();
     const env = isDev ? process.env : await loadShellEnv();
     await boot(env);
