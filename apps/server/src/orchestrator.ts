@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import type { Command, EventBody, ServerMessage, Thread } from "@loomcode/contracts";
@@ -94,12 +94,14 @@ export class Orchestrator {
   // ---------- internals ----------
 
   private addProject(rawPath: string) {
-    const path = resolve(rawPath.trim().replace(/^~(?=$|\/)/, homedir()));
+    let path = resolve(rawPath.trim().replace(/^~(?=$|\/)/, homedir()));
     let isDir = false;
     try {
       isDir = statSync(path).isDirectory();
     } catch {}
     if (!isDir) throw new UserError(`Folder not found: ${path}`);
+    // Use the real path (e.g. /tmp → /private/tmp on macOS) so it matches the paths the agent reports.
+    path = realpathSync(path);
     const existing = this.store.findProjectByPath(path);
     if (existing) return existing;
     const project = this.store.addProject(basename(path) || path, path);
