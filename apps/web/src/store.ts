@@ -1,6 +1,16 @@
-import type { Project, ProviderStatus, ServerInfo, Thread, ThreadEvent } from "@rigcode/contracts";
+import type {
+  ImageUpload,
+  Project,
+  ProviderStatus,
+  ServerInfo,
+  Thread,
+  ThreadEvent,
+} from "@rigcode/contracts";
 import { toast } from "sonner";
 import { create } from "zustand";
+
+/** A message waiting for the agent to finish its turn. */
+export type Queued = { id: string; text: string; images: ImageUpload[] };
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
 
@@ -16,6 +26,8 @@ type State = {
   streaming: Record<string, string>;
   /** The model's thinking as it streams, until its answer (or a tool call) starts. */
   thinking: Record<string, string>;
+  /** Messages written while the agent was busy, sent in order once it's free. Per thread. */
+  queued: Record<string, Queued[]>;
   selectedThreadId: string | null;
   /** Main area: the selected thread, or the agents status page. */
   view: "thread" | "agents";
@@ -32,6 +44,7 @@ export const useRig = create<State>(() => ({
   events: {},
   streaming: {},
   thinking: {},
+  queued: {},
   selectedThreadId: localStorage.getItem("rig.selectedThread"),
   view: "thread",
   focus: null,

@@ -627,7 +627,12 @@ export function createCodexProvider(opts: CodexOptions = {}): ProviderAdapter {
         const started = obj(
           await peer.request("turn/start", {
             threadId,
-            input: [{ type: "text", text: input.prompt, text_elements: [] }],
+            input: [
+              ...(input.prompt.trim()
+                ? [{ type: "text", text: input.prompt, text_elements: [] }]
+                : []),
+              ...input.images.map((image) => ({ type: "localImage", path: image.path })),
+            ],
             ...(input.model ? { model: input.model } : {}),
           }),
         );

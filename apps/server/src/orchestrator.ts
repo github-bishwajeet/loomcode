@@ -8,11 +8,13 @@ import {
   DEFAULT_APPROVAL_OPTIONS,
   type ErrorCode,
   type EventBody,
+  type ImageUpload,
   type ServerMessage,
   type Thread,
 } from "@rigcode/contracts";
 import { dataDir } from "./config.js";
 import { systemChecks } from "./doctor.js";
+import { saveImages, searchFiles } from "./files.js";
 import {
   abortMerge,
   compareBranches,
@@ -28,7 +30,12 @@ import {
   updateFromBase,
 } from "./git.js";
 import type { ProviderRegistry } from "./providers/registry.js";
-import type { ApprovalAnswer, ApprovalDecision, ApprovalRequest } from "./providers/types.js";
+import type {
+  ApprovalAnswer,
+  ApprovalDecision,
+  ApprovalRequest,
+  TurnInput,
+} from "./providers/types.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
 
 type PendingApproval = {
@@ -218,7 +225,9 @@ export class Orchestrator {
         this.requireThread(cmd.threadId);
         return this.store.eventsAfter(cmd.threadId, cmd.afterSeq);
       case "turn.send":
-        return this.sendTurn(cmd.threadId, cmd.text);
+        return this.sendTurn(cmd.threadId, cmd.text, cmd.images ?? []);
+      case "project.files":
+        return searchFiles(this.gitCwd(cmd.projectId, cmd.threadId), cmd.query);
       case "turn.interrupt":
         this.running.get(cmd.threadId)?.abort.abort();
         return;
@@ -426,7 +435,8 @@ export class Orchestrator {
     return event;
   }
 
-  private sendTurn(threadId: string, text: string) {
+  private sendTurn(threadId: string, text: string, uploads: ImageUpload[]) {
+    if (!text.trim() && !uploads.length) throw new UserError("The message is empty");
     const thread = this.requireThread(threadId);
     const project = this.store.getProject(thread.projectId);
     if (!project) throw new UserError("Project not found");
@@ -438,11 +448,25 @@ export class Orchestrator {
         `${this.running.size} turns are already running. Wait for one to finish, or stop one.`,
       );
 
-    this.append(threadId, { type: "user.message", text });
+    let saved: ReturnType<typeof saveImages>;
+    try {
+      saved = saveImages(uploads);
+    } catch (err) {
+      throw new UserError((err as Error).message);
+    }
+    this.append(threadId, {
+      type: "user.message",
+      text,
+      ...(saved.refs.length ? { images: saved.refs } : {}),
+    });
+    const images = saved.paths.map((path, i) => ({
+      path,
+      mediaType: saved.refs[i]?.mediaType ?? "image/png",
+    }));
     this.append(threadId, { type: "turn.started" });
     const title =
       thread.title === DEFAULT_TITLE
-        ? text.trim().split("\n")[0]?.slice(0, 60) || DEFAULT_TITLE
+        ? text.trim().split("\n")[0]?.slice(0, 60) || (images.length ? "Image" : DEFAULT_TITLE)
         : thread.title;
     // Writing in an archived thread brings it back to the list.
     this.emitThread(
@@ -461,6 +485,7 @@ export class Orchestrator {
       threadId,
       thread.worktree?.path ?? project.path,
       text,
+      images,
       thread,
       turn,
     );
@@ -471,6 +496,7 @@ export class Orchestrator {
     threadId: string,
     cwd: string,
     prompt: string,
+    images: TurnInput["images"],
     thread: Thread,
     turn: RunningTurn,
   ) {
@@ -577,6 +603,7 @@ export class Orchestrator {
       for await (const out of adapter.runTurn({
         cwd,
         prompt,
+        images,
         sessionId: thread.sessionId,
         model: thread.model,
         mode: thread.mode,
@@ -599,6 +626,7 @@ export class Orchestrator {
               type: "session.init",
               sessionId: out.sessionId,
               model: out.model,
+              ...(out.commands?.length ? { commands: out.commands } : {}),
             });
           }
         } else {

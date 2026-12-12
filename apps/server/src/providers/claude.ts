@@ -1,7 +1,12 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { type PermissionUpdate, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  type PermissionUpdate,
+  query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { findBinary, runQuick } from "../agents/detect.js";
 import type { Detection, ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
 
@@ -18,6 +23,25 @@ function stringifyToolResult(content: unknown): string {
   return text.length > MAX_RESULT_CHARS
     ? `${text.slice(0, MAX_RESULT_CHARS)}\n… (truncated)`
     : text;
+}
+
+/** A one-message stream: the text plus each image inline, so Claude sees the pictures. */
+async function* withImages(
+  text: string,
+  images: TurnInput["images"],
+): AsyncGenerator<SDKUserMessage> {
+  const content = [
+    ...images.map((image) => ({
+      type: "image" as const,
+      source: {
+        type: "base64" as const,
+        media_type: image.mediaType as "image/png",
+        data: readFileSync(image.path).toString("base64"),
+      },
+    })),
+    ...(text.trim() ? [{ type: "text" as const, text }] : []),
+  ];
+  yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
 }
 
 const EDIT_TOOLS = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
@@ -57,7 +81,13 @@ export function alwaysFor(
 export function* translate(m: SDKMessage): Generator<ProviderOutput> {
   switch (m.type) {
     case "system":
-      if (m.subtype === "init") yield { kind: "session", sessionId: m.session_id, model: m.model };
+      if (m.subtype === "init")
+        yield {
+          kind: "session",
+          sessionId: m.session_id,
+          model: m.model,
+          commands: m.slash_commands,
+        };
       return;
     case "stream_event": {
       if (m.parent_tool_use_id) return; // ignore sub-agent streams
@@ -234,7 +264,7 @@ export const claudeProvider: ProviderAdapter = {
     const stderr: string[] = [];
 
     const q = query({
-      prompt: input.prompt,
+      prompt: input.images.length ? withImages(input.prompt, input.images) : input.prompt,
       options: {
         cwd: input.cwd,
         pathToClaudeCodeExecutable: claudeExecutable() ?? undefined,

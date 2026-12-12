@@ -264,6 +264,7 @@ describe("Codex adapter (fake app-server)", () => {
     const gen = codex.runTurn({
       cwd: "/tmp",
       prompt: "hi",
+      images: [],
       sessionId: null,
       model: null,
       mode: "ask",

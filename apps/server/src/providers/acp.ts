@@ -20,12 +20,13 @@ import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
 import { VERSION } from "../config.js";
 import { cliDetector } from "./registry.js";
-import type {
-  ApprovalRequest,
-  Detection,
-  ProviderAdapter,
-  ProviderOutput,
-  TurnInput,
+import {
+  type ApprovalRequest,
+  type Detection,
+  type ProviderAdapter,
+  type ProviderOutput,
+  promptWithImagePaths,
+  type TurnInput,
 } from "./types.js";
 
 const MAX_OUTPUT_CHARS = 20_000;
@@ -671,7 +672,7 @@ export function createAcpProvider(spec: AcpSpec, opts: AcpOptions = {}): Provide
       const prompt = peer
         .request(
           "session/prompt",
-          { sessionId: sid, prompt: [{ type: "text", text: input.prompt }] },
+          { sessionId: sid, prompt: [{ type: "text", text: promptWithImagePaths(input) }] },
           0,
         )
         .then((r) => {

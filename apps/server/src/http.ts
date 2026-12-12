@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createNodeWebSocket } from "@hono/node-ws";
@@ -11,6 +11,7 @@ import {
 import { Hono } from "hono";
 import type { WSContext } from "hono/ws";
 import { APP_ID } from "./config.js";
+import { attachmentFile } from "./files.js";
 import { type Orchestrator, UserError } from "./orchestrator.js";
 import type { Store } from "./store.js";
 
@@ -48,6 +49,18 @@ export function createHttpApp(opts: {
     c.json({ app: APP_ID, pid: process.pid, version: opts.info.version }),
   );
   app.get("/__rig/server", (c) => c.json({ wsUrl: `ws://${c.req.header("host")}/ws` }));
+
+  // Images sent in messages. Ids are random, and only Rig's own file names are accepted.
+  app.get("/__rig/attachments/:id", (c) => {
+    const file = attachmentFile(c.req.param("id"));
+    if (!file || !existsSync(file)) return c.notFound();
+    const ext = file.split(".").pop() as string;
+    const type = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[ext];
+    return c.body(readFileSync(file), 200, {
+      "content-type": type ?? "application/octet-stream",
+      "cache-control": "private, max-age=31536000, immutable",
+    });
+  });
 
   app.use("/ws", async (c, next) => {
     if (!isAllowedOrigin(c.req.header("origin"))) return c.text("Forbidden origin", 403);

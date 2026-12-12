@@ -13,7 +13,7 @@ export type ProviderOutput =
   | { kind: "event"; body: EventBody }
   /** Live text as it streams. `reasoning` marks the model's thinking rather than its answer. */
   | { kind: "delta"; text: string; reasoning?: boolean }
-  | { kind: "session"; sessionId: string; model: string };
+  | { kind: "session"; sessionId: string; model: string; commands?: string[] };
 
 export type ApprovalDecision = "allow" | "deny";
 
@@ -36,6 +36,8 @@ export type ApprovalAnswer = { decision: ApprovalDecision; optionId: string };
 export type TurnInput = {
   cwd: string;
   prompt: string;
+  /** Images sent with the message, saved on disk. Adapters that can't take images get the paths. */
+  images: { path: string; mediaType: string }[];
   sessionId: string | null;
   /** null = provider default. */
   model: string | null;
@@ -68,4 +70,11 @@ export interface ProviderAdapter {
   runTurn(input: TurnInput): AsyncIterable<ProviderOutput>;
   /** Stops any long-lived processes. */
   shutdown?(): Promise<void>;
+}
+
+/** For agents that can't take pictures directly: the prompt plus where the images are saved. */
+export function promptWithImagePaths(input: Pick<TurnInput, "prompt" | "images">): string {
+  if (!input.images.length) return input.prompt;
+  const list = input.images.map((i) => `- ${i.path}`).join("\n");
+  return `${input.prompt}\n\nAttached images (read them from disk):\n${list}`.trim();
 }

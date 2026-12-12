@@ -5,7 +5,6 @@ import {
   type ThreadEvent,
 } from "@rigcode/contracts";
 import {
-  ArrowUp,
   Brain,
   Check,
   ChevronRight,
@@ -15,7 +14,6 @@ import {
   Info,
   ShieldAlert,
   ShieldCheck,
-  Square,
   X,
 } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -32,12 +30,6 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupTextarea,
-} from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
@@ -49,10 +41,11 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { loadThread, request, run } from "../lib/connection";
+import { loadThread, run } from "../lib/connection";
 import { displayName, rememberProvider } from "../lib/providers";
-import { set, showToast, useRig } from "../store";
+import { set, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
+import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
@@ -270,7 +263,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           </div>
         </div>
 
-        <Composer thread={thread} agent={agent} />
+        <Composer thread={thread} agent={agent} events={events} />
       </div>
       {showChanges && (
         <ChangesPanel
@@ -401,8 +394,31 @@ const EventItem = memo(function EventItem(props: {
     case "user.message":
       return (
         <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-[18px] bg-secondary px-3.5 py-2 leading-relaxed whitespace-pre-wrap text-secondary-foreground">
-            {e.text}
+          <div className="flex max-w-[85%] flex-col items-end gap-1.5">
+            {e.images?.length ? (
+              <div className="flex flex-wrap justify-end gap-1.5">
+                {e.images.map((img) => (
+                  <a
+                    key={img.id}
+                    href={`/__rig/attachments/${img.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={img.name}
+                  >
+                    <img
+                      src={`/__rig/attachments/${img.id}`}
+                      alt={img.name}
+                      className="max-h-40 max-w-60 rounded-xl border object-cover"
+                    />
+                  </a>
+                ))}
+              </div>
+            ) : null}
+            {e.text && (
+              <div className="rounded-[18px] bg-secondary px-3.5 py-2 leading-relaxed whitespace-pre-wrap text-secondary-foreground">
+                {e.text}
+              </div>
+            )}
           </div>
         </div>
       );
@@ -729,79 +745,5 @@ function ModeToggle({ thread, agent }: { thread: Thread; agent: string }) {
         {auto ? "Auto-approve" : perTool ? "Ask first" : "Read-only"}
       </Button>
     </Hint>
-  );
-}
-
-function Composer({ thread, agent }: { thread: Thread; agent: string }) {
-  const [text, setText] = useState("");
-  const connected = useRig((s) => s.status === "connected");
-  const running = thread.status === "running";
-  const input = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => input.current?.focus(), []);
-
-  const send = async () => {
-    const value = text.trim();
-    if (!value || running || !connected) return;
-    setText("");
-    try {
-      await request({ type: "turn.send", threadId: thread.id, text: value });
-    } catch (err) {
-      setText(value); // give the text back so nothing is lost
-      showToast((err as Error).message);
-    }
-  };
-
-  return (
-    <div className="px-5 pt-2 pb-4">
-      <InputGroup className="mx-auto max-w-3xl rounded-xl bg-card shadow-sm dark:bg-card">
-        <InputGroupTextarea
-          ref={input}
-          rows={1}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          placeholder={
-            running
-              ? `Write your next message while ${agent} replies`
-              : `Ask ${agent} to build, fix, or explain something`
-          }
-          className="field-sizing-content max-h-60 min-h-16 text-sm"
-        />
-        <InputGroupAddon align="block-end" className="justify-between">
-          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-            <ProviderIcon id={thread.provider} size={12} />
-            {running
-              ? `${agent} is replying. Stop interrupts it.`
-              : "Enter to send, Shift+Enter for a new line"}
-          </span>
-          {running ? (
-            <InputGroupButton
-              variant="secondary"
-              size="icon-sm"
-              aria-label="Stop"
-              onClick={() => run({ type: "turn.interrupt", threadId: thread.id })}
-            >
-              <Square fill="currentColor" />
-            </InputGroupButton>
-          ) : (
-            <InputGroupButton
-              variant="default"
-              size="icon-sm"
-              aria-label="Send"
-              disabled={!text.trim() || !connected}
-              onClick={() => void send()}
-            >
-              <ArrowUp />
-            </InputGroupButton>
-          )}
-        </InputGroupAddon>
-      </InputGroup>
-    </div>
   );
 }

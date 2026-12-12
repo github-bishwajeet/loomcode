@@ -47,6 +47,30 @@ export const ApprovalOption = z.object({
 });
 export type ApprovalOption = z.infer<typeof ApprovalOption>;
 
+// ---------- Images ----------
+
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export const MAX_IMAGES = 8;
+/** Per image, after base64 decoding. */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/** An image as the composer sends it. */
+export const ImageUpload = z.object({
+  name: z.string().max(200),
+  mediaType: z.enum(IMAGE_TYPES),
+  /** Base64, no data: prefix. */
+  data: z.string().max(Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 4),
+});
+export type ImageUpload = z.infer<typeof ImageUpload>;
+
+/** A stored image, as messages reference it. */
+export const ImageRef = z.object({
+  id: z.string(),
+  name: z.string(),
+  mediaType: z.enum(IMAGE_TYPES),
+});
+export type ImageRef = z.infer<typeof ImageRef>;
+
 export const ApprovalKind = z.enum(["command", "file", "permission", "question", "other"]);
 export type ApprovalKind = z.infer<typeof ApprovalKind>;
 
@@ -125,9 +149,20 @@ export type Thread = z.infer<typeof Thread>;
 // ---------- Persisted thread events (append-only, ordered by seq) ----------
 
 export const EventBody = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("user.message"), text: z.string() }),
+  z.object({
+    type: z.literal("user.message"),
+    text: z.string(),
+    /** Pictures sent with the message; served at /__rig/attachments/<id>. */
+    images: z.array(ImageRef).optional(),
+  }),
   z.object({ type: z.literal("turn.started") }),
-  z.object({ type: z.literal("session.init"), sessionId: z.string(), model: z.string() }),
+  z.object({
+    type: z.literal("session.init"),
+    sessionId: z.string(),
+    model: z.string(),
+    /** Slash commands the agent offers (Claude's built-ins, skills and custom commands). */
+    commands: z.array(z.string()).optional(),
+  }),
   z.object({ type: z.literal("assistant.text"), text: z.string() }),
   z.object({
     type: z.literal("tool.call"),
@@ -245,7 +280,19 @@ export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thread.search"), query: z.string().min(1).max(200) }),
   z.object({ type: z.literal("thread.setMode"), threadId: z.string(), mode: ApprovalMode }),
   z.object({ type: z.literal("thread.history"), threadId: z.string(), afterSeq: z.number() }),
-  z.object({ type: z.literal("turn.send"), threadId: z.string(), text: z.string().min(1) }),
+  z.object({
+    type: z.literal("turn.send"),
+    threadId: z.string(),
+    text: z.string(),
+    images: z.array(ImageUpload).max(MAX_IMAGES).optional(),
+  }),
+  /** Files in the project (or the thread's worktree) matching `query`, best first, for @-mentions. */
+  z.object({
+    type: z.literal("project.files"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    query: z.string(),
+  }),
   z.object({ type: z.literal("turn.interrupt"), threadId: z.string() }),
   z.object({
     type: z.literal("approval.respond"),

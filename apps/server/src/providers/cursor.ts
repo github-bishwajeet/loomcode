@@ -8,7 +8,13 @@ import { findBinary, runQuick } from "../agents/detect.js";
 import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
 import { cliDetector } from "./registry.js";
-import type { Detection, ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
+import {
+  type Detection,
+  type ProviderAdapter,
+  type ProviderOutput,
+  promptWithImagePaths,
+  type TurnInput,
+} from "./types.js";
 
 const MAX_OUTPUT_CHARS = 20_000;
 const BINARIES = ["cursor-agent"];
@@ -268,7 +274,7 @@ export function createCursorProvider(opts: CursorOptions = {}): ProviderAdapter 
       ...(resume ? ["--resume", resume] : []),
       ...(input.model ? ["--model", input.model] : []),
       "--",
-      input.prompt,
+      promptWithImagePaths(input),
     ];
     const state = newCursorTurnState();
     const queue = new AsyncQueue<ProviderOutput>();
