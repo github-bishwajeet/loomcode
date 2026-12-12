@@ -56,7 +56,7 @@ import { ChangesPanel } from "./ChangesPanel";
 import { Markdown } from "./Markdown";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
-import { ToolCall, ToolPreview } from "./ToolCall";
+import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
 type Results = Map<string, { isError: boolean; content: string }>;
@@ -102,6 +102,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     }
     return { results, resolved };
   }, [events]);
+  const items = useMemo(() => groupEvents(events, results, resolved), [events, results, resolved]);
 
   // Stick to the bottom while new output arrives, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);
@@ -237,19 +238,31 @@ export function ThreadView({ thread }: { thread: Thread }) {
                 </p>
               </div>
             )}
-            {events.map((e) => (
-              <div key={e.seq} data-seq={e.seq} className="rounded-lg empty:hidden">
-                <EventItem
-                  event={e}
-                  cwd={cwd}
-                  results={results}
-                  resolved={resolved}
-                  running={running}
-                  threadId={thread.id}
-                  agent={agent}
-                />
-              </div>
-            ))}
+            {items.map((item, i) =>
+              item.kind === "tools" ? (
+                <div key={item.seq} data-seq={item.seq}>
+                  <ToolGroup
+                    steps={item.steps}
+                    cwd={cwd}
+                    live={running && i === items.length - 1}
+                  />
+                </div>
+              ) : (
+                <div
+                  key={item.event.seq}
+                  data-seq={item.event.seq}
+                  className="rounded-lg empty:hidden"
+                >
+                  <EventItem
+                    event={item.event}
+                    resolved={resolved}
+                    running={running}
+                    threadId={thread.id}
+                    agent={agent}
+                  />
+                </div>
+              ),
+            )}
             {streaming && <LiveReply threadId={thread.id} />}
             {running && !streaming && (
               <Activity thread={thread} agent={agent} events={events} results={results} />
@@ -271,6 +284,49 @@ export function ThreadView({ thread }: { thread: Thread }) {
       )}
     </div>
   );
+}
+
+const HIDDEN_TOOLS = new Set(["ToolSearch"]);
+
+type Item =
+  | { kind: "event"; event: ThreadEvent }
+  | { kind: "tools"; seq: number; steps: ToolStep[] };
+
+/**
+ * Folds tool calls in a row into one item, like T3 Code's work log. Events that show nothing
+ * (results, session info, approvals that were allowed) don't break a run.
+ */
+function groupEvents(events: ThreadEvent[], results: Results, resolved: Resolved): Item[] {
+  const items: Item[] = [];
+  let run: Extract<Item, { kind: "tools" }> | null = null;
+  for (const e of events) {
+    // Claude loading its own tool list: bookkeeping, not work.
+    if (e.type === "tool.call" && HIDDEN_TOOLS.has(e.name)) continue;
+    if (e.type === "tool.call") {
+      const step = {
+        id: e.toolUseId,
+        name: e.name,
+        input: (e.input ?? {}) as Record<string, unknown>,
+        result: results.get(e.toolUseId),
+      };
+      if (run) run.steps.push(step);
+      else {
+        run = { kind: "tools", seq: e.seq, steps: [step] };
+        items.push(run);
+      }
+      continue;
+    }
+    const silent =
+      e.type === "tool.result" ||
+      e.type === "approval.resolved" ||
+      e.type === "session.init" ||
+      e.type === "turn.started" ||
+      (e.type === "approval.requested" && resolved.get(e.approvalId)?.decision === "allow");
+    if (silent) continue;
+    run = null;
+    items.push({ kind: "event", event: e });
+  }
+  return items;
 }
 
 /** The reply as it streams in. */
@@ -335,14 +391,12 @@ function formatDone(durationMs?: number, costUsd?: number) {
 
 const EventItem = memo(function EventItem(props: {
   event: ThreadEvent;
-  cwd: string;
-  results: Results;
   resolved: Resolved;
   running: boolean;
   threadId: string;
   agent: string;
 }) {
-  const { event: e, cwd, results, resolved, running, threadId, agent } = props;
+  const { event: e, resolved, running, threadId, agent } = props;
   switch (e.type) {
     case "user.message":
       return (
@@ -358,15 +412,8 @@ const EventItem = memo(function EventItem(props: {
           <Markdown text={e.text} />
         </div>
       );
-    case "tool.call":
-      return (
-        <ToolCall
-          name={e.name}
-          input={(e.input ?? {}) as Record<string, unknown>}
-          result={results.get(e.toolUseId)}
-          cwd={cwd}
-        />
-      );
+    case "tool.call": // shown by <ToolGroup>
+      return null;
     case "approval.requested": {
       const answer = resolved.get(e.approvalId);
       if (answer) {

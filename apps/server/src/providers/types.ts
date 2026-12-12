@@ -24,6 +24,11 @@ export type ApprovalRequest = {
   kind?: ApprovalKind;
   title?: string;
   options?: ApprovalOption[];
+  /**
+   * Lets the user allow this kind of action for the rest of the thread. Requests with the same
+   * key are then allowed without asking. Only used with the default Allow / Deny choices.
+   */
+  always?: { key: string; label: string };
 };
 
 export type ApprovalAnswer = { decision: ApprovalDecision; optionId: string };

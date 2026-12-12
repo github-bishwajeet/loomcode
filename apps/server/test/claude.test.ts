@@ -36,3 +36,25 @@ describe("claude translate", () => {
     ]);
   });
 });
+
+describe("claude always-allow", () => {
+  it("allows per site, all edits, or a suggested command prefix", async () => {
+    const { alwaysFor } = await import("../src/providers/claude.js");
+    expect(alwaysFor("WebFetch", { url: "https://docs.example.com/a" })).toEqual({
+      key: "WebFetch:docs.example.com",
+      label: "Always allow docs.example.com",
+    });
+    expect(alwaysFor("Write", {})?.key).toBe("edits");
+    expect(
+      alwaysFor("Bash", { command: "npm test -- x" }, [
+        {
+          type: "addRules",
+          behavior: "allow",
+          destination: "localSettings",
+          rules: [{ toolName: "Bash", ruleContent: "npm test:*" }],
+        },
+      ]),
+    ).toEqual({ key: "Bash:npm test", label: "Always allow npm test" });
+    expect(alwaysFor("Bash", { command: "rm -rf x" })).toBeUndefined();
+  });
+});

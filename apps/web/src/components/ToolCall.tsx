@@ -1,6 +1,16 @@
-import { ChevronRight, FilePen, FileText, Search, Terminal, Wrench } from "lucide-react";
+import {
+  ChevronRight,
+  FilePen,
+  FileText,
+  Globe,
+  ListTodo,
+  Search,
+  Terminal,
+  Wrench,
+} from "lucide-react";
 import { useState } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { Highlighted, languageFor } from "../lib/highlight";
 import { Diff, UnifiedDiff } from "./Diff";
@@ -30,6 +40,8 @@ function icon(name: string) {
   if (name === "Read") return <FileText size={14} />;
   if (name === "Bash") return <Terminal size={14} />;
   if (["Grep", "Glob", "WebSearch"].includes(name)) return <Search size={14} />;
+  if (name === "WebFetch") return <Globe size={14} />;
+  if (name === "TodoWrite") return <ListTodo size={14} />;
   return <Wrench size={14} />;
 }
 
@@ -73,6 +85,13 @@ export function ToolPreview({ name, input }: { name: string; input: Input }) {
         })}
       </div>
     );
+  if (name === "WebFetch")
+    return (
+      <div className="space-y-1 rounded-md border border-border bg-background p-2 text-xs">
+        <div className="font-mono break-all text-foreground/90">{str(input.url)}</div>
+        {str(input.prompt) && <div className="text-muted-foreground">{str(input.prompt)}</div>}
+      </div>
+    );
   if (name === "Bash")
     return (
       <pre className="overflow-x-auto rounded-md border border-border bg-background p-2 font-mono text-xs text-foreground/90">
@@ -86,55 +105,82 @@ export function ToolPreview({ name, input }: { name: string; input: Input }) {
   );
 }
 
-export function ToolCall({
-  name,
-  input,
-  result,
-  cwd,
-}: {
-  name: string;
-  input: Input;
-  result: Result;
-  cwd: string;
-}) {
-  const isEdit = ["Edit", "MultiEdit", "Write", "Patch"].includes(name);
-  const [open, setOpen] = useState(isEdit);
-  const state = !result ? "running" : result.isError ? "error" : "ok";
+const EDITS = ["Edit", "MultiEdit", "Write", "NotebookEdit", "Patch"];
 
+/** What a step did, in words: "Ran", "Read", "Edited"… */
+function verb(name: string, done: boolean): string {
+  const v: Record<string, [string, string]> = {
+    Bash: ["Running", "Ran"],
+    Read: ["Reading", "Read"],
+    Edit: ["Editing", "Edited"],
+    MultiEdit: ["Editing", "Edited"],
+    Patch: ["Editing", "Edited"],
+    NotebookEdit: ["Editing", "Edited"],
+    Write: ["Writing", "Wrote"],
+    Grep: ["Searching", "Searched"],
+    Glob: ["Finding files", "Found files"],
+    WebFetch: ["Fetching", "Fetched"],
+    WebSearch: ["Searching the web", "Searched the web"],
+    TodoWrite: ["Updating the plan", "Updated the plan"],
+    Task: ["Running an agent", "Ran an agent"],
+  };
+  return v[name]?.[done ? 1 : 0] ?? name;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "Ran 3 commands, read 2 files, edited 1 file". */
+function groupSummary(calls: ToolStep[]): string {
+  const count = (pred: (n: string) => boolean) => calls.filter((c) => pred(c.name)).length;
+  const parts: string[] = [];
+  const commands = count((n) => n === "Bash");
+  const reads = count((n) => n === "Read");
+  const edits = count((n) => EDITS.includes(n));
+  const searches = count((n) => ["Grep", "Glob", "WebSearch"].includes(n));
+  const fetches = count((n) => n === "WebFetch");
+  const other = calls.length - commands - reads - edits - searches - fetches;
+  if (commands) parts.push(`ran ${plural(commands, "command", "commands")}`);
+  if (reads) parts.push(`read ${plural(reads, "file", "files")}`);
+  if (edits) parts.push(`edited ${plural(edits, "file", "files")}`);
+  if (searches) parts.push(`searched ${plural(searches, "time", "times")}`);
+  if (fetches) parts.push(`fetched ${plural(fetches, "page", "pages")}`);
+  if (other) parts.push(`used ${plural(other, "other tool", "other tools")}`);
+  const text = parts.join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export type ToolStep = { id: string; name: string; input: Input; result: Result };
+
+/** One step as a single quiet line, expandable to its input and output. */
+function ToolRow({ step, cwd }: { step: ToolStep; cwd: string }) {
+  const [open, setOpen] = useState(false);
+  const { name, input, result } = step;
+  const running = !result;
+  const isEdit = EDITS.includes(name);
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className="overflow-hidden rounded-lg border bg-card/60 transition-colors hover:bg-card"
-    >
-      <CollapsibleTrigger className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset">
-        <ChevronRight
-          size={14}
-          className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-        />
-        <span className="shrink-0 text-muted-foreground">{icon(name)}</span>
-        <span className="shrink-0 font-medium">{name}</span>
-        <span className="truncate font-mono text-2xs text-muted-foreground">
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="group/row flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+        <span className="shrink-0">{running ? <Spinner className="size-3.5" /> : icon(name)}</span>
+        <span className={cn("shrink-0", running && "rig-shimmer")}>{verb(name, !running)}</span>
+        <span className="truncate font-mono text-2xs text-muted-foreground/80">
           {summary(name, input, cwd)}
         </span>
-        <span
+        {result?.isError && <span className="shrink-0 text-2xs text-red-400">failed</span>}
+        <ChevronRight
+          size={12}
           className={cn(
-            "ml-auto size-2 shrink-0 rounded-full",
-            state === "running"
-              ? "animate-pulse bg-sky-400"
-              : state === "error"
-                ? "bg-red-500"
-                : "bg-emerald-500",
+            "ml-auto shrink-0 opacity-0 transition group-hover/row:opacity-100",
+            open && "rotate-90 opacity-100",
           )}
         />
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="space-y-2 border-t p-2">
+        <div className="mt-1 mb-2 ml-6 space-y-2">
           <ToolPreview name={name} input={input} />
           {result && !(isEdit && !result.isError) && (
             <pre
               className={cn(
-                "max-h-80 overflow-auto rounded-md bg-background p-2 font-mono text-xs whitespace-pre-wrap",
+                "max-h-80 overflow-auto rounded-md border bg-background p-2 font-mono text-xs whitespace-pre-wrap",
                 result.isError ? "text-destructive" : "text-muted-foreground",
               )}
             >
@@ -143,6 +189,41 @@ export function ToolCall({
           )}
         </div>
       </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/**
+ * A run of tool calls in a row, folded into one line ("Ran 3 commands, read 2 files"). While the
+ * agent is still on it, the step in progress shows below; open it to see every step.
+ */
+export function ToolGroup({ steps, cwd, live }: { steps: ToolStep[]; cwd: string; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (steps.length === 1) return <ToolRow step={steps[0] as ToolStep} cwd={cwd} />;
+  const current = live ? steps.findLast((s) => !s.result) : undefined;
+  const failed = steps.filter((s) => s.result?.isError).length;
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="group/grp flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+        <span>{groupSummary(steps)}</span>
+        {failed > 0 && <span className="text-2xs text-red-400">{failed} failed</span>}
+        <ChevronRight
+          size={12}
+          className={cn("shrink-0 transition-transform", open && "rotate-90")}
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="mt-0.5 ml-1.5 border-l pl-1.5">
+          {steps.map((s) => (
+            <ToolRow key={s.id} step={s} cwd={cwd} />
+          ))}
+        </div>
+      </CollapsibleContent>
+      {!open && current && (
+        <div className="ml-1.5 border-l pl-1.5">
+          <ToolRow step={current} cwd={cwd} />
+        </div>
+      )}
     </Collapsible>
   );
 }

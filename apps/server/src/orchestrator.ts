@@ -34,6 +34,8 @@ import { DEFAULT_TITLE, type Store } from "./store.js";
 type PendingApproval = {
   options: ApprovalOption[];
   settle: (answer: ApprovalAnswer) => void;
+  /** ApprovalRequest.always key, if the request offered "always allow". */
+  alwaysKey?: string;
 };
 
 type RunningTurn = {
@@ -67,8 +69,13 @@ export class UserError extends Error {
   }
 }
 
+/** Option id of the "always allow" choice added to Allow / Deny. */
+const ALWAYS = "always";
+
 export class Orchestrator {
   private running = new Map<string, RunningTurn>();
+  /** Per thread: actions the user chose to always allow (ApprovalRequest.always keys). */
+  private alwaysAllowed = new Map<string, Set<string>>();
   private idleTimeoutMs: number;
   private maxRunning: number;
   private worktreeRoot: string;
@@ -492,7 +499,19 @@ export class Orchestrator {
       req: ApprovalRequest,
       signal: AbortSignal,
     ): Promise<ApprovalAnswer> => {
-      const options = req.options?.length ? req.options : DEFAULT_APPROVAL_OPTIONS;
+      const always = req.options?.length ? undefined : req.always;
+      const allowed = this.alwaysAllowed.get(threadId);
+      if (always && allowed?.has(always.key))
+        return Promise.resolve({ decision: "allow", optionId: ALWAYS });
+      const options = req.options?.length
+        ? req.options
+        : always
+          ? [
+              DEFAULT_APPROVAL_OPTIONS[0] as ApprovalOption,
+              { id: ALWAYS, label: always.label, kind: "allow" as const },
+              DEFAULT_APPROVAL_OPTIONS[1] as ApprovalOption,
+            ]
+          : DEFAULT_APPROVAL_OPTIONS;
       // Asked after the user pressed Stop: decline silently.
       if (turn.abort.signal.aborted || signal.aborted)
         return Promise.resolve(pick(options, "deny"));
@@ -522,11 +541,19 @@ export class Orchestrator {
             decision: answer.decision,
             optionId: answer.optionId,
           });
+          if (always && answer.optionId === ALWAYS) {
+            const set = this.alwaysAllowed.get(threadId) ?? new Set<string>();
+            set.add(always.key);
+            this.alwaysAllowed.set(threadId, set);
+            // Agents can ask several at once (two fetches in parallel): answer the rest too.
+            for (const p of [...turn.approvals.values()])
+              if (p.alwaysKey === always.key) p.settle({ decision: "allow", optionId: ALWAYS });
+          }
           arm();
           resolveFn(answer);
         };
         const onAbort = () => settle(pick(options, "deny"));
-        turn.approvals.set(approvalId, { options, settle });
+        turn.approvals.set(approvalId, { options, settle, alwaysKey: always?.key });
         signal.addEventListener("abort", onAbort, { once: true });
         turn.abort.signal.addEventListener("abort", onAbort, { once: true });
       });

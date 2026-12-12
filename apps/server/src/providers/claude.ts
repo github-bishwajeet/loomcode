@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { type PermissionUpdate, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { findBinary, runQuick } from "../agents/detect.js";
 import type { Detection, ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
 
@@ -18,6 +18,39 @@ function stringifyToolResult(content: unknown): string {
   return text.length > MAX_RESULT_CHARS
     ? `${text.slice(0, MAX_RESULT_CHARS)}\n… (truncated)`
     : text;
+}
+
+const EDIT_TOOLS = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+
+/**
+ * The "always allow in this thread" choice for a request: per site for WebFetch, all edits at
+ * once, and for commands the prefix Claude Code itself suggests (like `npm test`). Exported for
+ * tests.
+ */
+export function alwaysFor(
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  suggestions: PermissionUpdate[] = [],
+): { key: string; label: string } | undefined {
+  if (toolName === "WebFetch") {
+    try {
+      const host = new URL(String(toolInput.url)).hostname;
+      return { key: `WebFetch:${host}`, label: `Always allow ${host}` };
+    } catch {
+      return undefined;
+    }
+  }
+  if (EDIT_TOOLS.includes(toolName)) return { key: "edits", label: "Always allow edits" };
+  if (toolName === "Bash") {
+    for (const s of suggestions)
+      if (s.type === "addRules" && s.behavior === "allow")
+        for (const r of s.rules) {
+          const prefix = r.toolName === "Bash" ? r.ruleContent?.replace(/:\*$/, "").trim() : "";
+          if (prefix) return { key: `Bash:${prefix}`, label: `Always allow ${prefix}` };
+        }
+    return undefined;
+  }
+  return { key: toolName, label: `Always allow ${toolName}` };
 }
 
 /** Translates one SDK message into zero or more Rig outputs. Exported for tests. */
@@ -215,8 +248,14 @@ export const claudeProvider: ProviderAdapter = {
           stderr.push(d);
           if (stderr.length > 50) stderr.shift();
         },
-        canUseTool: async (toolName, toolInput, { signal }) => {
-          const { decision } = await input.requestApproval({ toolName, input: toolInput }, signal);
+        canUseTool: async (toolName, toolInput, { signal, suggestions }) => {
+          // Searching the web only reads; Claude Code asks anyway, which gets tiring fast.
+          if (toolName === "WebSearch") return { behavior: "allow", updatedInput: toolInput };
+          const always = alwaysFor(toolName, toolInput, suggestions);
+          const { decision } = await input.requestApproval(
+            { toolName, input: toolInput, always },
+            signal,
+          );
           return decision === "allow"
             ? { behavior: "allow", updatedInput: toolInput }
             : { behavior: "deny", message: "The user denied this action." };
