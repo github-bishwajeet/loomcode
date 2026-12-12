@@ -11,7 +11,9 @@ import { ProviderRegistry } from "../src/providers/registry.js";
 import { Store } from "../src/store.js";
 
 const closers: (() => void)[] = [];
-afterEach(() => closers.splice(0).forEach((f) => f()));
+afterEach(() => {
+  for (const f of closers.splice(0)) f();
+});
 
 async function start() {
   const store = new Store(join(mkdtempSync(join(tmpdir(), "loom-http-")), "t.db"));
