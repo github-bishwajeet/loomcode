@@ -78,7 +78,9 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 | --------------- | ------------- | ----------------------------------------------------- |
 | `LOOM_DATA_DIR` | `~/.loomcode` | Where the database lives                              |
 | `LOOM_PORT`     | `4580`        | Server port (falls back to the next free one if busy) |
-| `LOOM_PROVIDER` | `claude`      | Set to `fake` to try the UI without spending tokens   |
+| `LOOM_PROVIDER` | `claude`      | Set to `fake` to simulate every agent without spending tokens |
+| `LOOM_AGENT_IDLE_TIMEOUT_MS` | `1800000` (30 min) | Stop a turn when the agent is silent this long (time waiting on you doesn't count) |
+| `LOOM_MAX_RUNNING_TURNS` | `8` | Most turns running at once across all threads |
 
 ## Security
 

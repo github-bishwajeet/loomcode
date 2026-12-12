@@ -1,5 +1,20 @@
-import type { Thread, ThreadEvent } from "@loomcode/contracts";
-import { ArrowUp, Check, Loader2, ShieldAlert, ShieldCheck, Square, X } from "lucide-react";
+import {
+  type ApprovalOption,
+  DEFAULT_APPROVAL_OPTIONS,
+  type Thread,
+  type ThreadEvent,
+} from "@loomcode/contracts";
+import {
+  ArrowUp,
+  Brain,
+  Check,
+  Info,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  Square,
+  X,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadThread, request, run } from "../lib/connection";
 import { showToast, useLoom } from "../store";
@@ -8,13 +23,21 @@ import { ToolCall, ToolPreview } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
 type Results = Map<string, { isError: boolean; content: string }>;
-type Resolved = Map<string, "allow" | "deny">;
+type Resolved = Map<string, { decision: "allow" | "deny"; optionId?: string }>;
+
+/** Display name of the agent behind a thread, e.g. "Claude" or "Codex". */
+function useAgentName(thread: Thread) {
+  const name = useLoom((s) => s.providers.find((p) => p.id === thread.provider)?.name);
+  if (thread.provider === "claude") return "Claude";
+  return name?.replace(/ \(simulated\)$/, "") ?? thread.provider;
+}
 
 export function ThreadView({ thread }: { thread: Thread }) {
   const events = useLoom((s) => s.events[thread.id] ?? EMPTY);
   const streaming = useLoom((s) => s.streaming[thread.id] ?? "");
   const project = useLoom((s) => s.projects[thread.projectId]);
   const running = thread.status === "running";
+  const agent = useAgentName(thread);
 
   useEffect(() => {
     void loadThread(thread.id);
@@ -26,7 +49,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     const resolved: Resolved = new Map();
     for (const e of events) {
       if (e.type === "tool.result") results.set(e.toolUseId, e);
-      if (e.type === "approval.resolved") resolved.set(e.approvalId, e.decision);
+      if (e.type === "approval.resolved") resolved.set(e.approvalId, e);
     }
     return { results, resolved };
   }, [events]);
@@ -48,7 +71,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           <div className="truncate font-medium text-neutral-100">{thread.title}</div>
           <div className="truncate font-mono text-xs text-neutral-500">{cwd}</div>
         </div>
-        <ModeToggle thread={thread} />
+        <ModeToggle thread={thread} agent={agent} />
       </header>
 
       <div
@@ -62,7 +85,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
         <div className="mx-auto max-w-3xl space-y-3 px-5 py-6">
           {events.length === 0 && !running && (
             <p className="pt-16 text-center text-neutral-500">
-              Ask Claude to do something in {project?.name}.
+              Ask {agent} to do something in {project?.name}.
             </p>
           )}
           {events.map((e) => (
@@ -74,6 +97,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
               resolved={resolved}
               running={running}
               threadId={thread.id}
+              agent={agent}
             />
           ))}
           {streaming && (
@@ -89,7 +113,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
         </div>
       </div>
 
-      <Composer thread={thread} />
+      <Composer thread={thread} agent={agent} />
     </div>
   );
 }
@@ -108,8 +132,9 @@ function EventItem(props: {
   resolved: Resolved;
   running: boolean;
   threadId: string;
+  agent: string;
 }) {
-  const { event: e, cwd, results, resolved, running, threadId } = props;
+  const { event: e, cwd, results, resolved, running, threadId, agent } = props;
   switch (e.type) {
     case "user.message":
       return (
@@ -135,16 +160,43 @@ function EventItem(props: {
         />
       );
     case "approval.requested": {
-      const decision = resolved.get(e.approvalId);
-      if (decision)
+      const answer = resolved.get(e.approvalId);
+      if (answer) {
+        const option = (e.options ?? DEFAULT_APPROVAL_OPTIONS).find(
+          (o) => o.id === answer.optionId,
+        );
+        const label =
+          option && option.id !== option.kind
+            ? option.label
+            : answer.decision === "allow"
+              ? "Allowed"
+              : "Denied";
         return (
           <div className="text-xs text-neutral-500">
-            {decision === "allow" ? "✓ Allowed" : "✕ Denied"} {e.toolName}
+            {answer.decision === "allow" ? "✓" : "✕"} {label}: {e.title ?? e.toolName}
           </div>
         );
+      }
       if (!running) return null;
-      return <ApprovalCard event={e} threadId={threadId} />;
+      return <ApprovalCard event={e} threadId={threadId} agent={agent} />;
     }
+    case "notice":
+      return (
+        <div
+          className={`flex items-start gap-2 text-sm ${e.level === "warning" ? "text-amber-300" : "text-neutral-400"}`}
+        >
+          <Info size={14} className="mt-0.5 shrink-0" /> {e.text}
+        </div>
+      );
+    case "reasoning.text":
+      return (
+        <details className="text-sm text-neutral-500">
+          <summary className="flex cursor-pointer items-center gap-1.5 select-none">
+            <Brain size={13} /> Thinking
+          </summary>
+          <div className="mt-1 border-l border-neutral-800 pl-3 whitespace-pre-wrap">{e.text}</div>
+        </details>
+      );
     case "turn.completed":
       if (e.outcome === "success")
         return (
@@ -165,48 +217,78 @@ function EventItem(props: {
 function ApprovalCard({
   event,
   threadId,
+  agent,
 }: {
   event: Extract<ThreadEvent, { type: "approval.requested" }>;
   threadId: string;
+  agent: string;
 }) {
-  const respond = (decision: "allow" | "deny") =>
-    run({ type: "approval.respond", threadId, approvalId: event.approvalId, decision });
+  const [busy, setBusy] = useState(false);
+  const options = event.options?.length ? event.options : DEFAULT_APPROVAL_OPTIONS;
+  const respond = async (o: ApprovalOption) => {
+    setBusy(true);
+    await run({
+      type: "approval.respond",
+      threadId,
+      approvalId: event.approvalId,
+      decision: o.kind,
+      optionId: o.id,
+    });
+    setBusy(false);
+  };
+  // The first allow option is the primary action.
+  const primary = options.find((o) => o.kind === "allow");
   return (
     <div className="space-y-2 rounded-md border border-amber-800/70 bg-amber-950/30 p-3">
       <div className="flex items-center gap-2 text-sm text-amber-200">
-        <ShieldAlert size={15} /> Claude wants to use{" "}
-        <span className="font-semibold">{event.toolName}</span>
+        <ShieldAlert size={15} className="shrink-0" />
+        {event.title ? (
+          <span>
+            {agent} wants to: <span className="font-semibold">{event.title}</span>
+          </span>
+        ) : (
+          <span>
+            {agent} wants to use <span className="font-semibold">{event.toolName}</span>
+          </span>
+        )}
       </div>
       <ToolPreview name={event.toolName} input={(event.input ?? {}) as Record<string, unknown>} />
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => respond("allow")}
-          className="flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1 text-sm font-medium text-white hover:bg-emerald-500"
-        >
-          <Check size={14} /> Allow
-        </button>
-        <button
-          type="button"
-          onClick={() => respond("deny")}
-          className="flex items-center gap-1 rounded-md bg-neutral-700 px-3 py-1 text-sm text-neutral-100 hover:bg-neutral-600"
-        >
-          <X size={14} /> Deny
-        </button>
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            disabled={busy}
+            onClick={() => void respond(o)}
+            className={`flex items-center gap-1 rounded-md px-3 py-1 text-sm disabled:opacity-50 ${
+              o === primary
+                ? "bg-emerald-600 font-medium text-white hover:bg-emerald-500"
+                : "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
+            }`}
+          >
+            {o.kind === "allow" ? <Check size={14} /> : <X size={14} />} {o.label}
+          </button>
+        ))}
       </div>
     </div>
   );
 }
 
-function ModeToggle({ thread }: { thread: Thread }) {
+function ModeToggle({ thread, agent }: { thread: Thread; agent: string }) {
   const auto = thread.mode === "auto";
+  // Agents that can't ask per action (Cursor) run either read-only or fully automatic.
+  const perTool =
+    useLoom((s) => s.providers.find((p) => p.id === thread.provider)?.capabilities.approvals) !==
+    "none";
   return (
     <button
       type="button"
       title={
         auto
-          ? "Claude runs edits and commands without asking"
-          : "Claude asks before editing files or running commands"
+          ? `${agent} runs edits and commands without asking`
+          : perTool
+            ? `${agent} asks before editing files or running commands`
+            : `${agent} can read your project but not change it`
       }
       onClick={() =>
         run({ type: "thread.setMode", threadId: thread.id, mode: auto ? "ask" : "auto" })
@@ -214,12 +296,12 @@ function ModeToggle({ thread }: { thread: Thread }) {
       className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${auto ? "border-amber-700 text-amber-300" : "border-neutral-700 text-neutral-300"}`}
     >
       {auto ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
-      {auto ? "Auto-approve" : "Ask first"}
+      {auto ? "Auto-approve" : perTool ? "Ask first" : "Read-only"}
     </button>
   );
 }
 
-function Composer({ thread }: { thread: Thread }) {
+function Composer({ thread, agent }: { thread: Thread; agent: string }) {
   const [text, setText] = useState("");
   const connected = useLoom((s) => s.status === "connected");
   const running = thread.status === "running";
@@ -254,7 +336,7 @@ function Composer({ thread }: { thread: Thread }) {
             }
           }}
           placeholder={
-            running ? "Claude is working…" : "Ask Claude to build, fix, or explain something"
+            running ? `${agent} is working…` : `Ask ${agent} to build, fix, or explain something`
           }
           className="field-sizing-content max-h-60 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-neutral-600"
         />

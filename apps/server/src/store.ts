@@ -4,6 +4,7 @@ import type {
   ApprovalMode,
   EventBody,
   Project,
+  ProviderId,
   Thread,
   ThreadEvent,
   ThreadStatus,
@@ -39,6 +40,8 @@ const MIGRATIONS: string[] = [
     UNIQUE(thread_id, seq)
   );
   `,
+  // v2: multi-provider (provider column already existed; every old thread is Claude)
+  `ALTER TABLE threads ADD COLUMN model TEXT;`,
 ];
 
 type ThreadRow = {
@@ -46,6 +49,7 @@ type ThreadRow = {
   project_id: string;
   title: string;
   provider: string;
+  model: string | null;
   session_id: string | null;
   mode: string;
   status: string;
@@ -58,7 +62,8 @@ const toThread = (r: ThreadRow): Thread => ({
   id: r.id,
   projectId: r.project_id,
   title: r.title,
-  provider: "claude",
+  provider: r.provider as ProviderId,
+  model: r.model,
   sessionId: r.session_id,
   mode: r.mode as ApprovalMode,
   status: r.status as ThreadStatus,
@@ -156,23 +161,28 @@ export class Store {
     return row ? toThread(row) : undefined;
   }
 
-  createThread(projectId: string): Thread {
+  createThread(
+    projectId: string,
+    provider: ProviderId = "claude",
+    model: string | null = null,
+  ): Thread {
     const now = Date.now();
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO threads (id, project_id, title, provider, created_at, updated_at) VALUES (?, ?, ?, 'claude', ?, ?)",
+        "INSERT INTO threads (id, project_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(id, projectId, DEFAULT_TITLE, now, now);
+      .run(id, projectId, DEFAULT_TITLE, provider, model, now, now);
     return this.getThread(id) as Thread;
   }
 
   updateThread(
     id: string,
-    patch: Partial<Pick<Thread, "title" | "sessionId" | "mode" | "status">>,
+    patch: Partial<Pick<Thread, "title" | "sessionId" | "mode" | "status" | "model">>,
   ): Thread {
     const cols: Record<string, string> = {
       title: "title",
+      model: "model",
       sessionId: "session_id",
       mode: "mode",
       status: "status",

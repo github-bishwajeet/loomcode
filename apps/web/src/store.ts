@@ -1,4 +1,4 @@
-import type { Project, ServerInfo, Thread, ThreadEvent } from "@loomcode/contracts";
+import type { Project, ProviderStatus, ServerInfo, Thread, ThreadEvent } from "@loomcode/contracts";
 import { create } from "zustand";
 
 export type ConnStatus = "connecting" | "connected" | "disconnected";
@@ -6,6 +6,7 @@ export type ConnStatus = "connecting" | "connected" | "disconnected";
 type State = {
   status: ConnStatus;
   server: ServerInfo | null;
+  providers: ProviderStatus[];
   projects: Record<string, Project>;
   threads: Record<string, Thread>;
   /** Events for threads the user has opened (others load lazily). */
@@ -19,6 +20,7 @@ type State = {
 export const useLoom = create<State>(() => ({
   status: "connecting",
   server: null,
+  providers: [],
   projects: {},
   threads: {},
   events: {},

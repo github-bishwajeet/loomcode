@@ -1,16 +1,8 @@
-import { execFile } from "node:child_process";
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { dataDir } from "./config.js";
+import { detectClaude } from "./providers/claude.js";
 
 export type Check = { name: string; status: "ok" | "warn" | "fail"; detail: string; fix?: string };
-
-function run(cmd: string, args: string[], timeoutMs: number) {
-  return new Promise<{ code: number | null; stdout: string }>((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs }, (err, stdout) =>
-      resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stdout: String(stdout) }),
-    );
-  });
-}
 
 export async function runChecks(): Promise<Check[]> {
   const checks: Check[] = [];
@@ -61,47 +53,13 @@ export async function runChecks(): Promise<Check[]> {
     });
   }
 
-  if (process.env.ANTHROPIC_API_KEY) {
-    checks.push({ name: "Claude auth", status: "ok", detail: "ANTHROPIC_API_KEY is set" });
-  } else {
-    const r = await run("claude", ["auth", "status"], 15_000);
-    if (r.code === 0) {
-      try {
-        const s = JSON.parse(r.stdout) as {
-          loggedIn?: boolean;
-          authMethod?: string;
-          apiProvider?: string;
-        };
-        checks.push(
-          s.loggedIn
-            ? {
-                name: "Claude auth",
-                status: "ok",
-                detail: `logged in (${s.apiProvider ?? s.authMethod ?? "claude"})`,
-              }
-            : {
-                name: "Claude auth",
-                status: "fail",
-                detail: "not logged in",
-                fix: "Run `claude auth login`",
-              },
-        );
-      } catch {
-        checks.push({
-          name: "Claude auth",
-          status: "warn",
-          detail: "could not read `claude auth status` output",
-        });
-      }
-    } else {
-      checks.push({
-        name: "Claude auth",
-        status: "warn",
-        detail: "`claude` CLI not found, so login can't be verified",
-        fix: "Install Claude Code and run `claude auth login`, or set ANTHROPIC_API_KEY",
-      });
-    }
-  }
+  const claude = await detectClaude();
+  checks.push({
+    name: "Claude auth",
+    status: claude.signedIn === false ? "fail" : claude.signedIn ? "ok" : "warn",
+    detail: claude.detail ?? "unknown",
+    fix: claude.fix ?? undefined,
+  });
 
   return checks;
 }

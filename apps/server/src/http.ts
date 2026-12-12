@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createNodeWebSocket } from "@hono/node-ws";
-import { ClientMessage, type ServerInfo, type ServerMessage } from "@loomcode/contracts";
+import {
+  ClientMessage,
+  type ProviderStatus,
+  type ServerInfo,
+  type ServerMessage,
+} from "@loomcode/contracts";
 import { Hono } from "hono";
 import type { WSContext } from "hono/ws";
 import { APP_ID } from "./config.js";
@@ -28,6 +33,7 @@ export function createHttpApp(opts: {
   getOrchestrator: () => Orchestrator;
   info: ServerInfo;
   serveWeb: boolean;
+  getProviders?: () => ProviderStatus[];
 }) {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -57,6 +63,7 @@ export function createHttpApp(opts: {
           type: "snapshot",
           projects: opts.store.listProjects(),
           threads: opts.store.listThreads(),
+          providers: opts.getProviders?.() ?? [],
           server: opts.info,
         };
         ws.send(JSON.stringify(msg));

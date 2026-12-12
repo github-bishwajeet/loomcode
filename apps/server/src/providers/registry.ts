@@ -1,0 +1,219 @@
+import type { ProviderCapabilities, ProviderId, ProviderStatus } from "@loomcode/contracts";
+import { compareVersions, findBinary, parseVersion, runQuick } from "../agents/detect.js";
+import type { Detection, ProviderAdapter } from "./types.js";
+
+/** Static facts about an agent, used for detection even before Loom has an adapter for it. */
+export type ProviderSpec = {
+  id: ProviderId;
+  name: string;
+  capabilities: ProviderCapabilities;
+  detect: () => Promise<Detection>;
+};
+
+type CliSpec = {
+  names: string[];
+  versionArgs?: string[];
+  /** Oldest version Loom has been tested with. */
+  minVersion: string;
+  install: string;
+  upgrade: string;
+  /** Optional sign-in check; return null when unknown. */
+  signedIn?: (bin: string) => Promise<boolean | null>;
+  signInFix?: string;
+};
+
+/** Builds a detect() for a CLI-based agent: find binary → version → (optional) auth. */
+export function cliDetector(spec: CliSpec): () => Promise<Detection> {
+  return async () => {
+    const bin = findBinary(spec.names);
+    if (!bin)
+      return {
+        ok: false,
+        installed: false,
+        version: null,
+        signedIn: null,
+        detail: "Not installed",
+        fix: spec.install,
+      };
+    const v = await runQuick(bin, spec.versionArgs ?? ["--version"]);
+    const version = parseVersion(`${v.stdout}\n${v.stderr}`);
+    if (!v.ok || !version)
+      return {
+        ok: false,
+        installed: true,
+        version: null,
+        signedIn: null,
+        detail: v.timedOut ? "Did not respond to --version" : "Could not read its version",
+        fix: spec.upgrade,
+      };
+    if (compareVersions(version, spec.minVersion) < 0)
+      return {
+        ok: false,
+        installed: true,
+        version,
+        signedIn: null,
+        detail: `Version ${version} is older than ${spec.minVersion}, the oldest Loom supports`,
+        fix: spec.upgrade,
+      };
+    const signedIn = spec.signedIn ? await spec.signedIn(bin).catch(() => null) : null;
+    return {
+      ok: signedIn !== false,
+      installed: true,
+      version,
+      signedIn,
+      detail: signedIn === false ? "Not signed in" : null,
+      fix: signedIn === false ? (spec.signInFix ?? null) : null,
+    };
+  };
+}
+
+/** Agents Loom knows about but doesn't drive yet. Detected so the UI can show their status. */
+export const upcomingProviders: ProviderSpec[] = [
+  {
+    id: "codex",
+    name: "Codex",
+    capabilities: { approvals: "per-tool", resume: true },
+    detect: cliDetector({
+      names: ["codex"],
+      minVersion: "0.177.0",
+      install: "npm install -g @openai/codex",
+      upgrade: "npm install -g @openai/codex@latest",
+    }),
+  },
+  {
+    id: "gemini",
+    name: "Gemini CLI",
+    capabilities: { approvals: "per-tool", resume: true },
+    detect: cliDetector({
+      names: ["gemini"],
+      minVersion: "0.73.0",
+      install: "npm install -g @google/gemini-cli",
+      upgrade: "npm install -g @google/gemini-cli@latest",
+    }),
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    capabilities: { approvals: "per-tool", resume: true },
+    detect: cliDetector({
+      names: ["opencode"],
+      minVersion: "1.19.0",
+      install: "npm install -g opencode-ai",
+      upgrade: "npm install -g opencode-ai@latest",
+    }),
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    capabilities: { approvals: "none", resume: true },
+    detect: cliDetector({
+      names: ["cursor-agent"],
+      minVersion: "2026.1.28",
+      install: "curl https://cursor.com/install -fsS | bash",
+      upgrade: "cursor-agent update",
+      signedIn: async (bin) => {
+        const r = await runQuick(bin, ["status"]);
+        const out = `${r.stdout}\n${r.stderr}`;
+        if (/not logged in/i.test(out)) return false;
+        if (/logged in/i.test(out)) return true;
+        return null;
+      },
+      signInFix: "cursor-agent login",
+    }),
+  },
+];
+
+const ORDER: ProviderId[] = ["claude", "codex", "gemini", "opencode", "cursor"];
+
+/** Knows every provider, which ones Loom can run, and their install/sign-in status. */
+export class ProviderRegistry {
+  private statuses = new Map<ProviderId, ProviderStatus>();
+  private refreshing: Promise<ProviderStatus[]> | null = null;
+
+  constructor(
+    private adapters: Partial<Record<ProviderId, ProviderAdapter>>,
+    private upcoming: ProviderSpec[] = upcomingProviders,
+  ) {}
+
+  adapter(id: ProviderId): ProviderAdapter | undefined {
+    return this.adapters[id];
+  }
+
+  /** Last known statuses (empty until the first refresh). */
+  list(): ProviderStatus[] {
+    return ORDER.map((id) => this.statuses.get(id)).filter((s): s is ProviderStatus => !!s);
+  }
+
+  status(id: ProviderId): ProviderStatus | undefined {
+    return this.statuses.get(id);
+  }
+
+  /** Re-runs detection for every provider in parallel. Concurrent calls share one run. */
+  refresh(): Promise<ProviderStatus[]> {
+    this.refreshing ??= this.detectAll().finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  async shutdown() {
+    await Promise.allSettled(Object.values(this.adapters).map((a) => a?.shutdown?.()));
+  }
+
+  private async detectAll() {
+    const specs = new Map<ProviderId, ProviderSpec & { supported: boolean }>();
+    for (const u of this.upcoming) specs.set(u.id, { ...u, supported: false });
+    for (const [id, a] of Object.entries(this.adapters) as [ProviderId, ProviderAdapter][])
+      specs.set(id, {
+        id,
+        name: a.name,
+        capabilities: a.capabilities,
+        detect: () => a.detect(),
+        supported: true,
+      });
+
+    await Promise.all(
+      [...specs.values()].map(async (s) => {
+        const d = await withTimeout(s.detect(), 20_000).catch(
+          (e): Detection => ({
+            ok: false,
+            installed: false,
+            version: null,
+            signedIn: null,
+            detail: `Detection failed: ${(e as Error).message}`,
+            fix: null,
+          }),
+        );
+        this.statuses.set(s.id, {
+          id: s.id,
+          name: s.name,
+          supported: s.supported,
+          installed: d.installed,
+          version: d.version,
+          signedIn: d.signedIn,
+          ready: s.supported && d.ok,
+          detail: s.supported ? d.detail : (d.detail ?? "Coming in a future Loom update"),
+          fix: d.fix,
+          capabilities: s.capabilities,
+        });
+      }),
+    );
+    return this.list();
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timed out after ${ms / 1000}s`)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}

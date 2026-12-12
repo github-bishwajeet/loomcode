@@ -1,0 +1,162 @@
+import { type ChildProcess, spawn } from "node:child_process";
+
+/** Lines longer than this are dropped (protects memory from a runaway agent). */
+export const MAX_LINE_BYTES = 16 * 1024 * 1024;
+const STDERR_LINES = 200;
+
+export type ExitInfo = { code: number | null; signal: NodeJS.Signals | null };
+
+export type AgentProcessOptions = {
+  command: string;
+  args: string[];
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  onLine: (line: string) => void;
+  /** Called for lines over MAX_LINE_BYTES or other stream problems. */
+  onWarning?: (message: string) => void;
+};
+
+/** Every live agent process group, so the server can kill them all on exit. */
+const live = new Set<AgentProcess>();
+let onLiveChange: ((procs: { pid: number; command: string }[]) => void) | null = null;
+const notifyLive = () => onLiveChange?.([...live].map((p) => ({ pid: p.pid, command: p.command })));
+
+/**
+ * A long-running agent CLI speaking a line-based protocol on stdout.
+ * Runs in its own process group so stopping it also stops the shells and commands it started.
+ */
+export class AgentProcess {
+  readonly pid: number;
+  readonly command: string;
+  readonly exited: Promise<ExitInfo>;
+  private child: ChildProcess;
+  private stderrLines: string[] = [];
+  private exitInfo: ExitInfo | null = null;
+
+  constructor(opts: AgentProcessOptions) {
+    this.command = opts.command;
+    this.child = spawn(opts.command, opts.args, {
+      cwd: opts.cwd,
+      env: opts.env ?? process.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
+    this.exited = new Promise<ExitInfo>((resolve) => {
+      let settled = false;
+      const done = (info: ExitInfo) => {
+        if (settled) return;
+        settled = true;
+        this.exitInfo = info;
+        if (live.delete(this)) notifyLive();
+        resolve(info);
+      };
+      this.child.once("error", (err) => {
+        this.pushStderr(err.message);
+        done({ code: -1, signal: null });
+      });
+      this.child.once("exit", (code, signal) => done({ code, signal }));
+    });
+    this.pid = this.child.pid ?? -1;
+    if (this.child.pid) {
+      live.add(this);
+      notifyLive();
+    }
+
+    this.child.stdout?.on(
+      "data",
+      lineSplitter(opts.onLine, (m) => opts.onWarning?.(m)),
+    );
+    this.child.stderr?.on(
+      "data",
+      lineSplitter(
+        (l) => this.pushStderr(l),
+        () => {},
+      ),
+    );
+    // Writing to a dead process must not crash the server.
+    this.child.stdin?.on("error", () => {});
+  }
+
+  get running() {
+    return this.exitInfo === null;
+  }
+
+  /** Last lines the agent printed to stderr, for error messages. */
+  stderrTail(lines = 8) {
+    return this.stderrLines.slice(-lines).join("\n").trim();
+  }
+
+  write(line: string): boolean {
+    if (!this.running || !this.child.stdin?.writable) return false;
+    this.child.stdin.write(`${line}\n`);
+    return true;
+  }
+
+  /** SIGTERM the group, then SIGKILL if it hasn't exited after `graceMs`. */
+  async stop(graceMs = 3000): Promise<ExitInfo> {
+    if (!this.running) return this.exited;
+    this.child.stdin?.end();
+    this.signal("SIGTERM");
+    const timer = setTimeout(() => this.signal("SIGKILL"), graceMs);
+    const info = await this.exited;
+    clearTimeout(timer);
+    // The leader may exit while children it started are still alive.
+    this.signal("SIGKILL");
+    return info;
+  }
+
+  private signal(sig: NodeJS.Signals) {
+    if (this.pid <= 0) return;
+    try {
+      if (process.platform === "win32") this.child.kill(sig);
+      else process.kill(-this.pid, sig);
+    } catch {
+      // Already gone.
+    }
+  }
+
+  private pushStderr(line: string) {
+    this.stderrLines.push(line);
+    if (this.stderrLines.length > STDERR_LINES) this.stderrLines.shift();
+  }
+
+  /** Synchronously kills every agent process group. Safe to call from an exit handler. */
+  static killAll() {
+    for (const p of live) p.signal("SIGKILL");
+    live.clear();
+  }
+
+  static livePids(): number[] {
+    return [...live].map((p) => p.pid);
+  }
+
+  /** Lets the server persist live PIDs so a crashed server's agents can be cleaned up on boot. */
+  static setLiveListener(fn: typeof onLiveChange) {
+    onLiveChange = fn;
+  }
+}
+
+/** Splits a byte stream into lines, handling partial chunks, CRLF, and oversized lines. */
+export function lineSplitter(onLine: (line: string) => void, onWarning: (msg: string) => void) {
+  let buf = "";
+  let skipping = false;
+  return (chunk: Buffer | string) => {
+    buf += chunk.toString();
+    for (;;) {
+      const i = buf.indexOf("\n");
+      if (i < 0) break;
+      const line = buf.slice(0, i).replace(/\r$/, "");
+      buf = buf.slice(i + 1);
+      if (skipping) {
+        skipping = false;
+        continue;
+      }
+      if (line.length) onLine(line);
+    }
+    if (buf.length > MAX_LINE_BYTES) {
+      onWarning(`Dropped an output line larger than ${MAX_LINE_BYTES} bytes`);
+      buf = "";
+      skipping = true;
+    }
+  };
+}

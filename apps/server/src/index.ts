@@ -1,19 +1,24 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createAdaptorServer } from "@hono/node-server";
-import type { ServerInfo } from "@loomcode/contracts";
+import type { ProviderId, ServerInfo } from "@loomcode/contracts";
+import { AgentProcess } from "./agents/process.js";
 import { DEFAULT_PORT, dataDir, VERSION } from "./config.js";
 import { formatChecks, runChecks } from "./doctor.js";
 import { createHttpApp } from "./http.js";
 import {
   findFreePort,
+  killOrphanedAgents,
   removeServerFile,
   stopPreviousServer,
+  writeAgentsFile,
   writeServerFile,
 } from "./lifecycle.js";
 import { Orchestrator } from "./orchestrator.js";
 import { claudeProvider } from "./providers/claude.js";
 import { fakeProvider } from "./providers/fake.js";
+import { ProviderRegistry, upcomingProviders } from "./providers/registry.js";
+import type { ProviderAdapter } from "./providers/types.js";
 import { Store } from "./store.js";
 
 const log = (s: string) => console.log(`[loom] ${s}`);
@@ -37,11 +42,23 @@ if (fatal.length) {
 const dir = dataDir();
 mkdirSync(dir, { recursive: true });
 await stopPreviousServer(log);
+killOrphanedAgents(log);
+AgentProcess.setLiveListener(writeAgentsFile);
 const store = new Store(join(dir, "loom.db"));
 
 // 3. Server
 const serveWeb = process.env.LOOM_SERVE_WEB === "1";
-const provider = process.env.LOOM_PROVIDER === "fake" ? fakeProvider : claudeProvider;
+// LOOM_PROVIDER=fake: every provider is simulated (offline UI work and E2E tests).
+const fake = process.env.LOOM_PROVIDER === "fake";
+const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
+  ? Object.fromEntries(
+      [claudeProvider, ...upcomingProviders].map((p) => [
+        p.id,
+        { ...fakeProvider, name: `${p.name} (simulated)`, capabilities: p.capabilities },
+      ]),
+    )
+  : { claude: claudeProvider };
+const providers = new ProviderRegistry(adapters);
 const info: ServerInfo = {
   version: VERSION,
   pid: process.pid,
@@ -55,9 +72,12 @@ const { app, injectWebSocket, broadcast } = createHttpApp({
   getOrchestrator: () => orchestrator,
   info,
   serveWeb,
+  getProviders: () => providers.list(),
 });
-orchestrator = new Orchestrator(store, provider, broadcast);
+orchestrator = new Orchestrator(store, providers, broadcast);
 orchestrator.recover();
+// Detect installed agents in the background; clients get the result when it's ready.
+void providers.refresh().then((list) => broadcast({ type: "providers", providers: list }));
 
 let port = await findFreePort(DEFAULT_PORT);
 if (port !== DEFAULT_PORT) log(`Port ${DEFAULT_PORT} is busy, using ${port} instead.`);
@@ -77,7 +97,9 @@ await new Promise<void>((resolve, reject) => {
 });
 writeServerFile(port);
 tellParent({ type: "ready", port });
-log(`Server ready on http://127.0.0.1:${port} (provider: ${provider.id}, data: ${dir})`);
+log(
+  `Server ready on http://127.0.0.1:${port} (${fake ? "simulated providers, " : ""}data: ${dir})`,
+);
 if (serveWeb) log(`Open Loom: http://127.0.0.1:${port}`);
 
 // 4. Clean shutdown
@@ -96,6 +118,9 @@ const shutdown = async (signal: string) => {
 };
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
-process.on("exit", () => removeServerFile());
+process.on("exit", () => {
+  removeServerFile();
+  AgentProcess.killAll();
+});
 // Desktop app quit or crashed: don't linger as an orphan.
 process.on("disconnect", () => void shutdown("parent exit"));

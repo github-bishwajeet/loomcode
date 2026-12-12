@@ -208,12 +208,12 @@ Next: **multi-provider support (section 12, step A)**, then continue **Phase 2**
 
 Installed each CLI into a scratch folder and ran its machine protocol handshake (no accounts needed):
 
-| Agent       | Version tested | Protocol                                     | Handshake | Sessions     | Per-tool approvals            |
-| ----------- | -------------- | -------------------------------------------- | --------- | ------------ | ----------------------------- |
-| Claude Code | SDK 0.3.341    | Agent SDK `query()` (current adapter)        | ✅ in use  | `resume`     | ✅ `canUseTool`                |
-| Codex       | 0.177.3        | `codex app-server`, JSON-RPC over stdio      | ✅         | `thread/resume` | ✅ command, file change, permissions |
-| Gemini CLI  | 0.73.0         | ACP (`gemini --acp`)                         | ✅         | `loadSession` | ✅ `session/request_permission` |
-| OpenCode    | 1.19.6         | ACP (`opencode acp`)                         | ✅         | load, resume, fork | ✅ `session/request_permission` |
+| Agent       | Version tested | Protocol                                      | Handshake | Sessions            | Per-tool approvals                      |
+| ----------- | -------------- | --------------------------------------------- | --------- | ------------------- | --------------------------------------- |
+| Claude Code | SDK 0.3.341    | Agent SDK `query()` (current adapter)         | ✅ in use | `resume`            | ✅ `canUseTool`                         |
+| Codex       | 0.177.3        | `codex app-server`, JSON-RPC over stdio       | ✅        | `thread/resume`     | ✅ command, file change, permissions    |
+| Gemini CLI  | 0.73.0         | ACP (`gemini --acp`)                          | ✅        | `loadSession`       | ✅ `session/request_permission`         |
+| OpenCode    | 1.19.6         | ACP (`opencode acp`)                          | ✅        | load, resume, fork  | ✅ `session/request_permission`         |
 | Cursor      | 2026.01.28     | `cursor-agent -p --output-format stream-json` | n/a (CLI) | `--resume <chatId>` | ❌ only `--force` or read-only `--mode` |
 
 Findings that shape the design:
@@ -282,19 +282,20 @@ ProviderAdapter (existing interface, extended)
 
 **Normalization rules (every adapter maps into the same events)**
 
-| Provider concept                         | Loom event                                   |
-| ---------------------------------------- | -------------------------------------------- |
-| Text deltas (`item/agentMessage/delta`, ACP `agent_message_chunk`, stream-json partials) | `delta`, then one `assistant.text` per message |
-| Command run (Codex `commandExecution`, ACP `tool_call` kind execute) | `tool.call` name `Bash`, `tool.result` with output |
-| File edit (Codex `fileChange` patch, ACP diff content) | `tool.call` name `Edit` with old/new → existing diff view |
-| Read/search/fetch                        | `tool.call` with the closest name, generic card otherwise |
-| Plan / todo updates                      | `tool.call` name `Plan`, rendered as a checklist |
-| Reasoning                                | `reasoning.text`                             |
-| Unknown item type                        | `tool.call` with raw JSON, generic card, warning logged once per type |
+| Provider concept                                                                         | Loom event                                                            |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Text deltas (`item/agentMessage/delta`, ACP `agent_message_chunk`, stream-json partials) | `delta`, then one `assistant.text` per message                        |
+| Command run (Codex `commandExecution`, ACP `tool_call` kind execute)                     | `tool.call` name `Bash`, `tool.result` with output                    |
+| File edit (Codex `fileChange` patch, ACP diff content)                                   | `tool.call` name `Edit` with old/new → existing diff view             |
+| Read/search/fetch                                                                        | `tool.call` with the closest name, generic card otherwise             |
+| Plan / todo updates                                                                      | `tool.call` name `Plan`, rendered as a checklist                      |
+| Reasoning                                                                                | `reasoning.text`                                                      |
+| Unknown item type                                                                        | `tool.call` with raw JSON, generic card, warning logged once per type |
 
 ### 12.4 Edge-case matrix (each row = at least one automated test)
 
 **Install & auth**
+
 - CLI not installed → provider shown disabled with install command; thread creation blocked.
 - CLI older than minimum version → warning with upgrade command; newer than tested → allowed, logged.
 - Not signed in / token expired / signed out mid-session → turn ends `error` with "Sign in with …".
@@ -303,6 +304,7 @@ ProviderAdapter (existing interface, extended)
 - API-key env vars present only in shell profile → covered by existing login-shell env loading.
 
 **Process lifecycle**
+
 - Agent exits mid-turn (crash, OOM) → turn `error` with last stderr lines; thread usable again.
 - Agent hangs: no output for N minutes while not waiting on an approval → watchdog ends the turn.
 - Shared Codex process dies → every running Codex turn ends with error, process restarts lazily,
@@ -313,6 +315,7 @@ ProviderAdapter (existing interface, extended)
 - Many threads at once → configurable max concurrent agent processes; extra turns get a clear error.
 
 **Turns & interrupt**
+
 - Interrupt before session started, during streaming, during a tool run, while an approval is pending.
 - Interrupt where the agent ignores cancel → hard kill after timeout, turn `interrupted`.
 - Double interrupt, interrupt after completion → no-op, no duplicate events.
@@ -320,6 +323,7 @@ ProviderAdapter (existing interface, extended)
 - Empty response, response with only tool calls, very long output (truncate tool results at 20k, exists).
 
 **Approvals**
+
 - Approval arrives after the user interrupted → auto-declined, never shown.
 - Duplicate or stale `approval.respond` (wrong id, already resolved) → ack error, no state change.
 - Agent offers "allow for session/always" → shown as an option; Loom records it as an event.
@@ -329,16 +333,19 @@ ProviderAdapter (existing interface, extended)
 - Questions to the user (Codex `requestUserInput`, MCP elicitation) → v1: declined with a notice; later: a form card.
 
 **Sessions**
+
 - Resume id no longer valid (agent data deleted, CLI upgraded) → start a new session, emit `notice`.
 - Provider can't change after a thread's first turn (sessions aren't portable); offer "new thread".
 - Model removed or unavailable → turn error lists available models; picker refreshes.
 
 **Protocol robustness**
+
 - Malformed JSON line, unknown method, missing fields → logged and skipped, never crash.
 - Out-of-order notifications (delta after item completed) → ignored safely.
 - Zod-validate every inbound message we act on; unknown extra fields allowed.
 
 **Desktop packaging**
+
 - Only Claude's binary stays bundled (others are detected, not shipped, to keep size sane).
 - Paths with spaces/unicode, symlinked project folders (realpath, exists).
 
@@ -357,15 +364,46 @@ ProviderAdapter (existing interface, extended)
 
 ### 12.6 Build order
 
-| Step | Work                                                                                  | Done when |
-| ---- | ------------------------------------------------------------------------------------- | --------- |
-| A    | Contracts v2, DB migration, `ProviderRegistry`, `AgentProcess`, `JsonRpcPeer`, fake agents, shared contract suite against Claude + fake | Claude passes suite, no behaviour change |
-| B    | UI: provider + model picker on new thread, provider badge, options-based approval card, capability-aware mode toggle, Settings → Providers status page | all fakes drivable from the UI |
-| C    | Codex adapter                                                                          | contract suite + real smoke run |
-| D    | ACP adapter, Gemini + OpenCode entries                                                 | contract suite + real smoke run for both |
-| E    | Cursor adapter (read-only / auto modes)                                                | contract suite + real smoke run |
-| F    | Doctor per provider, README/docs, portfolio page update, release 0.2.0                | fresh-Mac first run is smooth for each provider |
+| Step | Work                                                                                                                                                   | Done when                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| A    | Contracts v2, DB migration, `ProviderRegistry`, `AgentProcess`, `JsonRpcPeer`, fake agents, shared contract suite against Claude + fake                | Claude passes suite, no behaviour change        |
+| B    | UI: provider + model picker on new thread, provider badge, options-based approval card, capability-aware mode toggle, Settings → Providers status page | all fakes drivable from the UI                  |
+| C    | Codex adapter                                                                                                                                          | contract suite + real smoke run                 |
+| D    | ACP adapter, Gemini + OpenCode entries                                                                                                                 | contract suite + real smoke run for both        |
+| E    | Cursor adapter (read-only / auto modes)                                                                                                                | contract suite + real smoke run                 |
+| F    | Doctor per provider, README/docs, portfolio page update, release 0.2.0                                                                                 | fresh-Mac first run is smooth for each provider |
 
 **Blocking input from you:** an account for each provider to run real smoke tests (Codex: ChatGPT
 login or OpenAI API key; Gemini: Google login or Gemini API key; OpenCode: any provider it
 supports; Cursor: Cursor account). Steps A, B and every fake/contract test can proceed without them.
+
+### 12.7 Progress
+
+**Step A done (2026-12-12).**
+- Contracts v2:
+  - `ProviderId`, `Thread.model`, approval `kind`/`title`/`options`, `optionId` on responses;
+  - `notice` and `reasoning.text` events;
+  - `providers.list` and `thread.setModel` commands; `providers` in the snapshot.
+- DB migration v2 (`threads.model`), tested against a Loom 0.1 database.
+- `agents/process.ts` (`AgentProcess`):
+  - process group per agent, SIGTERM then SIGKILL (child shells too);
+  - line splitter that handles partial, CRLF and oversized lines;
+  - stderr tail, plus PIDs persisted to `agents.json` so a crashed server's agents are killed on next boot.
+- `agents/json-rpc.ts`:
+  - requests both ways, timeouts, close semantics;
+  - unknown agent requests are declined so they never hang.
+- `providers/registry.ts`: detection for all five agents (binary, version, sign-in), shown by `bun run doctor`.
+- Orchestrator:
+  - per-thread provider and model;
+  - option-based approvals, validated, with auto mode picking the first allow option;
+  - approvals that arrive after Stop are declined silently;
+  - idle watchdog (`LOOM_AGENT_IDLE_TIMEOUT_MS`, default 30 min, paused while waiting on the user);
+  - concurrent turn cap (`LOOM_MAX_RUNNING_TURNS`, default 8).
+- UI:
+  - renders agent-provided approval options, notices and reasoning;
+  - agent name in place of hard-coded "Claude";
+  - Read-only label for agents without per-tool approvals.
+- Tests: 39 (was 10), including a real child-process fake agent (`test/fixtures/fake-agent.mjs`).
+- Verified with real Claude: Write approval through the new options path.
+
+**Carried into step C:** the shared contract suite gets parameterized over adapters once a second real adapter (Codex) exists. Today it runs against the fake adapter.

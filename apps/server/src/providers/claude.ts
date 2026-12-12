@@ -1,5 +1,9 @@
+import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
+import { findBinary, runQuick } from "../agents/detect.js";
+import type { Detection, ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
 
 const MAX_RESULT_CHARS = 20_000;
 
@@ -75,8 +79,82 @@ export function* translate(m: SDKMessage): Generator<ProviderOutput> {
   }
 }
 
+/** The Claude binary shipped inside the Agent SDK (works even when `claude` isn't installed). */
+function bundledClaudeBinary(): string | null {
+  const pkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`;
+  const tryResolve = (from: string) => {
+    try {
+      return join(dirname(createRequire(from).resolve(pkg)), "claude");
+    } catch {
+      return null;
+    }
+  };
+  const fromHere = tryResolve(import.meta.url);
+  if (fromHere) return fromHere;
+  try {
+    const sdk = realpathSync(
+      dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")),
+    );
+    return tryResolve(join(sdk, "sdk.mjs"));
+  } catch {
+    return null;
+  }
+}
+
+const THIRD_PARTY_ENV = [
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+];
+
+export async function detectClaude(): Promise<Detection> {
+  const base = { ok: true, installed: true, version: null, fix: null };
+  if (process.env.ANTHROPIC_API_KEY)
+    return { ...base, signedIn: true, detail: "ANTHROPIC_API_KEY is set" };
+  const viaEnv = THIRD_PARTY_ENV.find((k) => process.env[k] === "1" || process.env[k] === "true");
+  const bin = findBinary(["claude"]) ?? bundledClaudeBinary();
+  if (!bin)
+    return {
+      ...base,
+      signedIn: viaEnv ? true : null,
+      detail: viaEnv ? `${viaEnv} is set` : "Could not check sign-in",
+      fix: viaEnv ? null : "Run `claude auth login`, or set ANTHROPIC_API_KEY",
+    };
+  const r = await runQuick(bin, ["auth", "status"], 15_000);
+  try {
+    const s = JSON.parse(r.stdout) as {
+      loggedIn?: boolean;
+      authMethod?: string;
+      apiProvider?: string;
+    };
+    if (s.loggedIn)
+      return {
+        ...base,
+        signedIn: true,
+        detail: `Signed in (${s.apiProvider ?? s.authMethod ?? "claude"})`,
+      };
+    if (viaEnv) return { ...base, signedIn: true, detail: `${viaEnv} is set` };
+    return {
+      ...base,
+      ok: false,
+      signedIn: false,
+      detail: "Not signed in",
+      fix: "Run `claude auth login`",
+    };
+  } catch {
+    return {
+      ...base,
+      signedIn: viaEnv ? true : null,
+      detail: viaEnv ? `${viaEnv} is set` : "Could not read `claude auth status` output",
+    };
+  }
+}
+
 export const claudeProvider: ProviderAdapter = {
   id: "claude",
+  name: "Claude Code",
+  capabilities: { approvals: "per-tool", resume: true },
+  detect: detectClaude,
   async *runTurn(input: TurnInput) {
     const abortController = new AbortController();
     input.signal.addEventListener("abort", () => abortController.abort(), { once: true });
@@ -87,6 +165,7 @@ export const claudeProvider: ProviderAdapter = {
       options: {
         cwd: input.cwd,
         resume: input.sessionId ?? undefined,
+        model: input.model ?? undefined,
         abortController,
         includePartialMessages: true,
         permissionMode: "default",
@@ -96,7 +175,7 @@ export const claudeProvider: ProviderAdapter = {
           if (stderr.length > 50) stderr.shift();
         },
         canUseTool: async (toolName, toolInput, { signal }) => {
-          const decision = await input.requestApproval(toolName, toolInput, signal);
+          const { decision } = await input.requestApproval({ toolName, input: toolInput }, signal);
           return decision === "allow"
             ? { behavior: "allow", updatedInput: toolInput }
             : { behavior: "deny", message: "The user denied this action." };

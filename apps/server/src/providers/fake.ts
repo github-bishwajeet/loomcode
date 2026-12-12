@@ -1,22 +1,58 @@
 import type { ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
 
+const fakeDetect = async () => ({
+  ok: true,
+  installed: true,
+  version: "1.0.0",
+  signedIn: true,
+  detail: "Fake provider for tests",
+  fix: null,
+});
+
 /**
  * Deterministic provider for tests and offline UI work (LOOM_PROVIDER=fake).
  * Prompt keywords: "tool" → asks approval for a Write; "slow" → waits until interrupted;
- * "fail" → throws.
+ * "fail" → throws; "choose" → approval with agent-provided options.
  */
 export const fakeProvider: ProviderAdapter = {
   id: "fake",
+  name: "Fake",
+  capabilities: { approvals: "per-tool", resume: true },
+  detect: fakeDetect,
   async *runTurn(input: TurnInput): AsyncGenerator<ProviderOutput> {
-    yield { kind: "session", sessionId: input.sessionId ?? "fake-session", model: "fake-model" };
+    yield {
+      kind: "session",
+      sessionId: input.sessionId ?? "fake-session",
+      model: input.model ?? "fake-model",
+    };
     if (input.prompt.includes("fail")) throw new Error("fake failure");
     if (input.prompt.includes("slow")) {
       await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve()));
       return;
     }
+    if (input.prompt.includes("choose")) {
+      const answer = await input.requestApproval(
+        {
+          toolName: "Bash",
+          input: { command: "ls" },
+          kind: "command",
+          title: "Run ls",
+          options: [
+            { id: "once", label: "Allow once", kind: "allow" },
+            { id: "always", label: "Always allow", kind: "allow" },
+            { id: "no", label: "Reject", kind: "deny" },
+          ],
+        },
+        input.signal,
+      );
+      yield { kind: "event", body: { type: "assistant.text", text: `picked ${answer.optionId}` } };
+    }
     if (input.prompt.includes("tool")) {
       const toolInput = { file_path: `${input.cwd}/fake.txt`, content: "hello\n" };
-      const decision = await input.requestApproval("Write", toolInput, input.signal);
+      const { decision } = await input.requestApproval(
+        { toolName: "Write", input: toolInput, kind: "file" },
+        input.signal,
+      );
       yield {
         kind: "event",
         body: { type: "tool.call", toolUseId: "t1", name: "Write", input: toolInput },

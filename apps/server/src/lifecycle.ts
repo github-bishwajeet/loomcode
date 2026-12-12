@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -71,4 +72,48 @@ export function writeServerFile(port: number) {
 export function removeServerFile() {
   const f = readServerFile();
   if (f?.pid === process.pid && existsSync(serverFilePath())) rmSync(serverFilePath());
+}
+
+// ---------- Agent processes left behind by a crashed server ----------
+
+type AgentRecord = { pid: number; command: string };
+const agentsFilePath = () => join(dataDir(), "agents.json");
+
+export function writeAgentsFile(procs: AgentRecord[]) {
+  try {
+    if (procs.length) writeFileSync(agentsFilePath(), JSON.stringify(procs));
+    else if (existsSync(agentsFilePath())) rmSync(agentsFilePath());
+  } catch {
+    // Best effort; never break a turn over bookkeeping.
+  }
+}
+
+/** Kills agent process groups recorded by a previous server that didn't shut down cleanly. */
+export function killOrphanedAgents(log: (s: string) => void) {
+  let procs: AgentRecord[] = [];
+  try {
+    procs = JSON.parse(readFileSync(agentsFilePath(), "utf8"));
+  } catch {
+    return;
+  }
+  for (const { pid, command } of procs) {
+    if (!isAlive(pid)) continue;
+    // PIDs get reused: only kill it if it is still the agent we started.
+    let current = "";
+    try {
+      current = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    } catch {
+      continue;
+    }
+    if (!current.includes(command)) continue;
+    log(`Stopping agent process left over from a previous run (pid ${pid})`);
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+  }
+  writeAgentsFile([]);
 }

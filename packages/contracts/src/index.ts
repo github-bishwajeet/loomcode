@@ -1,12 +1,58 @@
 import { z } from "zod";
 
-// ---------- Entities ----------
-
 export const ApprovalMode = z.enum(["ask", "auto"]);
 export type ApprovalMode = z.infer<typeof ApprovalMode>;
 
 export const ThreadStatus = z.enum(["idle", "running"]);
 export type ThreadStatus = z.infer<typeof ThreadStatus>;
+
+// ---------- Providers ----------
+
+export const ProviderId = z.enum(["claude", "codex", "gemini", "opencode", "cursor"]);
+export type ProviderId = z.infer<typeof ProviderId>;
+
+export type ProviderCapabilities = {
+  /** "per-tool": the agent asks before each action. "none": only read-only or auto. */
+  approvals: "per-tool" | "none";
+  resume: boolean;
+};
+
+/** What Loom knows about one agent on this machine. */
+export type ProviderStatus = {
+  id: ProviderId;
+  name: string;
+  /** Loom has an adapter for it in this version. */
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  /** null = unknown (can't be checked without starting a session). */
+  signedIn: boolean | null;
+  /** True when a thread can be started with this provider right now. */
+  ready: boolean;
+  /** Human-readable reason when not ready, or extra info. */
+  detail: string | null;
+  /** Command or step that fixes the problem. */
+  fix: string | null;
+  capabilities: ProviderCapabilities;
+};
+
+export const ApprovalOption = z.object({
+  id: z.string(),
+  label: z.string(),
+  kind: z.enum(["allow", "deny"]),
+});
+export type ApprovalOption = z.infer<typeof ApprovalOption>;
+
+export const ApprovalKind = z.enum(["command", "file", "permission", "question", "other"]);
+export type ApprovalKind = z.infer<typeof ApprovalKind>;
+
+/** Used when an agent doesn't offer its own choices (Claude). */
+export const DEFAULT_APPROVAL_OPTIONS: ApprovalOption[] = [
+  { id: "allow", label: "Allow", kind: "allow" },
+  { id: "deny", label: "Deny", kind: "deny" },
+];
+
+// ---------- Entities ----------
 
 export const Project = z.object({
   id: z.string(),
@@ -20,7 +66,9 @@ export const Thread = z.object({
   id: z.string(),
   projectId: z.string(),
   title: z.string(),
-  provider: z.literal("claude"),
+  provider: ProviderId,
+  /** null = the provider's default model. */
+  model: z.string().nullable(),
   sessionId: z.string().nullable(),
   mode: ApprovalMode,
   status: ThreadStatus,
@@ -54,12 +102,24 @@ export const EventBody = z.discriminatedUnion("type", [
     approvalId: z.string(),
     toolName: z.string(),
     input: z.unknown(),
+    // Added for multi-provider; absent on events stored by Loom 0.1.
+    kind: ApprovalKind.optional(),
+    title: z.string().optional(),
+    options: z.array(ApprovalOption).optional(),
   }),
   z.object({
     type: z.literal("approval.resolved"),
     approvalId: z.string(),
     decision: z.enum(["allow", "deny"]),
+    optionId: z.string().optional(),
   }),
+  /** Non-fatal information for the user, e.g. "started a new session". */
+  z.object({
+    type: z.literal("notice"),
+    level: z.enum(["info", "warning"]),
+    text: z.string(),
+  }),
+  z.object({ type: z.literal("reasoning.text"), text: z.string() }),
   z.object({
     type: z.literal("turn.completed"),
     outcome: z.enum(["success", "error", "interrupted"]),
@@ -77,7 +137,19 @@ export type ThreadEvent = EventBody & { seq: number; threadId: string; createdAt
 export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("project.add"), path: z.string().min(1) }),
   z.object({ type: z.literal("project.remove"), projectId: z.string() }),
-  z.object({ type: z.literal("thread.create"), projectId: z.string() }),
+  z.object({
+    type: z.literal("thread.create"),
+    projectId: z.string(),
+    provider: ProviderId.optional(),
+    model: z.string().nullable().optional(),
+  }),
+  z.object({
+    type: z.literal("thread.setModel"),
+    threadId: z.string(),
+    model: z.string().nullable(),
+  }),
+  /** Re-detects installed agents. Returns ProviderStatus[]. */
+  z.object({ type: z.literal("providers.list"), refresh: z.boolean().optional() }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
   z.object({ type: z.literal("thread.rename"), threadId: z.string(), title: z.string().min(1) }),
   z.object({ type: z.literal("thread.setMode"), threadId: z.string(), mode: ApprovalMode }),
@@ -89,6 +161,8 @@ export const Command = z.discriminatedUnion("type", [
     threadId: z.string(),
     approvalId: z.string(),
     decision: z.enum(["allow", "deny"]),
+    /** Which of the offered options was picked. Defaults to the first option of that kind. */
+    optionId: z.string().optional(),
   }),
 ]);
 export type Command = z.infer<typeof Command>;
@@ -99,7 +173,14 @@ export type ClientMessage = z.infer<typeof ClientMessage>;
 // ---------- Server -> Client messages ----------
 
 export type ServerMessage =
-  | { type: "snapshot"; projects: Project[]; threads: Thread[]; server: ServerInfo }
+  | {
+      type: "snapshot";
+      projects: Project[];
+      threads: Thread[];
+      providers: ProviderStatus[];
+      server: ServerInfo;
+    }
+  | { type: "providers"; providers: ProviderStatus[] }
   | { type: "project.upserted"; project: Project }
   | { type: "project.removed"; projectId: string }
   | { type: "thread.upserted"; thread: Thread }

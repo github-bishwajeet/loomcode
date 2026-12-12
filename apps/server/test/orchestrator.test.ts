@@ -1,18 +1,24 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerMessage, ThreadEvent } from "@loomcode/contracts";
+import { DatabaseSync } from "node:sqlite";
+import type { ServerMessage, Thread, ThreadEvent } from "@loomcode/contracts";
 import { describe, expect, it } from "vitest";
 import { isAllowedOrigin } from "../src/http.js";
-import { Orchestrator } from "../src/orchestrator.js";
+import { Orchestrator, type OrchestratorOptions } from "../src/orchestrator.js";
 import { fakeProvider } from "../src/providers/fake.js";
+import { ProviderRegistry } from "../src/providers/registry.js";
 import { Store } from "../src/store.js";
 
-function setup(file?: string) {
+/** Claude and Codex both run the fake adapter; nothing else is supported. */
+const registry = () =>
+  new ProviderRegistry({ claude: fakeProvider, codex: { ...fakeProvider, name: "Codex" } }, []);
+
+function setup(opts: OrchestratorOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), "loom-test-"));
-  const store = new Store(file ?? join(dir, "t.db"));
+  const store = new Store(join(dir, "t.db"));
   const sent: ServerMessage[] = [];
-  const orch = new Orchestrator(store, fakeProvider, (m) => sent.push(m));
+  const orch = new Orchestrator(store, registry(), (m) => sent.push(m), opts);
   return { dir, store, sent, orch };
 }
 
@@ -21,10 +27,26 @@ const waitIdle = async (orch: Orchestrator, id: string) => {
 };
 const types = (events: ThreadEvent[]) => events.map((e) => e.type);
 
-async function newThread(o: ReturnType<typeof setup>) {
+async function newThread(o: ReturnType<typeof setup>, extra: Record<string, unknown> = {}) {
   const project = (await o.orch.handle({ type: "project.add", path: o.dir })) as { id: string };
-  return (await o.orch.handle({ type: "thread.create", projectId: project.id })) as { id: string };
+  return (await o.orch.handle({
+    type: "thread.create",
+    projectId: project.id,
+    ...extra,
+  })) as Thread;
 }
+
+const waitFor = async (cond: () => boolean) => {
+  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+};
+const pendingApproval = async (o: ReturnType<typeof setup>, threadId: string) => {
+  let req: ThreadEvent | undefined;
+  await waitFor(() => {
+    req = o.store.eventsAfter(threadId, 0).find((e) => e.type === "approval.requested");
+    return !!req;
+  });
+  return req as Extract<ThreadEvent, { type: "approval.requested" }>;
+};
 
 describe("orchestrator", () => {
   it("runs a turn and persists ordered events", async () => {
@@ -150,12 +172,204 @@ describe("turn completion ordering", () => {
     const o = setup();
     const t = await newThread(o);
     let runningAtCompletion: boolean | undefined;
-    const orch = new Orchestrator(o.store, fakeProvider, (m) => {
+    const orch = new Orchestrator(o.store, registry(), (m) => {
       if (m.type === "event" && m.event.type === "turn.completed")
         runningAtCompletion = orch.isRunning(t.id);
     });
     await orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
     await waitIdle(orch, t.id);
     expect(runningAtCompletion).toBe(false);
+  });
+});
+
+describe("providers", () => {
+  it("creates threads for a supported provider with a model, defaulting to Claude", async () => {
+    const o = setup();
+    const def = await newThread(o);
+    expect(def).toMatchObject({ provider: "claude", model: null });
+    const t = await newThread(o, { provider: "codex", model: "gpt-x" });
+    expect(t).toMatchObject({ provider: "codex", model: "gpt-x" });
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
+    await waitIdle(o.orch, t.id);
+    expect(o.store.eventsAfter(t.id, 0).find((e) => e.type === "session.init")).toMatchObject({
+      model: "gpt-x",
+    });
+  });
+
+  it("rejects providers Loom can't run", async () => {
+    const o = setup();
+    await expect(newThread(o, { provider: "gemini" })).rejects.toThrow(/isn't supported/);
+  });
+
+  it("changes the model only while idle, and treats blank as default", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "slow" });
+    await expect(
+      o.orch.handle({ type: "thread.setModel", threadId: t.id, model: "m2" }),
+    ).rejects.toThrow(/Wait for the current turn/);
+    await o.orch.handle({ type: "turn.interrupt", threadId: t.id });
+    await waitIdle(o.orch, t.id);
+    expect(
+      await o.orch.handle({ type: "thread.setModel", threadId: t.id, model: "m2" }),
+    ).toMatchObject({ model: "m2" });
+    expect(
+      await o.orch.handle({ type: "thread.setModel", threadId: t.id, model: "  " }),
+    ).toMatchObject({ model: null });
+  });
+
+  it("lists provider status and broadcasts refreshes", async () => {
+    const o = setup();
+    const list = (await o.orch.handle({ type: "providers.list" })) as { id: string }[];
+    expect(list.map((p) => p.id)).toEqual(["claude", "codex"]);
+    await o.orch.handle({ type: "providers.list", refresh: true });
+    expect(o.sent.filter((m) => m.type === "providers")).toHaveLength(2);
+  });
+});
+
+describe("approvals with agent-provided options", () => {
+  it("records the picked option and passes it to the agent", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "choose" });
+    const req = await pendingApproval(o, t.id);
+    expect(req).toMatchObject({ kind: "command", title: "Run ls" });
+    expect(req.options?.map((x) => x.id)).toEqual(["once", "always", "no"]);
+    await o.orch.handle({
+      type: "approval.respond",
+      threadId: t.id,
+      approvalId: req.approvalId,
+      decision: "allow",
+      optionId: "always",
+    });
+    await waitIdle(o.orch, t.id);
+    const events = o.store.eventsAfter(t.id, 0);
+    expect(events.find((e) => e.type === "approval.resolved")).toMatchObject({
+      decision: "allow",
+      optionId: "always",
+    });
+    expect(events.find((e) => e.type === "assistant.text")).toMatchObject({
+      text: "picked always",
+    });
+  });
+
+  it("rejects unknown options and decisions that don't match the option", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "choose" });
+    const req = await pendingApproval(o, t.id);
+    const respond = (decision: "allow" | "deny", optionId?: string) =>
+      o.orch.handle({
+        type: "approval.respond",
+        threadId: t.id,
+        approvalId: req.approvalId,
+        decision,
+        optionId,
+      });
+    await expect(respond("allow", "bogus")).rejects.toThrow(/isn't one of the options/);
+    await expect(respond("allow", "no")).rejects.toThrow(/isn't one of the options/);
+    // No optionId: first option of that kind.
+    await respond("deny");
+    await expect(respond("deny")).rejects.toThrow(/no longer pending/);
+    await waitIdle(o.orch, t.id);
+    expect(o.store.eventsAfter(t.id, 0).find((e) => e.type === "assistant.text")).toMatchObject({
+      text: "picked no",
+    });
+  });
+
+  it("auto mode picks the first allow option without asking", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "thread.setMode", threadId: t.id, mode: "auto" });
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "choose" });
+    await waitIdle(o.orch, t.id);
+    const events = o.store.eventsAfter(t.id, 0);
+    expect(types(events)).not.toContain("approval.requested");
+    expect(events.find((e) => e.type === "assistant.text")).toMatchObject({ text: "picked once" });
+  });
+
+  it("stopping a turn denies the pending approval", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "choose" });
+    await pendingApproval(o, t.id);
+    await o.orch.handle({ type: "turn.interrupt", threadId: t.id });
+    await waitIdle(o.orch, t.id);
+    const events = o.store.eventsAfter(t.id, 0);
+    expect(events.find((e) => e.type === "approval.resolved")).toMatchObject({
+      decision: "deny",
+      optionId: "no",
+    });
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", outcome: "interrupted" });
+  });
+});
+
+describe("limits", () => {
+  it("stops a turn when the agent goes silent", async () => {
+    const o = setup({ idleTimeoutMs: 40 });
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "slow" });
+    await waitIdle(o.orch, t.id);
+    expect(o.store.eventsAfter(t.id, 0).at(-1)).toMatchObject({
+      type: "turn.completed",
+      outcome: "error",
+      message: expect.stringMatching(/stopped responding/),
+    });
+  });
+
+  it("does not time out while waiting on the user", async () => {
+    const o = setup({ idleTimeoutMs: 30 });
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "use a tool" });
+    const req = await pendingApproval(o, t.id);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(o.orch.isRunning(t.id)).toBe(true);
+    await o.orch.handle({
+      type: "approval.respond",
+      threadId: t.id,
+      approvalId: req.approvalId,
+      decision: "allow",
+    });
+    await waitIdle(o.orch, t.id);
+    expect(o.store.eventsAfter(t.id, 0).at(-1)).toMatchObject({ outcome: "success" });
+  });
+
+  it("caps how many turns run at once", async () => {
+    const o = setup({ maxRunning: 1 });
+    const a = await newThread(o);
+    const b = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: a.id, text: "slow" });
+    await expect(o.orch.handle({ type: "turn.send", threadId: b.id, text: "hi" })).rejects.toThrow(
+      /already running/,
+    );
+    await o.orch.shutdown();
+  });
+});
+
+describe("database migration", () => {
+  it("upgrades a Loom 0.1 database without losing threads", () => {
+    const dir = mkdtempSync(join(tmpdir(), "loom-mig-"));
+    const file = join(dir, "old.db");
+    const old = new DatabaseSync(file);
+    old.exec(`
+      CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
+      CREATE TABLE threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL, provider TEXT NOT NULL, session_id TEXT, mode TEXT NOT NULL DEFAULT 'ask',
+        status TEXT NOT NULL DEFAULT 'idle', last_seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(thread_id, seq));
+      INSERT INTO projects VALUES ('p1', 'app', '/tmp/app', 1);
+      INSERT INTO threads VALUES ('t1', 'p1', 'Old thread', 'claude', 'sess-1', 'ask', 'idle', 0, 1, 1);
+      PRAGMA user_version = 1;
+    `);
+    old.close();
+    const store = new Store(file);
+    expect(store.getThread("t1")).toMatchObject({
+      title: "Old thread",
+      provider: "claude",
+      model: null,
+      sessionId: "sess-1",
+    });
+    store.close();
   });
 });

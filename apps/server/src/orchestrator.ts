@@ -2,26 +2,59 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
-import type { Command, EventBody, ServerMessage, Thread } from "@loomcode/contracts";
-import type { ApprovalDecision, ProviderAdapter } from "./providers/types.js";
+import {
+  type ApprovalOption,
+  type Command,
+  DEFAULT_APPROVAL_OPTIONS,
+  type EventBody,
+  type ServerMessage,
+  type Thread,
+} from "@loomcode/contracts";
+import type { ProviderRegistry } from "./providers/registry.js";
+import type { ApprovalAnswer, ApprovalDecision, ApprovalRequest } from "./providers/types.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
+
+type PendingApproval = {
+  options: ApprovalOption[];
+  settle: (answer: ApprovalAnswer) => void;
+};
 
 type RunningTurn = {
   abort: AbortController;
-  approvals: Map<string, (d: ApprovalDecision) => void>;
+  approvals: Map<string, PendingApproval>;
   done: Promise<void>;
+  /** Set when the watchdog stopped the turn. */
+  stalled: boolean;
+};
+
+export type OrchestratorOptions = {
+  /** Stop a turn when the agent is silent this long (not counting time waiting on the user). */
+  idleTimeoutMs?: number;
+  /** Most turns that may run at once across all threads. */
+  maxRunning?: number;
+};
+
+const envNumber = (name: string, fallback: number) => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
 export class UserError extends Error {}
 
 export class Orchestrator {
   private running = new Map<string, RunningTurn>();
+  private idleTimeoutMs: number;
+  private maxRunning: number;
 
   constructor(
     private store: Store,
-    private provider: ProviderAdapter,
+    private providers: ProviderRegistry,
     private broadcast: (msg: ServerMessage) => void,
-  ) {}
+    opts: OrchestratorOptions = {},
+  ) {
+    this.idleTimeoutMs = opts.idleTimeoutMs ?? envNumber("LOOM_AGENT_IDLE_TIMEOUT_MS", 30 * 60_000);
+    this.maxRunning = opts.maxRunning ?? envNumber("LOOM_MAX_RUNNING_TURNS", 8);
+  }
 
   /** Repairs state left behind by a crash or restart. Call once on boot. */
   recover() {
@@ -51,9 +84,24 @@ export class Orchestrator {
       }
       case "thread.create": {
         if (!this.store.getProject(cmd.projectId)) throw new UserError("Project not found");
-        const thread = this.store.createThread(cmd.projectId);
+        const provider = cmd.provider ?? "claude";
+        this.requireUsableProvider(provider);
+        const thread = this.store.createThread(cmd.projectId, provider, cmd.model ?? null);
         this.broadcast({ type: "thread.upserted", thread });
         return thread;
+      }
+      case "thread.setModel": {
+        this.requireThread(cmd.threadId);
+        if (this.running.has(cmd.threadId))
+          throw new UserError("Wait for the current turn to finish before changing the model");
+        const model = cmd.model?.trim() || null;
+        return this.emitThread(this.store.updateThread(cmd.threadId, { model }));
+      }
+      case "providers.list": {
+        if (!cmd.refresh && this.providers.list().length) return this.providers.list();
+        const providers = await this.providers.refresh();
+        this.broadcast({ type: "providers", providers });
+        return providers;
       }
       case "thread.delete":
         return this.deleteThread(cmd.threadId);
@@ -72,9 +120,14 @@ export class Orchestrator {
         this.running.get(cmd.threadId)?.abort.abort();
         return;
       case "approval.respond": {
-        const resolveFn = this.running.get(cmd.threadId)?.approvals.get(cmd.approvalId);
-        if (!resolveFn) throw new UserError("This approval is no longer pending");
-        resolveFn(cmd.decision);
+        const pending = this.running.get(cmd.threadId)?.approvals.get(cmd.approvalId);
+        if (!pending) throw new UserError("This approval is no longer pending");
+        const option = cmd.optionId
+          ? pending.options.find((o) => o.id === cmd.optionId)
+          : pending.options.find((o) => o.kind === cmd.decision);
+        if (!option || option.kind !== cmd.decision)
+          throw new UserError("That choice isn't one of the options for this approval");
+        pending.settle({ decision: option.kind, optionId: option.id });
         return;
       }
     }
@@ -89,6 +142,7 @@ export class Orchestrator {
     const turns = [...this.running.values()];
     for (const t of turns) t.abort.abort();
     await Promise.allSettled(turns.map((t) => t.done));
+    await this.providers.shutdown();
   }
 
   // ---------- internals ----------
@@ -119,6 +173,18 @@ export class Orchestrator {
     this.broadcast({ type: "thread.removed", threadId });
   }
 
+  /** Rejects providers Loom can't run, or that are known to be missing or signed out. */
+  private requireUsableProvider(id: Thread["provider"]) {
+    const status = this.providers.status(id);
+    const name = status?.name ?? id;
+    if (!this.providers.adapter(id))
+      throw new UserError(`${name} isn't supported in this version of Loom yet`);
+    if (status && !status.ready && (!status.installed || status.signedIn === false))
+      throw new UserError(
+        `${name}: ${status.detail ?? "not available"}${status.fix ? `. Fix: ${status.fix}` : ""}`,
+      );
+  }
+
   private requireThread(id: string): Thread {
     const t = this.store.getThread(id);
     if (!t) throw new UserError("Thread not found");
@@ -141,6 +207,12 @@ export class Orchestrator {
     const project = this.store.getProject(thread.projectId);
     if (!project) throw new UserError("Project not found");
     if (this.running.has(threadId)) throw new UserError("A turn is already running in this thread");
+    const adapter = this.providers.adapter(thread.provider);
+    if (!adapter) throw new UserError(`${thread.provider} isn't supported in this version of Loom`);
+    if (this.running.size >= this.maxRunning)
+      throw new UserError(
+        `${this.running.size} turns are already running. Wait for one to finish, or stop one.`,
+      );
 
     this.append(threadId, { type: "user.message", text });
     this.append(threadId, { type: "turn.started" });
@@ -150,49 +222,100 @@ export class Orchestrator {
         : thread.title;
     this.emitThread(this.store.updateThread(threadId, { status: "running", title }));
 
-    const abort = new AbortController();
-    const approvals = new Map<string, (d: ApprovalDecision) => void>();
-    const turn: RunningTurn = { abort, approvals, done: Promise.resolve() };
+    const turn: RunningTurn = {
+      abort: new AbortController(),
+      approvals: new Map(),
+      done: Promise.resolve(),
+      stalled: false,
+    };
     this.running.set(threadId, turn);
-    turn.done = this.runTurn(threadId, project.path, text, thread.sessionId, turn);
+    turn.done = this.runTurn(adapter, threadId, project.path, text, thread, turn);
   }
 
   private async runTurn(
+    adapter: NonNullable<ReturnType<ProviderRegistry["adapter"]>>,
     threadId: string,
     cwd: string,
     prompt: string,
-    sessionId: string | null,
+    thread: Thread,
     turn: RunningTurn,
   ) {
     // The final event is held back until the thread is idle again, so a client that
     // reacts to turn.completed can immediately send the next message.
     let completion: Extract<EventBody, { type: "turn.completed" }> | null = null;
-    const requestApproval = (toolName: string, input: unknown, signal: AbortSignal) => {
-      if (this.store.getThread(threadId)?.mode === "auto")
-        return Promise.resolve<ApprovalDecision>("allow");
+
+    // Watchdog: stop the turn if the agent goes silent. Time spent waiting on the user doesn't count.
+    let watchdog: NodeJS.Timeout | undefined;
+    const arm = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        if (turn.approvals.size > 0) return arm();
+        turn.stalled = true;
+        turn.abort.abort();
+      }, this.idleTimeoutMs);
+    };
+    arm();
+
+    const pick = (options: ApprovalOption[], kind: ApprovalDecision): ApprovalAnswer => {
+      const o = options.find((x) => x.kind === kind);
+      return { decision: kind, optionId: o?.id ?? kind };
+    };
+
+    const requestApproval = (
+      req: ApprovalRequest,
+      signal: AbortSignal,
+    ): Promise<ApprovalAnswer> => {
+      const options = req.options?.length ? req.options : DEFAULT_APPROVAL_OPTIONS;
+      // Asked after the user pressed Stop: decline silently.
+      if (turn.abort.signal.aborted || signal.aborted)
+        return Promise.resolve(pick(options, "deny"));
+      if (
+        this.store.getThread(threadId)?.mode === "auto" &&
+        options.some((o) => o.kind === "allow")
+      )
+        return Promise.resolve(pick(options, "allow"));
       const approvalId = randomUUID();
-      this.append(threadId, { type: "approval.requested", approvalId, toolName, input });
-      return new Promise<ApprovalDecision>((resolveFn) => {
-        const settle = (decision: ApprovalDecision) => {
+      this.append(threadId, {
+        type: "approval.requested",
+        approvalId,
+        toolName: req.toolName,
+        input: req.input,
+        kind: req.kind,
+        title: req.title,
+        options,
+      });
+      return new Promise<ApprovalAnswer>((resolveFn) => {
+        const settle = (answer: ApprovalAnswer) => {
           if (!turn.approvals.delete(approvalId)) return;
-          this.append(threadId, { type: "approval.resolved", approvalId, decision });
-          resolveFn(decision);
+          signal.removeEventListener("abort", onAbort);
+          turn.abort.signal.removeEventListener("abort", onAbort);
+          this.append(threadId, {
+            type: "approval.resolved",
+            approvalId,
+            decision: answer.decision,
+            optionId: answer.optionId,
+          });
+          arm();
+          resolveFn(answer);
         };
-        turn.approvals.set(approvalId, settle);
-        const onAbort = () => settle("deny");
+        const onAbort = () => settle(pick(options, "deny"));
+        turn.approvals.set(approvalId, { options, settle });
         signal.addEventListener("abort", onAbort, { once: true });
         turn.abort.signal.addEventListener("abort", onAbort, { once: true });
       });
     };
 
     try {
-      for await (const out of this.provider.runTurn({
+      for await (const out of adapter.runTurn({
         cwd,
         prompt,
-        sessionId,
+        sessionId: thread.sessionId,
+        model: thread.model,
+        mode: thread.mode,
         signal: turn.abort.signal,
         requestApproval,
       })) {
+        arm();
         if (out.kind === "delta") this.broadcast({ type: "delta", threadId, text: out.text });
         else if (out.kind === "session") {
           const current = this.store.getThread(threadId);
@@ -220,7 +343,14 @@ export class Orchestrator {
           message: err instanceof Error ? err.message : String(err),
         };
     } finally {
-      for (const settle of [...turn.approvals.values()]) settle("deny");
+      clearTimeout(watchdog);
+      for (const p of [...turn.approvals.values()]) p.settle(pick(p.options, "deny"));
+      if (turn.stalled)
+        completion = {
+          type: "turn.completed",
+          outcome: "error",
+          message: `The agent stopped responding for ${Math.round(this.idleTimeoutMs / 60_000) || 1} min, so Loom stopped this turn.`,
+        };
       completion ??= turn.abort.signal.aborted
         ? { type: "turn.completed", outcome: "interrupted", message: "Stopped by user." }
         : {

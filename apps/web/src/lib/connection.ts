@@ -95,6 +95,7 @@ function onMessage(msg: ServerMessage) {
       set({
         status: "connected",
         server: msg.server,
+        providers: msg.providers,
         projects: Object.fromEntries(msg.projects.map((p) => [p.id, p])),
         threads: Object.fromEntries(msg.threads.map((t) => [t.id, t])),
       });
@@ -132,7 +133,10 @@ function onMessage(msg: ServerMessage) {
     case "event": {
       const { threadId, type, seq } = msg.event;
       const clearsStream =
-        type === "assistant.text" || type === "tool.call" || type === "turn.completed";
+        type === "assistant.text" ||
+        type === "tool.call" ||
+        type === "reasoning.text" ||
+        type === "turn.completed";
       set((s) => {
         const known = s.events[threadId];
         const streaming = clearsStream ? { ...s.streaming, [threadId]: "" } : s.streaming;
@@ -144,6 +148,9 @@ function onMessage(msg: ServerMessage) {
       if (list && contiguousSeq(list) < seq && !loading.has(threadId)) void loadThread(threadId);
       return;
     }
+    case "providers":
+      set({ providers: msg.providers });
+      return;
     case "delta":
       set((s) => ({
         streaming: { ...s.streaming, [msg.threadId]: (s.streaming[msg.threadId] ?? "") + msg.text },
