@@ -9,6 +9,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { findBinary, runQuick } from "../agents/detect.js";
+import { saveImageBlocks } from "../files.js";
 import { jwtExpiredAt } from "./auth.js";
 import type { Detection, ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
 
@@ -17,11 +18,18 @@ const MAX_RESULT_CHARS = 20_000;
 function stringifyToolResult(content: unknown): string {
   let text: string;
   if (typeof content === "string") text = content;
-  else if (Array.isArray(content))
-    text = content
-      .map((b: { type?: string; text?: string }) => (b.type === "text" ? b.text : `[${b.type}]`))
-      .join("\n");
-  else text = JSON.stringify(content ?? "");
+  else if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const b of content as { type?: string; text?: string }[]) {
+      if (b.type === "text" && b.text) parts.push(b.text);
+      else if (b.type === "image") {
+        /* saved below */
+      } else if (b.type) parts.push(`[${b.type}]`);
+    }
+    const { markdown } = saveImageBlocks(content);
+    if (markdown) parts.push(markdown);
+    text = parts.join("\n");
+  } else text = JSON.stringify(content ?? "");
   return text.length > MAX_RESULT_CHARS
     ? `${text.slice(0, MAX_RESULT_CHARS)}\n… (truncated)`
     : text;

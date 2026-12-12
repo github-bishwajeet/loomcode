@@ -13,6 +13,8 @@ export const SHORTCUTS = [
   { label: "Stop the agent", keys: [mod, "."] },
   { label: "Show or hide the terminal", keys: [mod, "J"] },
   { label: "Agents", keys: [mod, "⇧", "A"] },
+  { label: "Sync", keys: [mod, "⇧", "S"] },
+  { label: "Usage", keys: [mod, "U"] },
   { label: "Settings", keys: [mod, ","] },
   { label: "Previous or next thread", keys: [mod, "⇧", "[ ]"] },
 ];
@@ -29,7 +31,7 @@ function threadOrder() {
     );
 }
 
-function toggleView(view: "agents" | "settings") {
+function toggleView(view: "agents" | "sync" | "usage" | "settings") {
   const current = get().view;
   set({ view: current === view ? "thread" : view });
 }
@@ -54,6 +56,12 @@ export function installShortcuts() {
     } else if (key === "a" && e.shiftKey) {
       e.preventDefault();
       toggleView("agents");
+    } else if (key === "s" && e.shiftKey) {
+      e.preventDefault();
+      toggleView("sync");
+    } else if (key === "u" && !e.shiftKey) {
+      e.preventDefault();
+      toggleView("usage");
     } else if (key === "," && !e.shiftKey) {
       e.preventDefault();
       toggleView("settings");

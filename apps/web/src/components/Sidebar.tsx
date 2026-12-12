@@ -3,11 +3,13 @@ import {
   Archive,
   ArchiveRestore,
   Bot,
+  ChartColumn,
   ChevronRight,
   FolderMinus,
   FolderOpen,
   FolderPlus,
   GitBranch,
+  Import,
   MoreHorizontal,
   FilePlus2,
   MoreVertical,
@@ -58,6 +60,7 @@ import {
   writeSidebarOpen,
   writeSidebarWidth,
 } from "../lib/sidebar-layout";
+import { desktop } from "../lib/desktop";
 import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
 import { confirmAction } from "./confirm";
@@ -185,6 +188,9 @@ export function SidebarFrame() {
             <IconButton label="Agents (⌘⇧A)" side="right" onClick={() => set({ view: "agents" })}>
               <Bot className="size-4" />
             </IconButton>
+            <IconButton label="Usage (⌘U)" side="right" onClick={() => set({ view: "usage" })}>
+              <ChartColumn className="size-4" />
+            </IconButton>
             <IconButton label="Settings (⌘,)" side="right" onClick={() => set({ view: "settings" })}>
               <Settings className="size-4" />
             </IconButton>
@@ -214,18 +220,25 @@ export function SidebarFrame() {
         )}
       </div>
 
-      {/* On the sidebar border, level with the titlebar controls. */}
+      {/* On the sidebar border. When collapsed on macOS desktop, sit below the traffic lights. */}
       <button
         type="button"
         aria-label={open ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
         title={open ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
         onClick={() => setOpen((v) => !v)}
-        className="absolute top-[14px] right-0 z-30 flex size-6 translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={cn(
+          // sidebar-toggle: Electron no-drag — this sits over the titlebar drag region.
+          "sidebar-toggle absolute right-0 z-30 flex size-6 translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+          // Bigger hit target than the 24px face so the whole pill is easy to click.
+          "before:absolute before:-inset-2 before:content-['']",
+          // Collapsed rail is only 48px — the native traffic lights cover that strip at y≈14.
+          !open && desktop?.platform === "darwin" ? "top-[52px]" : "top-[14px]",
+        )}
       >
         {open ? (
-          <ChevronLeft className="size-3.5" strokeWidth={1.75} />
+          <ChevronLeft className="pointer-events-none size-3.5" strokeWidth={1.75} />
         ) : (
-          <ChevronRight className="size-3.5" strokeWidth={1.75} />
+          <ChevronRight className="pointer-events-none size-3.5" strokeWidth={1.75} />
         )}
       </button>
     </div>
@@ -376,6 +389,30 @@ export function Sidebar() {
             )}
             <Kbd className="opacity-50">⌘⇧A</Kbd>
           </span>
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "sync" })}
+          title="Sync (⌘⇧S)"
+          className={cn(
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
+            view === "sync" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <Import /> Sync
+          <Kbd className="ml-auto opacity-50">⌘⇧S</Kbd>
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "usage" })}
+          title="Usage (⌘U)"
+          className={cn(
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
+            view === "usage" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <ChartColumn /> Usage
+          <Kbd className="ml-auto opacity-50">⌘U</Kbd>
         </Button>
         <Button
           variant="ghost"

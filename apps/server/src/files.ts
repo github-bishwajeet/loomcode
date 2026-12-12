@@ -1,7 +1,15 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { extname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type ImageRef, type ImageUpload, MAX_IMAGE_BYTES } from "@rigcode/contracts";
 import { dataDir } from "./config.js";
@@ -15,6 +23,7 @@ const EXT: Record<ImageRef["mediaType"], string> = {
   "image/jpeg": "jpg",
   "image/gif": "gif",
   "image/webp": "webp",
+  "image/svg+xml": "svg",
 };
 
 export function attachmentsDir() {
@@ -23,7 +32,7 @@ export function attachmentsDir() {
 
 /** File name of a stored image, or null when `id` isn't one Rig made (no path tricks). */
 export function attachmentFile(id: string): string | null {
-  return /^[0-9a-f-]{36}\.(png|jpg|gif|webp)$/.test(id) ? join(attachmentsDir(), id) : null;
+  return /^[0-9a-f-]{36}\.(png|jpg|gif|webp|svg)$/.test(id) ? join(attachmentsDir(), id) : null;
 }
 
 /** Saves uploaded images; returns what messages store and the paths agents read. */
@@ -42,6 +51,90 @@ export function saveImages(images: ImageUpload[]): { refs: ImageRef[]; paths: st
     paths.push(path);
   }
   return { refs, paths };
+}
+
+const LOCAL_MEDIA_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+};
+
+/** Resolve a user/home path and ensure it's a real local media file we can preview. */
+export function resolveLocalMedia(raw: string): { path: string; contentType: string } | null {
+  const expanded = raw.trim().replace(/^~(?=$|\/)/, homedir());
+  if (!expanded.startsWith("/")) return null;
+  let path: string;
+  try {
+    path = realpathSync(resolve(expanded));
+  } catch {
+    return null;
+  }
+  const ext = extname(path).toLowerCase();
+  const contentType = LOCAL_MEDIA_EXT[ext];
+  if (!contentType) return null;
+  try {
+    if (!statSync(path).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return { path, contentType };
+}
+
+/** Copy an on-disk image into Rig attachments (for import / tool results). */
+export function importImageFile(filePath: string, name?: string): ImageRef | null {
+  const media = resolveLocalMedia(filePath);
+  if (!media || media.contentType.startsWith("text/")) return null;
+  const mediaType = media.contentType as ImageUpload["mediaType"];
+  if (!(mediaType in EXT)) return null;
+  try {
+    const data = readFileSync(media.path);
+    if (data.length > MAX_IMAGE_BYTES) return null;
+    return saveImages([
+      {
+        name: name || media.path.split("/").pop() || "image",
+        mediaType,
+        data: data.toString("base64"),
+      },
+    ]).refs[0]!;
+  } catch {
+    return null;
+  }
+}
+
+/** Save base64 image blocks (Claude tool results) into attachments; return markdown. */
+export function saveImageBlocks(content: unknown): { markdown: string; refs: ImageRef[] } {
+  if (!Array.isArray(content)) return { markdown: "", refs: [] };
+  const uploads: ImageUpload[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const b = block as {
+      type?: string;
+      source?: { media_type?: string; data?: string };
+    };
+    if (b.type !== "image" || !b.source?.data || !b.source.media_type) continue;
+    const mediaType = b.source.media_type as ImageUpload["mediaType"];
+    if (!(mediaType in EXT)) continue;
+    uploads.push({
+      name: `tool.${EXT[mediaType]}`,
+      mediaType,
+      data: b.source.data,
+    });
+  }
+  if (!uploads.length) return { markdown: "", refs: [] };
+  try {
+    const { refs } = saveImages(uploads.slice(0, 8));
+    return {
+      refs,
+      markdown: refs.map((r) => `![${r.name}](/__rig/attachments/${r.id})`).join("\n"),
+    };
+  } catch {
+    return { markdown: "", refs: [] };
+  }
 }
 
 // ---------- File search for @-mentions ----------

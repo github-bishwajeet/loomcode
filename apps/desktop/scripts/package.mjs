@@ -276,6 +276,12 @@ function makeMacIcon(png, buildDir) {
     ]);
   }
   const icns = join(buildDir, "icon.icns");
-  run("iconutil", ["-c", "icns", iconset, "-o", icns]);
+  try {
+    run("iconutil", ["-c", "icns", iconset, "-o", icns]);
+  } catch (err) {
+    // Some sandboxed / CI hosts reject iconutil even with a valid iconset.
+    console.warn(`iconutil failed (${err instanceof Error ? err.message : err}); packaging with Electron's default icon.`);
+    return undefined;
+  }
   return icns;
 }

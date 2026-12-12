@@ -10,6 +10,7 @@ import {
   type EventBody,
   type ImageUpload,
   type ServerMessage,
+  type SyncSource,
   type Thread,
 } from "@rigcode/contracts";
 import { dataDir } from "./config.js";
@@ -38,6 +39,7 @@ import type {
   ApprovalRequest,
   TurnInput,
 } from "./providers/types.js";
+import { historyCountLabel, loadImportedHistory } from "./sync/history.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
 import { Terminals } from "./terminals.js";
 
@@ -147,6 +149,16 @@ export class Orchestrator {
         const { revealInFileManager } = await import("./reveal.js");
         try {
           await revealInFileManager(project.path);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+        return { ok: true as const };
+      }
+      case "path.reveal": {
+        const { revealInFileManager } = await import("./reveal.js");
+        const raw = cmd.path.trim().replace(/^~(?=$|\/)/, homedir());
+        try {
+          await revealInFileManager(raw);
         } catch (err) {
           throw new UserError((err as Error).message);
         }
@@ -407,6 +419,14 @@ export class Orchestrator {
         pending.settle({ decision: option.kind, optionId: option.id });
         return;
       }
+      case "usage.summary":
+        return this.store.usageSummary(cmd.range ?? "30d");
+      case "sync.list": {
+        const { listExternalSessions } = await import("./sync/index.js");
+        return listExternalSessions(new Set(this.store.listSessionIds()), cmd.sources);
+      }
+      case "sync.import":
+        return this.importExternalSessions(cmd.items);
     }
   }
 
@@ -424,6 +444,76 @@ export class Orchestrator {
   }
 
   // ---------- internals ----------
+
+  /** Attach foreign sessions: ensure project exists, create thread with sessionId for resume. */
+  private async importExternalSessions(
+    items: {
+      source: string;
+      provider: Thread["provider"];
+      cwd: string;
+      sessionId: string | null;
+      title?: string;
+    }[],
+  ) {
+    let projectsAdded = 0;
+    let threadsAdded = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (const item of items) {
+      try {
+        this.requireUsableProvider(item.provider);
+        if (item.sessionId) {
+          const existing = this.store.findThreadBySessionId(item.sessionId);
+          if (existing) {
+            // Re-sync replaces the Rig thread so role/history fixes apply (session id stays).
+            await this.deleteThread(existing.id);
+          }
+        }
+        let resolved = item.cwd;
+        try {
+          resolved = realpathSync(item.cwd);
+        } catch {
+          /* keep typed path; addProject will validate */
+        }
+        const existed = !!this.store.findProjectByPath(resolved);
+        const project = this.addProject(item.cwd, false);
+        if (!existed) projectsAdded += 1;
+
+        // Project-only rows (no foreign session): just ensure the folder is in Rig.
+        if (!item.sessionId) {
+          if (existed) skipped += 1;
+          continue;
+        }
+
+        const thread = this.store.createThread(project.id, item.provider, null);
+        const title = item.title?.trim();
+        const patch: Parameters<Store["updateThread"]>[1] = {
+          sessionId: item.sessionId,
+        };
+        if (title) patch.title = title.slice(0, 200);
+        const updated = this.store.updateThread(thread.id, patch, false);
+        this.broadcast({ type: "thread.upserted", thread: updated });
+        this.append(updated.id, {
+          type: "session.init",
+          sessionId: item.sessionId,
+          model: "",
+        });
+        const history = loadImportedHistory(item.source as SyncSource, item.sessionId);
+        for (const body of history) this.append(updated.id, body);
+        this.append(updated.id, {
+          type: "notice",
+          level: "info",
+          text: `Imported from ${item.source} (${historyCountLabel(history)}). The next message resumes the same session.`,
+        });
+        threadsAdded += 1;
+      } catch (e) {
+        errors.push(`${item.cwd}: ${(e as Error).message}`);
+      }
+    }
+
+    return { projectsAdded, threadsAdded, skipped, errors };
+  }
 
   private addProject(rawPath: string, create = false) {
     const typed = rawPath.trim();

@@ -11,7 +11,7 @@ import {
 import { Hono } from "hono";
 import type { WSContext } from "hono/ws";
 import { APP_ID } from "./config.js";
-import { attachmentFile } from "./files.js";
+import { attachmentFile, resolveLocalMedia } from "./files.js";
 import { type Orchestrator, UserError } from "./orchestrator.js";
 import type { Store } from "./store.js";
 
@@ -55,11 +55,32 @@ export function createHttpApp(opts: {
     const file = attachmentFile(c.req.param("id"));
     if (!file || !existsSync(file)) return c.notFound();
     const ext = file.split(".").pop() as string;
-    const type = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[ext];
+    const type = {
+      png: "image/png",
+      jpg: "image/jpeg",
+      gif: "image/gif",
+      webp: "image/webp",
+      svg: "image/svg+xml",
+    }[ext];
     return c.body(readFileSync(file), 200, {
       "content-type": type ?? "application/octet-stream",
       "cache-control": "private, max-age=31536000, immutable",
     });
+  });
+
+  // Preview local image/SVG/HTML paths that appear in chats (T3-style inline media).
+  app.get("/__rig/local-file", (c) => {
+    const raw = c.req.query("path") ?? "";
+    const media = resolveLocalMedia(raw);
+    if (!media) return c.notFound();
+    const body = readFileSync(media.path);
+    const headers: Record<string, string> = {
+      "content-type": media.contentType,
+      "cache-control": "private, max-age=60",
+    };
+    if (media.contentType.startsWith("text/html"))
+      headers["content-security-policy"] = "sandbox allow-same-origin";
+    return c.body(body, 200, headers);
   });
 
   app.use("/ws", async (c, next) => {

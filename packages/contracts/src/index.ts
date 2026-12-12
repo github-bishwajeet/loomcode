@@ -61,7 +61,13 @@ export type ApprovalOption = z.infer<typeof ApprovalOption>;
 
 // ---------- Images ----------
 
-export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export const IMAGE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/svg+xml",
+] as const;
 export const MAX_IMAGES = 8;
 /** Per image, after base64 decoding. */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -169,6 +175,87 @@ export const Project = z.object({
   createdAt: z.number(),
 });
 export type Project = z.infer<typeof Project>;
+
+/** Window for the Usage page (matches T3-style ranges). */
+export const UsageRange = z.enum(["24h", "7d", "30d", "90d"]);
+export type UsageRange = z.infer<typeof UsageRange>;
+
+export const UsageDay = z.object({
+  /** Local calendar day `YYYY-MM-DD`. */
+  day: z.string(),
+  costUsd: z.number(),
+  tokens: z.number().int(),
+});
+export type UsageDay = z.infer<typeof UsageDay>;
+
+export const UsageModelRow = z.object({
+  /** Model id, or null when the thread had no model set. */
+  model: z.string().nullable(),
+  costUsd: z.number(),
+  tokens: z.number().int(),
+});
+export type UsageModelRow = z.infer<typeof UsageModelRow>;
+
+export const UsageProviderRow = z.object({
+  provider: ProviderId,
+  costUsd: z.number(),
+  tokens: z.number().int(),
+  models: z.array(UsageModelRow),
+});
+export type UsageProviderRow = z.infer<typeof UsageProviderRow>;
+
+/** Aggregated spend/tokens across all Rig threads for a time window. */
+export const UsageSummary = z.object({
+  range: UsageRange,
+  since: z.number(),
+  until: z.number(),
+  costUsd: z.number(),
+  tokens: z.number().int(),
+  /** Turns that reported any cost or tokens in the window. */
+  turns: z.number().int(),
+  days: z.array(UsageDay),
+  providers: z.array(UsageProviderRow),
+});
+export type UsageSummary = z.infer<typeof UsageSummary>;
+
+/** Tools Rig can scan for projects/threads on this machine. */
+export const SyncSource = z.enum(["claude", "codex", "cursor", "t3", "opencode", "gemini"]);
+export type SyncSource = z.infer<typeof SyncSource>;
+
+export type SyncSourceStatus = {
+  id: SyncSource;
+  available: boolean;
+  count: number;
+  error?: string;
+};
+
+/** A chat or project discovered outside Rig. */
+export type ExternalSession = {
+  /** Stable UI key: source + session + cwd. */
+  id: string;
+  source: SyncSource;
+  /** Rig provider used when importing. */
+  provider: ProviderId;
+  sessionId: string | null;
+  cwd: string;
+  title: string;
+  preview: string | null;
+  updatedAt: number;
+  pathExists: boolean;
+  alreadyImported: boolean;
+};
+
+export type SyncListResult = {
+  sessions: ExternalSession[];
+  sources: SyncSourceStatus[];
+};
+
+export type SyncImportResult = {
+  projectsAdded: number;
+  threadsAdded: number;
+  skipped: number;
+  errors: string[];
+};
 
 export const Thread = z.object({
   id: z.string(),
@@ -291,6 +378,8 @@ export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("project.remove"), projectId: z.string() }),
   /** Opens the project folder in Finder (macOS) / the system file manager. Returns { ok: true }. */
   z.object({ type: z.literal("project.reveal"), projectId: z.string() }),
+  /** Opens any local file or folder in Finder / the system file manager. Returns { ok: true }. */
+  z.object({ type: z.literal("path.reveal"), path: z.string().min(1) }),
   z.object({
     type: z.literal("thread.create"),
     projectId: z.string(),
@@ -408,6 +497,32 @@ export const Command = z.discriminatedUnion("type", [
   }),
   /** Checks the tools Rig itself needs (Git). Returns SystemCheck[]. */
   z.object({ type: z.literal("system.check") }),
+  /** Aggregated cost/token usage across threads. Returns UsageSummary. */
+  z.object({
+    type: z.literal("usage.summary"),
+    range: UsageRange,
+  }),
+  /** Lists chats/projects from Claude, Codex, Cursor, T3, OpenCode, Gemini on this machine. */
+  z.object({
+    type: z.literal("sync.list"),
+    sources: z.array(SyncSource).optional(),
+  }),
+  /** Adds selected foreign sessions as Rig projects/threads (resume-ready when sessionId is set). */
+  z.object({
+    type: z.literal("sync.import"),
+    items: z
+      .array(
+        z.object({
+          source: SyncSource,
+          provider: ProviderId,
+          cwd: z.string().min(1),
+          sessionId: z.string().nullable(),
+          title: z.string().max(200).optional(),
+        }),
+      )
+      .min(1)
+      .max(200),
+  }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
   z.object({
     type: z.literal("thread.rename"),

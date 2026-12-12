@@ -8,6 +8,10 @@ import type {
   Thread,
   ThreadEvent,
   ThreadStatus,
+  UsageDay,
+  UsageProviderRow,
+  UsageRange,
+  UsageSummary,
 } from "@rigcode/contracts";
 
 const MIGRATIONS: string[] = [
@@ -239,6 +243,22 @@ export class Store {
     return row ? toThread(row) : undefined;
   }
 
+  /** Any Rig thread that already resumed this foreign session id. */
+  findThreadBySessionId(sessionId: string): Thread | undefined {
+    const row = this.db.prepare("SELECT * FROM threads WHERE session_id = ? LIMIT 1").get(sessionId) as
+      | ThreadRow
+      | undefined;
+    return row ? toThread(row) : undefined;
+  }
+
+  /** All non-null session ids currently stored (for sync duplicate detection). */
+  listSessionIds(): string[] {
+    const rows = this.db
+      .prepare("SELECT session_id AS sessionId FROM threads WHERE session_id IS NOT NULL")
+      .all() as { sessionId: string }[];
+    return rows.map((r) => r.sessionId);
+  }
+
   createThread(
     projectId: string,
     provider: ProviderId = "claude",
@@ -415,6 +435,160 @@ export class Store {
       .all(threadId, threadId) as { id: string }[];
     return rows.map((r) => r.id);
   }
+
+  /**
+   * Cost/token totals for the Usage page. Walks turn.completed events and converts
+   * session-cumulative reports into per-turn deltas (same rules as applyUsage).
+   */
+  usageSummary(range: UsageRange): UsageSummary {
+    const until = Date.now();
+    const ms =
+      range === "24h"
+        ? 24 * 60 * 60_000
+        : range === "7d"
+          ? 7 * 24 * 60 * 60_000
+          : range === "90d"
+            ? 90 * 24 * 60 * 60_000
+            : 30 * 24 * 60 * 60_000;
+    const since = until - ms;
+
+    // Pull a little before `since` so the first in-window delta isn't inflated
+    // when Claude's counters are session-cumulative.
+    const lookback = since - 7 * 24 * 60 * 60_000;
+    const rows = this.db
+      .prepare(
+        `SELECT e.thread_id AS threadId, e.seq, e.payload, e.created_at AS createdAt,
+                t.provider, t.model, t.session_id AS sessionId
+         FROM events e
+         JOIN threads t ON t.id = e.thread_id
+         WHERE e.type = 'turn.completed' AND e.created_at >= ?
+         ORDER BY e.thread_id, e.seq`,
+      )
+      .all(lookback) as {
+      threadId: string;
+      seq: number;
+      payload: string;
+      createdAt: number;
+      provider: ProviderId;
+      model: string | null;
+      sessionId: string | null;
+    }[];
+
+    type DayAcc = { costUsd: number; tokens: number };
+    type ModelAcc = DayAcc;
+    type ProvAcc = DayAcc & { models: Map<string, ModelAcc> };
+    const days = new Map<string, DayAcc>();
+    const providers = new Map<ProviderId, ProvAcc>();
+    let totalCost = 0;
+    let totalTok = 0;
+    let turns = 0;
+
+    let prevThread: string | null = null;
+    let prevSession: string | null = null;
+    let sessionCost = 0;
+    let sessionTok = 0;
+
+    for (const row of rows) {
+      if (row.threadId !== prevThread) {
+        prevThread = row.threadId;
+        prevSession = null;
+        sessionCost = 0;
+        sessionTok = 0;
+      }
+      const body = JSON.parse(row.payload) as { costUsd?: number; tokens?: number };
+      const cost = body.costUsd ?? 0;
+      const tok = body.tokens ?? 0;
+      if (!(cost > 0 || tok > 0)) continue;
+
+      const sessionKey = row.sessionId ?? row.threadId;
+      const sameSession = prevSession != null && prevSession === sessionKey;
+      // Drop in cumulative counters ⇒ new session (or agent restarted).
+      const reset = sameSession && cost + tok > 0 && cost < sessionCost - 1e-9;
+      let dCost: number;
+      let dTok: number;
+      if (!sameSession || reset) {
+        dCost = cost;
+        dTok = tok;
+        sessionCost = cost;
+        sessionTok = tok;
+        prevSession = sessionKey;
+      } else {
+        dCost = Math.max(0, cost - sessionCost);
+        dTok = Math.max(0, tok - sessionTok);
+        sessionCost = Math.max(sessionCost, cost);
+        sessionTok = Math.max(sessionTok, tok);
+      }
+      if (!(dCost > 0 || dTok > 0)) continue;
+      if (row.createdAt < since) continue;
+
+      turns++;
+      totalCost += dCost;
+      totalTok += dTok;
+
+      const day = localDay(row.createdAt);
+      const d = days.get(day) ?? { costUsd: 0, tokens: 0 };
+      d.costUsd += dCost;
+      d.tokens += dTok;
+      days.set(day, d);
+
+      const p = providers.get(row.provider) ?? {
+        costUsd: 0,
+        tokens: 0,
+        models: new Map<string, ModelAcc>(),
+      };
+      p.costUsd += dCost;
+      p.tokens += dTok;
+      const modelKey = row.model ?? "";
+      const m = p.models.get(modelKey) ?? { costUsd: 0, tokens: 0 };
+      m.costUsd += dCost;
+      m.tokens += dTok;
+      p.models.set(modelKey, m);
+      providers.set(row.provider, p);
+    }
+
+    const dayRows: UsageDay[] = [...days.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, v]) => ({ day, costUsd: roundMoney(v.costUsd), tokens: Math.round(v.tokens) }));
+
+    const providerRows: UsageProviderRow[] = [...providers.entries()]
+      .map(([provider, v]) => ({
+        provider,
+        costUsd: roundMoney(v.costUsd),
+        tokens: Math.round(v.tokens),
+        models: [...v.models.entries()]
+          .map(([model, mv]) => ({
+            model: model || null,
+            costUsd: roundMoney(mv.costUsd),
+            tokens: Math.round(mv.tokens),
+          }))
+          .sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens),
+      }))
+      .sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens);
+
+    return {
+      range,
+      since,
+      until,
+      costUsd: roundMoney(totalCost),
+      tokens: Math.round(totalTok),
+      turns,
+      days: dayRows,
+      providers: providerRows,
+    };
+  }
+}
+
+/** Local calendar day for bucketing charts. */
+function localDay(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function roundMoney(n: number): number {
+  return Math.round(n * 1e6) / 1e6;
 }
 
 /** About 90 characters of `text` around the first occurrence of `needle`, on one line. */

@@ -14,6 +14,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { Highlighted, languageFor } from "../lib/highlight";
 import { Diff, UnifiedDiff } from "./Diff";
+import { Markdown } from "./Markdown";
 
 type Input = Record<string, unknown>;
 type Result = { isError: boolean; content: string } | undefined;
@@ -178,14 +179,25 @@ function ToolRow({ step, cwd }: { step: ToolStep; cwd: string }) {
         <div className="mt-1 mb-2 ml-6 space-y-2">
           <ToolPreview name={name} input={input} />
           {result && !(isEdit && !result.isError) && (
-            <pre
-              className={cn(
-                "max-h-80 overflow-auto rounded-md border bg-background p-2 font-mono text-xs whitespace-pre-wrap",
-                result.isError ? "text-destructive" : "text-muted-foreground",
-              )}
-            >
-              {result.content || "(no output)"}
-            </pre>
+            /!\[.*\]\(\/__rig\/attachments\//.test(result.content) ? (
+              <div
+                className={cn(
+                  "max-h-80 overflow-auto rounded-md border bg-background p-2 text-xs",
+                  result.isError ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                <Markdown text={result.content || "(no output)"} cwd={cwd} />
+              </div>
+            ) : (
+              <pre
+                className={cn(
+                  "max-h-80 overflow-auto rounded-md border bg-background p-2 font-mono text-xs whitespace-pre-wrap",
+                  result.isError ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                {result.content || "(no output)"}
+              </pre>
+            )
           )}
         </div>
       </CollapsibleContent>

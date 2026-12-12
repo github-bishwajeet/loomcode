@@ -138,7 +138,8 @@ body,
   user-select: none;
 }
 .desktop .titlebar button,
-.desktop .titlebar input {
+.desktop .titlebar input,
+.desktop .sidebar-toggle {
   -webkit-app-region: no-drag;
 }
 .desktop-darwin .titlebar-mac-inset {

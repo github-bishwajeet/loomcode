@@ -6,11 +6,12 @@ export function revealInFileManager(path: string): Promise<void> {
   if (!existsSync(path)) {
     return Promise.reject(new Error(`Folder not found: ${path}`));
   }
+  // macOS: -R selects the item in Finder (works for files and folders).
   const args =
     process.platform === "darwin"
-      ? ["open", path]
+      ? ["open", "-R", path]
       : process.platform === "win32"
-        ? ["explorer.exe", path]
+        ? ["explorer.exe", "/select,", path]
         : ["xdg-open", path];
   return new Promise((resolve, reject) => {
     const [bin, ...rest] = args;

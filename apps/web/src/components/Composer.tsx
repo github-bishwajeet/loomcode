@@ -28,7 +28,9 @@ const NO_QUEUE: Queued[] = [];
 function readImage(file: File): Promise<ImageUpload> {
   return new Promise((resolve, reject) => {
     if (!(IMAGE_TYPES as readonly string[]).includes(file.type))
-      return reject(new Error(`${file.name || "That file"} isn't a PNG, JPEG, GIF or WebP image`));
+      return reject(
+        new Error(`${file.name || "That file"} isn't a PNG, JPEG, GIF, WebP or SVG image`),
+      );
     if (file.size > MAX_IMAGE_BYTES) return reject(new Error(`${file.name} is larger than 10 MB`));
     const reader = new FileReader();
     reader.onload = () =>

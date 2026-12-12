@@ -11,6 +11,8 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { SidebarFrame } from "./components/Sidebar";
 import { SetupGuide } from "./components/setup/SetupGuide";
 import { ThreadView } from "./components/ThreadView";
+import { SyncPanel } from "./components/SyncPanel";
+import { UsagePanel } from "./components/UsagePanel";
 import { desktop } from "./lib/desktop";
 import { type ConnStatus, hasBooted, useRig } from "./store";
 
@@ -85,6 +87,10 @@ function Main() {
           )}
           {view === "agents" ? (
             <AgentsPanel />
+          ) : view === "sync" ? (
+            <SyncPanel />
+          ) : view === "usage" ? (
+            <UsagePanel />
           ) : view === "settings" ? (
             <SettingsPanel />
           ) : thread ? (

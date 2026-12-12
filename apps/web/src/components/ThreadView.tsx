@@ -31,6 +31,7 @@ import { speakText } from "@/lib/speech";
 import { thinkingWord } from "@/lib/thinking-words";
 import { cn } from "@/lib/utils";
 import { loadThread, request, run } from "../lib/connection";
+import { linkifyPaths } from "../lib/pathify";
 import { set, showToast, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
@@ -43,6 +44,11 @@ import { AgentModelPicker, Hint } from "./ThreadControls";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
+
+/** User bubble text with clickable local paths. */
+function UserText({ text, cwd }: { text: string; cwd?: string }) {
+  return <>{linkifyPaths(text, cwd)}</>;
+}
 /** Threads whose terminal panel is open, kept while Rig runs. */
 const openTerminals = new Set<string>();
 type Results = Map<string, { isError: boolean; content: string }>;
@@ -114,7 +120,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   }, []);
   const [renaming, setRenaming] = useState(false);
 
-  const cwd = project?.path ?? "";
+  const cwd = thread.worktree?.path ?? project?.path ?? "";
   // Changes panel: open state is remembered; commits wait until no agent works in the project.
   const [showChanges, setShowChanges] = useState(() => localStorage.getItem("rig.changes") === "1");
   const [changeCount, setChangeCount] = useState<number | null>(null);
@@ -251,11 +257,12 @@ export function ThreadView({ thread }: { thread: Thread }) {
                     running={running}
                     threadId={thread.id}
                     agent={agent}
+                    cwd={cwd}
                   />
                 </div>
               ),
             )}
-            {streaming && <LiveReply threadId={thread.id} />}
+            {streaming && <LiveReply threadId={thread.id} cwd={cwd} />}
             {running && !streaming && (
               <Activity thread={thread} agent={agent} events={events} results={results} />
             )}
@@ -368,11 +375,11 @@ function groupEvents(events: ThreadEvent[], results: Results, resolved: Resolved
 }
 
 /** The reply as it streams in. */
-function LiveReply({ threadId }: { threadId: string }) {
+function LiveReply({ threadId, cwd }: { threadId: string; cwd: string }) {
   const text = useRig((s) => s.streaming[threadId] ?? "");
   return (
     <div>
-      <Markdown text={text} />
+      <Markdown text={text} cwd={cwd} />
     </div>
   );
 }
@@ -547,7 +554,7 @@ function plainAssistantText(text: string): string {
     .trim();
 }
 
-function AssistantMessage({ text }: { text: string }) {
+function AssistantMessage({ text, cwd }: { text: string; cwd?: string }) {
   const [copied, setCopied] = useState(false);
   const [reading, setReading] = useState(false);
   const voiceURI = useSettings((s) => s.readAloudVoice);
@@ -597,7 +604,7 @@ function AssistantMessage({ text }: { text: string }) {
 
   return (
     <div>
-      <Markdown text={text} />
+      <Markdown text={text} cwd={cwd} />
       <div className="mt-1 flex items-center gap-0.5 opacity-50 hover:opacity-80">
         <IconButton
           label={copied ? "Copied" : "Copy"}
@@ -626,8 +633,9 @@ const EventItem = memo(function EventItem(props: {
   running: boolean;
   threadId: string;
   agent: string;
+  cwd: string;
 }) {
-  const { event: e, resolved, running, threadId, agent } = props;
+  const { event: e, resolved, running, threadId, agent, cwd } = props;
   const userSide = useSettings((s) => s.userMessageSide);
   switch (e.type) {
     case "user.message": {
@@ -666,7 +674,7 @@ const EventItem = memo(function EventItem(props: {
             ) : null}
             {e.text && (
               <div className="rounded-[18px] bg-secondary px-3.5 py-2 leading-relaxed whitespace-pre-wrap text-secondary-foreground">
-                {e.text}
+                <UserText text={e.text} cwd={cwd} />
               </div>
             )}
           </div>
@@ -674,7 +682,7 @@ const EventItem = memo(function EventItem(props: {
       );
     }
     case "assistant.text":
-      return <AssistantMessage text={e.text} />;
+      return <AssistantMessage text={e.text} cwd={cwd} />;
     case "tool.call": // shown by <ToolGroup>
       return null;
     case "approval.requested": {
