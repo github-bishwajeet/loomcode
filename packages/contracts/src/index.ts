@@ -170,6 +170,13 @@ export const EventBody = z.discriminatedUnion("type", [
     name: z.string(),
     input: z.unknown(),
   }),
+  /** The agent's current todo list or plan; each update replaces the last. */
+  z.object({
+    type: z.literal("plan.updated"),
+    steps: z.array(
+      z.object({ text: z.string(), status: z.enum(["pending", "in_progress", "completed"]) }),
+    ),
+  }),
   z.object({
     type: z.literal("tool.result"),
     toolUseId: z.string(),

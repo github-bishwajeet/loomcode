@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
 import { get, type Queued, selectThread, set, showToast, useRig } from "../store";
+import { PlanPanel } from "./PlanPanel";
 import { ProviderIcon } from "./ProviderIcon";
 
 const NO_QUEUE: Queued[] = [];
@@ -274,6 +275,7 @@ export function Composer(props: { thread: Thread; agent: string; events: ThreadE
 
   return (
     <div className="px-5 pt-2 pb-4">
+      <PlanPanel events={events} running={running} />
       <div className="relative mx-auto max-w-3xl">
         {open && suggestions.length > 0 && (
           <div className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border bg-popover p-1 shadow-lg">

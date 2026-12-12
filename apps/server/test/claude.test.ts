@@ -58,3 +58,90 @@ describe("claude always-allow", () => {
     expect(alwaysFor("Bash", { command: "rm -rf x" })).toBeUndefined();
   });
 });
+
+describe("claude todos", () => {
+  it("turns TodoWrite into a plan update", () => {
+    const m = {
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "t1",
+            name: "TodoWrite",
+            input: {
+              todos: [
+                { content: "Read code", activeForm: "Reading code", status: "completed" },
+                { content: "Fix bug", activeForm: "Fixing the bug", status: "in_progress" },
+                { content: "Test", activeForm: "Testing", status: "pending" },
+              ],
+            },
+          },
+        ],
+      },
+    } as unknown as SDKMessage;
+    expect([...translate(m)]).toEqual([
+      {
+        kind: "event",
+        body: {
+          type: "plan.updated",
+          steps: [
+            { text: "Read code", status: "completed" },
+            { text: "Fixing the bug", status: "in_progress" },
+            { text: "Test", status: "pending" },
+          ],
+        },
+      },
+    ]);
+  });
+});
+
+describe("claude tasks", () => {
+  it("rebuilds the plan from TaskCreate and TaskUpdate", async () => {
+    const { newTaskList } = await import("../src/providers/claude.js");
+    const tasks = newTaskList();
+    const call = (id: string, name: string, input: unknown) =>
+      ({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: { content: [{ type: "tool_use", id, name, input }] },
+      }) as unknown as SDKMessage;
+    const result = (id: string, text: string, structured?: unknown) =>
+      ({
+        type: "user",
+        parent_tool_use_id: null,
+        tool_use_result: structured,
+        message: { content: [{ type: "tool_result", tool_use_id: id, content: text }] },
+      }) as unknown as SDKMessage;
+    expect([...translate(call("c1", "TaskCreate", { subject: "Write a" }), tasks)]).toEqual([]);
+    expect([...translate(result("c1", "Task #1 created successfully: Write a"), tasks)]).toEqual([
+      {
+        kind: "event",
+        body: { type: "plan.updated", steps: [{ text: "Write a", status: "pending" }] },
+      },
+    ]);
+    translate(call("c2", "TaskCreate", { subject: "Write b" }), tasks).next();
+    [...translate(result("c2", "", { task: { id: "2", subject: "Write b" } }), tasks)];
+    const upd = [
+      ...translate(
+        call("u1", "TaskUpdate", { taskId: "1", status: "in_progress", activeForm: "Writing a" }),
+        tasks,
+      ),
+    ];
+    expect(upd).toEqual([
+      {
+        kind: "event",
+        body: {
+          type: "plan.updated",
+          steps: [
+            { text: "Writing a", status: "in_progress" },
+            { text: "Write b", status: "pending" },
+          ],
+        },
+      },
+    ]);
+    // The update's own result isn't shown.
+    expect([...translate(result("u1", "Updated task #1 status"), tasks)]).toEqual([]);
+  });
+});

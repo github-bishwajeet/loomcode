@@ -44,6 +44,85 @@ async function* withImages(
   yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
 }
 
+/** Claude's TodoWrite list as plan steps. */
+function todoSteps(input: unknown) {
+  const todos = (input as { todos?: unknown } | null)?.todos;
+  if (!Array.isArray(todos)) return [];
+  return todos.map((t: { content?: unknown; activeForm?: unknown; status?: unknown }) => ({
+    text: String(t.status === "in_progress" && t.activeForm ? t.activeForm : (t.content ?? "")),
+    status:
+      t.status === "completed" || t.status === "in_progress"
+        ? (t.status as "completed" | "in_progress")
+        : ("pending" as const),
+  }));
+}
+
+/**
+ * Claude Code's task tools (TaskCreate, TaskUpdate…) replace TodoWrite in newer versions. They
+ * work by id, so the list is rebuilt here from the calls. Kept per session, across turns.
+ */
+export type TaskList = {
+  tasks: Map<string, { subject: string; activeForm?: string; status: PlanStatus }>;
+  /** TaskCreate calls waiting for their result (which carries the new id). */
+  creating: Map<string, { subject: string; activeForm?: string }>;
+  /** Task tool calls whose results aren't shown. */
+  quiet: Set<string>;
+};
+type PlanStatus = "pending" | "in_progress" | "completed";
+const TASK_TOOLS = new Set(["TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]);
+
+export const newTaskList = (): TaskList => ({
+  tasks: new Map(),
+  creating: new Map(),
+  quiet: new Set(),
+});
+
+function taskSteps(list: TaskList) {
+  return [...list.tasks.values()].map((t) => ({
+    text: t.status === "in_progress" && t.activeForm ? t.activeForm : t.subject,
+    status: t.status,
+  }));
+}
+
+function trackTask(list: TaskList, toolUseId: string, name: string, input: unknown) {
+  const i = (input ?? {}) as Record<string, unknown>;
+  list.quiet.add(toolUseId);
+  if (name === "TaskCreate") {
+    list.creating.set(toolUseId, {
+      subject: String(i.subject ?? ""),
+      activeForm: typeof i.activeForm === "string" ? i.activeForm : undefined,
+    });
+    return null;
+  }
+  if (name !== "TaskUpdate") return null;
+  const id = String(i.taskId ?? "");
+  const task = list.tasks.get(id);
+  if (!task) return null;
+  if (i.status === "deleted") list.tasks.delete(id);
+  else {
+    if (i.status === "pending" || i.status === "in_progress" || i.status === "completed")
+      task.status = i.status;
+    if (typeof i.subject === "string") task.subject = i.subject;
+    if (typeof i.activeForm === "string") task.activeForm = i.activeForm;
+  }
+  return taskSteps(list);
+}
+
+function taskCreated(list: TaskList, toolUseId: string, structured: unknown, content: unknown) {
+  const pending = list.creating.get(toolUseId);
+  list.creating.delete(toolUseId);
+  if (!pending) return null;
+  const fromResult = (structured as { task?: { id?: unknown } } | undefined)?.task?.id;
+  const text = typeof content === "string" ? content : JSON.stringify(content ?? "");
+  const id = fromResult != null ? String(fromResult) : /#(\w+)/.exec(text)?.[1];
+  if (!id) return null;
+  list.tasks.set(id, { ...pending, status: "pending" });
+  return taskSteps(list);
+}
+
+/** Task lists by session id, so a follow-up turn keeps updating the same list. */
+const sessionTasks = new Map<string, TaskList>();
+
 const EDIT_TOOLS = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
 /**
@@ -78,7 +157,10 @@ export function alwaysFor(
 }
 
 /** Translates one SDK message into zero or more Rig outputs. Exported for tests. */
-export function* translate(m: SDKMessage): Generator<ProviderOutput> {
+export function* translate(
+  m: SDKMessage,
+  tasks: TaskList = newTaskList(),
+): Generator<ProviderOutput> {
   switch (m.type) {
     case "system":
       if (m.subtype === "init")
@@ -105,7 +187,12 @@ export function* translate(m: SDKMessage): Generator<ProviderOutput> {
           yield { kind: "event", body: { type: "reasoning.text", text: block.thinking.trim() } };
         else if (block.type === "text" && block.text.trim())
           yield { kind: "event", body: { type: "assistant.text", text: block.text } };
-        else if (block.type === "tool_use")
+        else if (block.type === "tool_use" && block.name === "TodoWrite")
+          yield { kind: "event", body: { type: "plan.updated", steps: todoSteps(block.input) } };
+        else if (block.type === "tool_use" && TASK_TOOLS.has(block.name)) {
+          const steps = trackTask(tasks, block.id, block.name, block.input);
+          if (steps) yield { kind: "event", body: { type: "plan.updated", steps } };
+        } else if (block.type === "tool_use")
           yield {
             kind: "event",
             body: { type: "tool.call", toolUseId: block.id, name: block.name, input: block.input },
@@ -118,6 +205,13 @@ export function* translate(m: SDKMessage): Generator<ProviderOutput> {
       const content = m.message.content;
       if (!Array.isArray(content)) return;
       for (const block of content) {
+        // A created task gets its id in the result; later updates refer to it.
+        if (block.type === "tool_result" && tasks.creating.has(block.tool_use_id)) {
+          const steps = taskCreated(tasks, block.tool_use_id, m.tool_use_result, block.content);
+          if (steps) yield { kind: "event", body: { type: "plan.updated", steps } };
+          continue;
+        }
+        if (block.type === "tool_result" && tasks.quiet.has(block.tool_use_id)) continue;
         if (block.type === "tool_result")
           yield {
             kind: "event",
@@ -272,6 +366,8 @@ export const claudeProvider: ProviderAdapter = {
         model: input.model ?? undefined,
         abortController,
         includePartialMessages: true,
+        // Turns on Claude Code's task tools, which Rig shows as the plan above the composer.
+        env: { ...process.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
         permissionMode: "default",
         systemPrompt: { type: "preset", preset: "claude_code" },
         stderr: (d) => {
@@ -294,7 +390,14 @@ export const claudeProvider: ProviderAdapter = {
     });
 
     try {
-      for await (const m of q) yield* translate(m);
+      let tasks = (input.sessionId && sessionTasks.get(input.sessionId)) || newTaskList();
+      for await (const m of q) {
+        if (m.type === "system" && m.subtype === "init") {
+          tasks = sessionTasks.get(m.session_id) ?? tasks;
+          sessionTasks.set(m.session_id, tasks);
+        }
+        yield* translate(m, tasks);
+      }
     } catch (err) {
       if (input.signal.aborted) return; // orchestrator records the interruption
       const detail = stderr.join("").trim().split("\n").slice(-5).join("\n");

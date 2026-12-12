@@ -253,9 +253,16 @@ export function translateAcpUpdate(
     case "plan": {
       const entries = arr(u.entries).map(obj);
       if (!entries.length) return [];
-      const mark = (s: string) => (s === "completed" ? "[x]" : s === "in_progress" ? "[~]" : "[ ]");
-      const text = `Plan:\n${entries.map((e) => `- ${mark(str(e.status))} ${str(e.content)}`).join("\n")}`;
-      return [...flushText(state), ev({ type: "reasoning.text", text })];
+      const steps = entries.map((e) => ({
+        text: str(e.content),
+        status:
+          str(e.status) === "completed"
+            ? ("completed" as const)
+            : str(e.status) === "in_progress"
+              ? ("in_progress" as const)
+              : ("pending" as const),
+      }));
+      return [...flushText(state), ev({ type: "plan.updated", steps })];
     }
     case "user_message_chunk":
     case "available_commands_update":

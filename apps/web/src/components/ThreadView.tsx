@@ -313,6 +313,7 @@ function groupEvents(events: ThreadEvent[], results: Results, resolved: Resolved
       e.type === "tool.result" ||
       e.type === "approval.resolved" ||
       e.type === "session.init" ||
+      e.type === "plan.updated" ||
       e.type === "turn.started" ||
       (e.type === "approval.requested" && resolved.get(e.approvalId)?.decision === "allow");
     if (silent) continue;

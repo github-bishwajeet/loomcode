@@ -171,6 +171,22 @@ export function translateCodex(
   const p = obj(params);
   const ev = (body: EventBody): ProviderOutput => ({ kind: "event", body });
   switch (method) {
+    case "turn/plan/updated": {
+      const steps = (Array.isArray(p.plan) ? p.plan : []).map((s) => {
+        const step = obj(s);
+        const status = str(step.status);
+        return {
+          text: str(step.step),
+          status:
+            status === "completed"
+              ? ("completed" as const)
+              : status === "inProgress" || status === "in_progress"
+                ? ("in_progress" as const)
+                : ("pending" as const),
+        };
+      });
+      return { outputs: steps.length ? [ev({ type: "plan.updated", steps })] : [] };
+    }
     case "item/reasoning/summaryTextDelta":
     case "item/reasoning/textDelta":
       return {

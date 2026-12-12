@@ -111,7 +111,7 @@ describe("ACP adapter (fake agent)", () => {
     });
   });
 
-  it("turns thoughts and plans into reasoning, and text into one message", async () => {
+  it("turns thoughts into reasoning, plans into plan updates, and text into one message", async () => {
     const c = setup();
     const t = await c.thread();
     const evs = await c.turn(t, "think plan");
@@ -121,12 +121,17 @@ describe("ACP adapter (fake agent)", () => {
       "turn.started",
       "session.init",
       "reasoning.text",
-      "reasoning.text",
+      "plan.updated",
       "assistant.text",
       "turn.completed",
     ]);
     expect(evs[3]).toMatchObject({ text: "Let me think." });
-    expect(evs[4]).toMatchObject({ text: "Plan:\n- [x] Read\n- [ ] Edit" });
+    expect(evs[4]).toMatchObject({
+      steps: [
+        { text: "Read", status: "completed" },
+        { text: "Edit", status: "pending" },
+      ],
+    });
     expect(evs[5]).toMatchObject({ text: "ACP says: think plan" });
   });
 
