@@ -10,6 +10,13 @@ body,
   height: 100%;
 }
 /* Chat markdown, spaced like T3 Code: 14px text at 1.625, 0.65rem between blocks. */
+/* Plain reply text is a step softer than white; emphasis, headings and code stay full white. */
+.prose-rig {
+  color: color-mix(in oklab, var(--foreground) 76%, transparent);
+}
+.prose-rig :is(strong, b, h1, h2, h3, h4, h5, h6, th) {
+  color: var(--foreground);
+}
 .prose-rig > :first-child {
   margin-top: 0;
 }
@@ -293,8 +300,8 @@ body,
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  --border: oklch(1 0 0 / 7%);
+  --input: oklch(1 0 0 / 12%);
   --ring: oklch(0.556 0 0);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
@@ -307,7 +314,7 @@ body,
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-border: oklch(1 0 0 / 7%);
   --sidebar-ring: oklch(0.556 0 0);
 }
 

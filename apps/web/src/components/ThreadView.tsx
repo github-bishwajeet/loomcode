@@ -237,7 +237,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
               </div>
             ))}
             {streaming && (
-              <div className="text-foreground/90">
+              <div>
                 <Markdown text={streaming} />
               </div>
             )}
@@ -293,7 +293,7 @@ function EventItem(props: {
       );
     case "assistant.text":
       return (
-        <div className="text-foreground/90">
+        <div>
           <Markdown text={e.text} />
         </div>
       );
