@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -20,6 +21,25 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packager } from "@electron/packager";
 import { build } from "esbuild";
+
+const FIRST_LAUNCH_NOTE = `Installing Rig
+
+1. Drag Rig onto the Applications folder in this window.
+2. Open Rig from Applications.
+
+If macOS says it "could not verify" Rig
+
+Rig isn't notarized by Apple yet, so macOS stops the first launch. To let it in once:
+
+1. Click Done on the warning.
+2. Open System Settings, then Privacy & Security.
+3. Scroll down to Security and click Open Anyway next to the Rig message.
+4. Confirm with your password. Rig opens and its setup guide takes it from there.
+
+Or skip the warning: paste this in Terminal instead of using this disk image.
+
+  curl -fsSL https://raw.githubusercontent.com/github-bishwajeet/rigcode/main/scripts/install-mac.sh | sh
+`;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(here, "..");
@@ -116,18 +136,27 @@ if (platform === "darwin") {
   // Ad-hoc signature so macOS on Apple Silicon will run it; not notarized.
   run("codesign", ["--force", "--deep", "--sign", "-", appPath]);
   const dmg = join(release, `Rig-${pkg.version}-${arch}.dmg`);
+  // The disk image window: the app, a shortcut to drag it onto, and first launch help. macOS
+  // blocks a browser-downloaded app before it runs, so this note is the only help Rig can give.
+  const dmgDir = join(release, "dmg");
+  rmSync(dmgDir, { recursive: true, force: true });
+  mkdirSync(dmgDir, { recursive: true });
+  run("ditto", [appPath, join(dmgDir, "Rig.app")]);
+  symlinkSync("/Applications", join(dmgDir, "Applications"));
+  writeFileSync(join(dmgDir, "If Rig won't open.txt"), FIRST_LAUNCH_NOTE);
   run("hdiutil", [
     "create",
     "-volname",
     "Rig",
     "-srcfolder",
-    appPath,
+    dmgDir,
     "-ov",
     "-format",
     "UDZO",
     "-quiet",
     dmg,
   ]);
+  rmSync(dmgDir, { recursive: true, force: true });
   console.log(`\n✔ App: ${appPath}\n✔ DMG: ${dmg}`);
 } else {
   console.log(`\n✔ App: ${outDir}`);
