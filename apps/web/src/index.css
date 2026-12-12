@@ -66,7 +66,7 @@ body,
   margin: 0;
   background: var(--muted);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.8rem 0.9rem;
   overflow-x: auto;
   font-size: 0.75rem;
@@ -273,7 +273,7 @@ body,
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   /* T3 Code uses 0.5rem; a squircle reads a little tighter than a round corner, so slightly more. */
-  --radius: 0.625rem;
+  --radius: 0.875rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -349,21 +349,21 @@ body,
   rx: 10px;
   fill: none;
   stroke-linecap: round;
-  animation: rig-beam 2.1s cubic-bezier(0.45, 0, 0.25, 1) forwards;
+  animation: rig-beam 3.4s cubic-bezier(0.45, 0, 0.25, 1) forwards;
 }
 .rig-intro-beam {
-  animation: rig-fade-in-out 2.4s ease forwards;
+  animation: rig-fade-in-out 3.8s ease forwards;
 }
 .rig-intro-veil {
-  animation: rig-veil 2.8s ease forwards;
+  animation: rig-veil 4.2s ease forwards;
 }
 .rig-intro-mark {
-  animation: rig-mark 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: rig-mark 4.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 /* While Claude downloads on first launch the light keeps circling at an even pace. */
 .rig-intro[data-mode="install"] .rig-intro-beam rect,
 .rig-intro[data-mode="outro"] .rig-intro-beam rect {
-  animation: rig-beam 2.6s linear infinite;
+  animation: rig-beam 5s linear infinite;
 }
 .rig-intro[data-mode="install"] .rig-intro-beam {
   animation: rig-in 0.6s ease forwards;
@@ -383,6 +383,25 @@ body,
 @media (prefers-reduced-motion: reduce) {
   .rig-intro[data-mode] .rig-intro-beam rect {
     animation: none;
+  }
+}
+/* The light's colors keep shifting the whole time it's on screen. */
+.rig-beam-stop {
+  animation: rig-beam-colors 12s linear infinite;
+}
+@keyframes rig-beam-colors {
+  0%,
+  100% {
+    stop-color: #8b5cf6;
+  }
+  25% {
+    stop-color: #22d3ee;
+  }
+  50% {
+    stop-color: #34d399;
+  }
+  75% {
+    stop-color: #f43f5e;
   }
 }
 @keyframes rig-in {

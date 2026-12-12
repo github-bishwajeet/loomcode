@@ -74,7 +74,7 @@ export function Intro() {
   useEffect(() => {
     if (mode !== "intro" && mode !== "outro") return;
     const done = () => setMode(null);
-    const timer = setTimeout(done, mode === "intro" ? 2900 : 800);
+    const timer = setTimeout(done, mode === "intro" ? 4300 : 800);
     window.addEventListener("keydown", done, { once: true });
     window.addEventListener("pointerdown", done, { once: true });
     return () => {
@@ -86,10 +86,7 @@ export function Intro() {
 
   if (!mode) return null;
   return (
-    <div
-      data-mode={mode}
-      className="rig-intro fixed inset-0 z-[100] overflow-hidden"
-    >
+    <div data-mode={mode} className="rig-intro fixed inset-0 z-[100] overflow-hidden">
       <div className="rig-intro-veil titlebar absolute inset-0 flex items-center justify-center bg-background">
         <div className="rig-intro-mark flex flex-col items-center gap-4">
           <img
@@ -152,15 +149,16 @@ function InstallStatus({ state, onHide }: { state: RuntimeState; onHide: () => v
         : 0;
   return (
     <div aria-live="polite" className="mt-4 flex w-64 flex-col items-center gap-2.5 text-center">
-      <p className="text-[13px] font-medium">
-        {state.status === "downloading" ? "Getting Claude ready" : "Almost done"}
+      <p className="text-[13px] font-medium">Finishing setup</p>
+      <p className="-mt-1.5 text-xs text-muted-foreground">
+        Downloading Claude Code, a one time step
       </p>
       <Progress value={pct} className="h-0.5 bg-white/10" />
       <p className="text-2xs text-muted-foreground tabular-nums">
         {state.status === "downloading" && state.total
           ? `${pct}% · ${mb(state.received)} of ${mb(state.total)}`
           : state.status === "downloading"
-            ? "Starting download…"
+            ? "Starting…"
             : "Checking and installing…"}
       </p>
       {state.status !== "ready" && (
@@ -180,9 +178,9 @@ function InstallStatus({ state, onHide }: { state: RuntimeState; onHide: () => v
 function Beam() {
   // [dash length, color, width, opacity]; the head is drawn last, at the front of the tail.
   const layers: [number, string, number, number][] = [
-    [260, "url(#rig-beam-tail)", 2, 0.55],
-    [120, "url(#rig-beam-tail)", 2, 0.9],
-    [34, "#ffffff", 2.5, 1],
+    [260, "url(#rig-beam-tail)", 2.5, 0.8],
+    [120, "url(#rig-beam-tail)", 3, 1],
+    [18, "#ffffff", 2.5, 0.9],
   ];
   const rects = (glow: boolean) =>
     layers.map(([len, color, width, opacity]) => (
@@ -203,9 +201,11 @@ function Beam() {
     >
       <defs>
         <linearGradient id="rig-beam-tail" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#8b5cf6" />
-          <stop offset="0.5" stopColor="#22d3ee" />
-          <stop offset="1" stopColor="#a78bfa" />
+          {/* Each stop cycles through violet, cyan, green and red, a quarter turn apart. */}
+          <stop offset="0" stopColor="#8b5cf6" className="rig-beam-stop" />
+          <stop offset="0.33" stopColor="#22d3ee" className="rig-beam-stop [animation-delay:-3s]" />
+          <stop offset="0.66" stopColor="#34d399" className="rig-beam-stop [animation-delay:-6s]" />
+          <stop offset="1" stopColor="#f43f5e" className="rig-beam-stop [animation-delay:-9s]" />
         </linearGradient>
         <filter id="rig-beam-glow" x="-10%" y="-10%" width="120%" height="120%">
           <feGaussianBlur stdDeviation="6" />
