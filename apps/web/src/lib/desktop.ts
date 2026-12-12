@@ -6,6 +6,13 @@ export type UpdateState =
   | { status: "unsupported"; version: string; reason: string; url: string }
   | { status: "error"; message: string };
 
+/** Mirrors RuntimeState in apps/desktop/src/runtime.ts: the Claude binary Rig downloads on first launch. */
+export type RuntimeState =
+  | { status: "ready" }
+  | { status: "downloading"; received: number; total: number }
+  | { status: "installing" }
+  | { status: "error"; message: string };
+
 /** Present only when running inside the Rig desktop app (see apps/desktop/src/preload.ts). */
 type RigDesktop = {
   platform: string;
@@ -14,6 +21,12 @@ type RigDesktop = {
   openSettings?: (pane: SettingsPane) => Promise<boolean>;
   /** Opens Terminal running one of Rig's own install or sign-in commands. */
   runInTerminal?: (command: string) => Promise<boolean>;
+  /** First launch download of the Claude binary; missing in builds older than 0.5.6. */
+  runtime?: {
+    state: () => Promise<RuntimeState>;
+    retry: () => Promise<void>;
+    onChange: (fn: (state: RuntimeState) => void) => () => void;
+  };
   /** Self-updater; missing in builds older than 0.5.1. */
   updates?: {
     state: () => Promise<{ enabled: boolean; state: UpdateState }>;

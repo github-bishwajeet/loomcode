@@ -11,6 +11,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { install, Runtime, type RuntimeState, readSpec } from "./runtime";
 import { loadShellEnv } from "./shell-env";
 import { Updater, type UpdateState } from "./updater";
 
@@ -40,10 +41,29 @@ function defaultDataDir(): string {
 }
 
 let win: BrowserWindow | null = null;
+const runtimeDir = join(dataDir, "runtime");
+/** The Claude binary, downloaded on first launch. Null in dev, where the SDK's own copy is used. */
+const runtimeSpec = isDev ? null : readSpec(app.getAppPath());
+const runtime = runtimeSpec
+  ? new Runtime(
+      runtimeDir,
+      runtimeSpec,
+      (state: RuntimeState) => win?.webContents.send("rig:runtime", state),
+      (line) => log(line),
+    )
+  : null;
 const updater = new Updater(
   join(dataDir, "updates"),
   (state: UpdateState) => win?.webContents.send("rig:update", state),
   (line) => log(line),
+  // A new version that needs a different Claude binary gets it before the update is offered.
+  async (staged, progress) => {
+    const spec = readSpec(join(staged, "Contents", "Resources", "app"));
+    if (!spec) return;
+    await install(runtimeDir, spec, log, (s) => {
+      if (s.status === "downloading") progress(s.received, s.total);
+    });
+  },
 );
 let server: ChildProcess | null = null;
 let quitting = false;
@@ -132,6 +152,7 @@ function startServer(env: NodeJS.ProcessEnv): Promise<number> {
         RIG_SERVE_WEB: "1",
         RIG_WEB_DIR: join(appDir, "web"),
         RIG_DATA_DIR: dataDir,
+        ...(runtime ? { RIG_CLAUDE_BIN: runtime.claudePath } : {}),
       },
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
@@ -304,6 +325,9 @@ if (!app.requestSingleInstanceLock()) {
     return runInTerminal(command);
   });
 
+  ipcMain.handle("rig:runtime-state", () => runtime?.state ?? { status: "ready" });
+  ipcMain.handle("rig:runtime-retry", () => runtime?.ensure());
+
   ipcMain.handle("rig:update-state", () => ({ enabled: updater.enabled, state: updater.state }));
   ipcMain.handle("rig:update-check", () => updater.check());
   ipcMain.handle("rig:update-install", () => {
@@ -318,6 +342,7 @@ if (!app.requestSingleInstanceLock()) {
     if (await offerMoveToApplications()) return;
     updater.cleanup();
     createWindow();
+    void runtime?.ensure();
     const env = isDev ? process.env : await loadShellEnv();
     await boot(env);
     updater.start();

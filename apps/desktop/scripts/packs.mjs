@@ -19,7 +19,6 @@ import { join } from "node:path";
 /** First match wins; the last pack takes everything else. Big, rarely changing parts get their own. */
 export const PACK_RULES = [
   { name: "electron", prefix: "Contents/Frameworks/Electron Framework.framework/" },
-  { name: "agent", prefix: "Contents/Resources/app/node_modules/" },
   { name: "app", prefix: "" },
 ];
 

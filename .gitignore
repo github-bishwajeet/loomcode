@@ -8,3 +8,4 @@ dist
 apps/desktop/stage
 apps/desktop/release
 apps/desktop/build
+apps/desktop/.cache

@@ -4,11 +4,20 @@
 //   bun run package:desktop
 //   node scripts/release.mjs --notes path/to/notes.md
 //
+// The Claude binary isn't in the app; it gets its own release once per Claude version (see below).
 // Update packs that an earlier release already published (same id = same files) are reused from
 // there, so only changed packs are uploaded and the updater downloads only those. Needs the `gh`
 // CLI signed in with push access, and the version's tag (vX.Y.Z) pushed first.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,6 +46,53 @@ try {
   if (res.ok) previous = await res.json();
 } catch {}
 if (previous?.version === version) throw new Error(`${version} is already the latest release`);
+
+// The Claude binary the app downloads on first launch lives in its own release per Claude
+// version (never marked latest, so the update feed keeps pointing at Rig). Published before the
+// Rig release, so no published Rig can point at an archive that isn't there yet.
+const runtimeDir = join(release, "runtime");
+if (existsSync(join(runtimeDir, "runtime.json"))) {
+  const { claude } = JSON.parse(readFileSync(join(runtimeDir, "runtime.json"), "utf8"));
+  const tag = `claude-${claude.version}`;
+  const asset = claude.sources[0].url.split("/").pop();
+  let assets = null;
+  try {
+    assets = JSON.parse(
+      execFileSync("gh", ["release", "view", tag, "--repo", REPO, "--json", "assets"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    ).assets.map((a) => a.name);
+  } catch {}
+  if (assets?.includes(asset)) console.log(`  claude    ${claude.version} already published`);
+  else {
+    const file = join(runtimeDir, asset);
+    console.log(
+      `  claude    ${claude.version} new, uploading ${(statSync(file).size / 1e6).toFixed(1)} MB`,
+    );
+    execFileSync(
+      "gh",
+      assets
+        ? ["release", "upload", tag, file, "--repo", REPO]
+        : [
+            "release",
+            "create",
+            tag,
+            file,
+            "--repo",
+            REPO,
+            "--target",
+            "main",
+            "--latest=false",
+            "--title",
+            `Claude ${claude.version} for Rig`,
+            "--notes",
+            "The Claude binary Rig downloads the first time it opens. Not a Rig release.",
+          ],
+      { stdio: "inherit" },
+    );
+  }
+}
 
 const upload = join(release, "upload");
 rmSync(upload, { recursive: true, force: true });
@@ -85,6 +141,7 @@ execFileSync(
     `Rig ${version}`,
     "--notes-file",
     notes,
+    "--latest",
   ],
   { stdio: "inherit" },
 );

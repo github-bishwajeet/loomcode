@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -79,8 +79,23 @@ export function* translate(m: SDKMessage): Generator<ProviderOutput> {
   }
 }
 
+/**
+ * The desktop app downloads its Claude binary on first launch instead of shipping it (see
+ * apps/desktop/src/runtime.ts) and passes the path here. Null when this isn't the desktop app.
+ */
+function managedClaudeBinary(): string | null {
+  return process.env.RIG_CLAUDE_BIN || null;
+}
+
+/** The Claude binary Rig runs: the desktop app's download, or the copy inside the Agent SDK. */
+export function claudeExecutable(): string | null {
+  const managed = managedClaudeBinary();
+  if (managed) return existsSync(managed) ? managed : null;
+  return sdkClaudeBinary();
+}
+
 /** The Claude binary shipped inside the Agent SDK (works even when `claude` isn't installed). */
-function bundledClaudeBinary(): string | null {
+function sdkClaudeBinary(): string | null {
   const pkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`;
   const tryResolve = (from: string) => {
     try {
@@ -109,11 +124,21 @@ const THIRD_PARTY_ENV = [
 
 export async function detectClaude(): Promise<Detection> {
   const base = { ok: true, installed: true, version: null, fix: null };
+  const managed = managedClaudeBinary();
+  if (managed && !existsSync(managed))
+    return {
+      ok: false,
+      installed: false,
+      version: null,
+      signedIn: null,
+      detail: "Rig is still downloading Claude. It's ready in a minute or two.",
+      fix: null,
+    };
   if (process.env.ANTHROPIC_API_KEY)
     return { ...base, signedIn: true, detail: "ANTHROPIC_API_KEY is set" };
   const viaEnv = THIRD_PARTY_ENV.find((k) => process.env[k] === "1" || process.env[k] === "true");
   const onPath = findBinary(["claude"]);
-  const bin = onPath ?? bundledClaudeBinary();
+  const bin = onPath ?? claudeExecutable();
   // Without a `claude` on PATH, sign in with the copy bundled inside Rig.
   const signIn = onPath || !bin ? "claude auth login" : `'${bin}' auth login`;
   if (!bin)
@@ -175,6 +200,7 @@ export const claudeProvider: ProviderAdapter = {
       prompt: input.prompt,
       options: {
         cwd: input.cwd,
+        pathToClaudeCodeExecutable: claudeExecutable() ?? undefined,
         resume: input.sessionId ?? undefined,
         model: input.model ?? undefined,
         abortController,

@@ -132,6 +132,11 @@ export class Updater {
     private dir: string,
     private emit: (state: UpdateState) => void,
     private log: (line: string) => void,
+    /** Fetches what the staged version needs besides the app itself (its Claude binary). */
+    private prepare?: (
+      stagedApp: string,
+      progress: (bytes: number, total: number) => void,
+    ) => Promise<void>,
   ) {}
 
   get enabled() {
@@ -224,6 +229,14 @@ export class Updater {
     const version = plist.match(/CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)?.[1];
     if (version !== m.version) throw new Error(`Expected Rig ${m.version}, got ${version}`);
     await run("codesign", ["--verify", "--deep", staged]);
+    if (this.prepare) {
+      let lastEmit = 0;
+      await this.prepare(staged, (received, total) => {
+        if (Date.now() - lastEmit < 250) return;
+        lastEmit = Date.now();
+        this.set({ status: "downloading", version: m.version, received, total });
+      });
+    }
 
     this.staged = { app: staged, version: m.version };
     this.log(`Update ${m.version} ready (${how})`);

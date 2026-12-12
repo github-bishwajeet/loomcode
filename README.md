@@ -14,7 +14,7 @@ Rig drives the agent CLIs you already have, using their own sign-in. The **Agent
 
 | Agent           | Install                                        | Sign in                                         | Before each action        |
 | --------------- | ---------------------------------------------- | ----------------------------------------------- | ------------------------- |
-| **Claude Code** | bundled with Rig                               | `claude auth login`, API key, Bedrock or Vertex | Ask first or Auto-approve |
+| **Claude Code** | downloaded by Rig                              | `claude auth login`, API key, Bedrock or Vertex | Ask first or Auto-approve |
 | **Codex**       | `npm install -g @openai/codex`                 | `codex login`                                   | Ask first or Auto-approve |
 | **Gemini CLI**  | `npm install -g @google/gemini-cli`            | run `gemini` once, or `GEMINI_API_KEY`          | Ask first or Auto-approve |
 | **OpenCode**    | `npm install -g opencode-ai`                   | none needed for free models                     | Ask first or Auto-approve |
@@ -53,10 +53,14 @@ bun run package:desktop   # builds apps/desktop/release/Rig-darwin-arm64/Rig.app
 bun dev:desktop           # desktop window with hot reload while developing
 ```
 
-Drag `Rig.app` into **Applications** (or open the `.dmg`). The app bundles its own server and the
-Claude binary, and reads your login shell's environment, so your agents' logins (including
+Drag `Rig.app` into **Applications** (or open the `.dmg`). The app bundles its own server and reads your login shell's environment, so your agents' logins (including
 API key / Bedrock / Vertex settings) and CLIs on your PATH work when launched from the Dock. Logs:
 `~/.rigcode/logs/desktop.log`.
+
+The disk image is about 95 MB. The Claude binary (about 95 MB more) isn't in it: Rig downloads it
+the first time it opens, while the intro light circles the window with the progress, into
+`~/.rigcode/runtime/`. It checks the binary's SHA-256 before using it, and falls back to
+Anthropic's npm package if GitHub is unreachable. Other agents work while it downloads.
 
 The easiest way to install the latest release is this command in Terminal:
 
@@ -80,12 +84,15 @@ normally. Notarized builds are planned.
 Rig keeps itself up to date. It checks GitHub for a new release a few seconds after it opens and
 every few hours after that, downloads it in the background, and installs it the next time you
 quit (or right away from **Restart to update** in the sidebar). Updates are small: the app is split
-into packs (Electron, the bundled Claude binary, and Rig itself), and only packs that changed are
-downloaded, usually a megabyte or two. It falls back to the full disk image if anything goes wrong.
+into packs (Electron and Rig itself), and only packs that changed are downloaded, usually a
+megabyte or two. When a new version needs a newer Claude binary, that's downloaded before the
+update is offered. It falls back to the full disk image if anything goes wrong.
 
 To publish a release: `bun run package:desktop` (writes the DMG, the packs and `latest.json` to
 `apps/desktop/release/`), push the `vX.Y.Z` tag, then `node scripts/release.mjs --notes notes.md`.
 Packs that an earlier release already published are reused from there instead of uploaded again.
+The Claude binary goes into its own `claude-<version>` release (never marked latest), created the
+first time a Rig release uses that version.
 
 Once Rig is open, it walks you through the rest: a setup guide checks Git and every agent, runs
 install and sign-in commands in Terminal for you, and turns each step green as soon as it's done.

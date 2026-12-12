@@ -4,7 +4,8 @@
 //     main.cjs, preload.cjs        Electron main process
 //     server/index.mjs             Rig server + Agent SDK, bundled into one file
 //     web/                         built UI
-//     node_modules/@anthropic-ai/claude-agent-sdk-<platform>-<arch>/   bundled Claude binary
+//     runtime.json                 the Claude binary to download on first launch (not shipped:
+//                                  it's half the app's size; see apps/desktop/src/runtime.ts)
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -85,16 +86,59 @@ await build({
 step("Bundling Electron main + preload");
 run("node", ["scripts/build.mjs", stage], desktopDir);
 
-step(`Copying Claude binary for ${platform}-${arch}`);
+step(`Preparing the Claude binary for ${platform}-${arch}`);
 const sdkName = `@anthropic-ai/claude-agent-sdk-${platform}-${arch}`;
 const serverRequire = createRequire(
   join(realpathSync(join(serverDir, "node_modules/@anthropic-ai/claude-agent-sdk")), "sdk.mjs"),
 );
-const binaryPkgDir = dirname(serverRequire.resolve(`${sdkName}/package.json`));
-cpSync(realpathSync(binaryPkgDir), join(stage, "node_modules", sdkName), {
-  recursive: true,
-  dereference: true,
-});
+const binaryPkgDir = realpathSync(dirname(serverRequire.resolve(`${sdkName}/package.json`)));
+const claudeVersion = JSON.parse(readFileSync(join(binaryPkgDir, "package.json"), "utf8")).version;
+const claudeBin = join(binaryPkgDir, "claude");
+const claudeSha = createHash("sha256").update(readFileSync(claudeBin)).digest("hex");
+// xz makes it about a third smaller than npm's gzip. Slow (a minute), so it's cached by hash.
+const claudeArchiveName = `rig-claude-${claudeVersion}-${platform}-${arch}.tar.xz`;
+const cacheDir = join(desktopDir, ".cache");
+const cachedArchive = join(cacheDir, `${claudeSha.slice(0, 16)}-${claudeArchiveName}`);
+if (!existsSync(cachedArchive)) {
+  mkdirSync(cacheDir, { recursive: true });
+  console.log("  compressing (about a minute)…");
+  execFileSync(
+    "tar",
+    [
+      "-cJf",
+      `${cachedArchive}.tmp`,
+      "--no-mac-metadata",
+      "--options",
+      "xz:compression-level=9,xz:threads=0",
+      "-C",
+      binaryPkgDir,
+      "claude",
+    ],
+    { env: { ...process.env, COPYFILE_DISABLE: "1" } },
+  );
+  execFileSync("mv", [`${cachedArchive}.tmp`, cachedArchive]);
+}
+const runtimeSpec = {
+  claude: {
+    version: claudeVersion,
+    sha256: claudeSha,
+    size: readFileSync(claudeBin).length,
+    sources: [
+      {
+        // Published once per Claude version by scripts/release.mjs, in its own release.
+        url: `https://github.com/github-bishwajeet/rigcode/releases/download/claude-${claudeVersion}/${claudeArchiveName}`,
+        path: "claude",
+        size: readFileSync(cachedArchive).length,
+      },
+      {
+        // Fallback: the same binary from Anthropic's npm package.
+        url: `https://registry.npmjs.org/${sdkName}/-/${sdkName.split("/")[1]}-${claudeVersion}.tgz`,
+        path: "package/claude",
+      },
+    ],
+  },
+};
+writeFileSync(join(stage, "runtime.json"), `${JSON.stringify(runtimeSpec, null, 2)}\n`);
 
 writeFileSync(
   join(stage, "package.json"),
@@ -125,7 +169,7 @@ const [outDir] = await packager({
   platform,
   arch,
   icon,
-  asar: false, // the Claude binary must be a real file on disk to be executed
+  asar: false, // the server and web files are read straight from disk
   prune: false, // stage/ already contains exactly what we need
   overwrite: true,
   derefSymlinks: true,
@@ -154,7 +198,8 @@ if (platform === "darwin") {
     dmgDir,
     "-ov",
     "-format",
-    "UDZO",
+    // LZMA: about 30% smaller than the default zlib; opens on macOS 10.15 and later.
+    "ULMO",
     "-quiet",
     dmg,
   ]);
@@ -176,6 +221,13 @@ if (platform === "darwin") {
     files,
   };
   writeFileSync(join(release, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  // The Claude archive, uploaded by scripts/release.mjs if its release doesn't exist yet.
+  mkdirSync(join(release, "runtime"), { recursive: true });
+  cpSync(cachedArchive, join(release, "runtime", claudeArchiveName));
+  writeFileSync(
+    join(release, "runtime", "runtime.json"),
+    `${JSON.stringify(runtimeSpec, null, 2)}\n`,
+  );
   console.log(`\n✔ App: ${appPath}\n✔ DMG: ${dmg}\n✔ Feed: ${join(release, "latest.json")}`);
 } else {
   console.log(`\n✔ App: ${outDir}`);

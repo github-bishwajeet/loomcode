@@ -1,39 +1,96 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { request } from "../lib/connection";
+import { desktop, type RuntimeState } from "../lib/desktop";
+import { showToast } from "../store";
 
 const SEEN = "rig.introSeen";
+
+/** intro: the one-time welcome. install: loops while Claude downloads. outro: fades out after it. */
+type Mode = "intro" | "install" | "outro";
+
+/** Asks the server to look for Claude again, retrying while it's still connecting. */
+async function refreshProviders() {
+  for (let i = 0; i < 20; i++) {
+    try {
+      await request({ type: "providers.list", refresh: true });
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
 
 /**
  * Plays once, the first time Rig opens: light runs around the window edge while the Rig mark
  * fades in, then it all fades away. Click or press a key to skip. Skipped with reduced motion.
+ * When the desktop app is still downloading Claude (first launch, see apps/desktop/src/runtime.ts),
+ * the light keeps circling with the progress below the mark until it's done.
  * Add #intro to the URL to see it again.
  */
 export function Intro() {
-  const [show, setShow] = useState(() => {
+  const [firstTime] = useState(() => {
     if (location.hash === "#intro") return true;
     if (localStorage.getItem(SEEN)) return false;
     return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   });
+  // undefined until the desktop app answers, so the intro doesn't start and then switch.
+  const [runtime, setRuntime] = useState<RuntimeState | null | undefined>(
+    desktop?.runtime ? undefined : null,
+  );
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const wasInstalling = useRef(false);
 
   useEffect(() => {
     localStorage.setItem(SEEN, "1");
-    if (!show) return;
-    const done = () => setShow(false);
-    const timer = setTimeout(done, 2900);
+    const api = desktop?.runtime;
+    if (!api) return;
+    void api.state().then(setRuntime);
+    return api.onChange(setRuntime);
+  }, []);
+
+  const installing = !!runtime && runtime.status !== "ready";
+
+  useEffect(() => {
+    if (runtime === undefined) return;
+    if (installing) {
+      wasInstalling.current = true;
+      if (!hidden) setMode("install");
+      return;
+    }
+    if (wasInstalling.current) {
+      wasInstalling.current = false;
+      void refreshProviders();
+      if (hidden) showToast("Claude is ready", "info");
+      else setMode("outro");
+      return;
+    }
+    setMode((m) => m ?? (firstTime ? "intro" : null));
+  }, [runtime, installing, hidden, firstTime]);
+
+  // The welcome and the fade out end by themselves.
+  useEffect(() => {
+    if (mode !== "intro" && mode !== "outro") return;
+    const done = () => setMode(null);
+    const timer = setTimeout(done, mode === "intro" ? 2900 : 800);
     window.addEventListener("keydown", done, { once: true });
+    window.addEventListener("pointerdown", done, { once: true });
     return () => {
       clearTimeout(timer);
       window.removeEventListener("keydown", done);
+      window.removeEventListener("pointerdown", done);
     };
-  }, [show]);
+  }, [mode]);
 
-  if (!show) return null;
+  if (!mode) return null;
   return (
     <div
-      aria-hidden="true"
-      onClick={() => setShow(false)}
-      className="fixed inset-0 z-[100] overflow-hidden"
+      data-mode={mode}
+      className="rig-intro fixed inset-0 z-[100] overflow-hidden"
     >
-      <div className="rig-intro-veil absolute inset-0 flex items-center justify-center bg-background">
+      <div className="rig-intro-veil titlebar absolute inset-0 flex items-center justify-center bg-background">
         <div className="rig-intro-mark flex flex-col items-center gap-4">
           <img
             src="/icon.svg"
@@ -51,9 +108,66 @@ export function Intro() {
             <path d="M480 0H636V424H480Z" />
             <path d="M692 0H1116V110H832V314H1006V212H1116V424H692Z" />
           </svg>
+          {mode !== "intro" && runtime && (
+            <InstallStatus
+              state={runtime}
+              onHide={() => {
+                setHidden(true);
+                setMode(null);
+              }}
+            />
+          )}
         </div>
       </div>
       <Beam />
+    </div>
+  );
+}
+
+const mb = (n: number) => `${Math.round(n / 1e6)} MB`;
+
+function InstallStatus({ state, onHide }: { state: RuntimeState; onHide: () => void }) {
+  if (state.status === "error")
+    return (
+      <div role="alert" className="mt-4 flex w-80 flex-col items-center gap-3 text-center">
+        <p className="text-[13px] font-medium">Rig couldn't download Claude</p>
+        <p className="text-xs text-muted-foreground">
+          Check your internet connection and try again. Other agents work without it.
+        </p>
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => void desktop?.runtime?.retry()}>
+            Try again
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onHide}>
+            Continue without Claude
+          </Button>
+        </div>
+      </div>
+    );
+  const pct =
+    state.status === "downloading" && state.total
+      ? Math.min(100, Math.round((state.received / state.total) * 100))
+      : state.status === "installing" || state.status === "ready"
+        ? 100
+        : 0;
+  return (
+    <div aria-live="polite" className="mt-4 flex w-64 flex-col items-center gap-2.5 text-center">
+      <p className="text-[13px] font-medium">
+        {state.status === "downloading" ? "Getting Claude ready" : "Almost done"}
+      </p>
+      <Progress value={pct} className="h-0.5 bg-white/10" />
+      <p className="text-2xs text-muted-foreground tabular-nums">
+        {state.status === "downloading" && state.total
+          ? `${pct}% · ${mb(state.received)} of ${mb(state.total)}`
+          : state.status === "downloading"
+            ? "Starting download…"
+            : "Checking and installing…"}
+      </p>
+      {state.status !== "ready" && (
+        <Button size="xs" variant="ghost" className="mt-2 text-muted-foreground" onClick={onHide}>
+          Use Rig while this finishes
+        </Button>
+      )}
     </div>
   );
 }
