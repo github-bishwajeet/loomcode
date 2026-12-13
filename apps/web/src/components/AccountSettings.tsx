@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "../lib/connection";
 import { clerkEnabled, clerkSsoReturnUrl } from "../lib/clerk";
+import { desktop } from "../lib/desktop";
 
 type Busy =
   | "google"
@@ -257,6 +258,11 @@ function AccountSettingsLive() {
         redirectCallbackUrl: returnTo,
       });
       if (error) toast.error(error.message ?? "Sign-in failed");
+      else if (desktop) {
+        toast("Finish in your browser", {
+          description: "Saved passwords and passkeys work in Safari or Chrome. Rig signs you in when you come back.",
+        });
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Sign-in failed");
     } finally {
@@ -653,7 +659,11 @@ function AccountSettingsLive() {
     <>
       <Row
         label="Rig account"
-        hint="Same Google or GitHub on desktop and phone. Chat stays on this Mac. The phone is a remote console."
+        hint={
+          desktop
+            ? "Google or GitHub opens in your browser so saved passwords and passkeys work. Rig signs you in when you return."
+            : "Same Google or GitHub on desktop and phone. Chat stays on this Mac. The phone is a remote console."
+        }
       >
         <div className="flex flex-wrap justify-end gap-2">
           <Button

@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { install, Runtime, type RuntimeState, readSpec } from "./runtime";
 import { loadShellEnv } from "./shell-env";
@@ -29,37 +29,105 @@ function isLoopbackHttpOrigin(url: string) {
   }
 }
 
+function hostEndsWith(host: string, suffix: string) {
+  return host === suffix || host.endsWith(`.${suffix}`);
+}
+
 function isOauthProviderHost(host: string) {
   const h = host.toLowerCase();
-  if (h === "clerk.jeetstack.com" || h.endsWith(".clerk.com") || h.endsWith(".accounts.dev")) {
+  if (h === "clerk.jeetstack.com" || hostEndsWith(h, "clerk.com") || hostEndsWith(h, "accounts.dev")) {
     return true;
   }
-  if (h === "github.com" || h === "www.github.com" || h === "api.github.com") return true;
-  if (h === "accounts.google.com" || h === "google.com" || h === "www.google.com") {
+  if (hostEndsWith(h, "github.com") || hostEndsWith(h, "githubusercontent.com")) return true;
+  if (
+    hostEndsWith(h, "google.com") ||
+    hostEndsWith(h, "googleusercontent.com") ||
+    hostEndsWith(h, "gstatic.com") ||
+    hostEndsWith(h, "googleapis.com") ||
+    hostEndsWith(h, "youtube.com")
+  ) {
     return true;
   }
   return false;
 }
 
-/** OAuth must finish in the same window — opening Clerk/GitHub externally breaks Clerk SSO. */
-function oauthNavigationStaysInApp(targetUrl: string, currentUrl: string) {
-  let u: URL;
-  let current: URL | null = null;
+/**
+ * Google/GitHub/Clerk run in the system browser so saved passwords and passkeys work.
+ * The app stays on loopback and receives `rigcode://oauth-callback` when Clerk is done.
+ */
+function attachOauthGuards(contents: Electron.WebContents) {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  contents.on("will-navigate", (e, url) => {
+    const current = contents.getURL();
+    if (current.startsWith("data:")) return;
+    let dest: URL;
+    try {
+      dest = new URL(url);
+    } catch {
+      e.preventDefault();
+      return;
+    }
+    if (isOauthProviderHost(dest.hostname)) {
+      e.preventDefault();
+      void shell.openExternal(url);
+      return;
+    }
+    if (isLoopbackHttpOrigin(url)) return;
+    try {
+      if (dest.origin !== new URL(current).origin) {
+        e.preventDefault();
+        if (/^https?:/.test(url)) void shell.openExternal(url);
+      }
+    } catch {
+      e.preventDefault();
+    }
+  });
+}
+
+function registerRigProtocol() {
+  if (process.defaultApp) {
+    const appPath = process.argv[1];
+    if (appPath) app.setAsDefaultProtocolClient("rigcode", process.execPath, [resolve(appPath)]);
+  } else {
+    app.setAsDefaultProtocolClient("rigcode");
+  }
+}
+
+function isClerkOauthDeepLink(url: string) {
   try {
-    u = new URL(targetUrl);
-    if (!currentUrl.startsWith("data:")) current = new URL(currentUrl);
+    const u = new URL(url);
+    if (u.protocol !== "rigcode:") return false;
+    const id = `${u.hostname}${u.pathname}`.replace(/\/+$/, "").replace(/^\/+/, "");
+    return id === "oauth-callback";
   } catch {
     return false;
   }
-  if (current && u.origin === current.origin) return true;
-  if (isLoopbackHttpOrigin(targetUrl)) {
-    // Clerk returns to http://127.0.0.1:5173/?sso=1 after Google/GitHub — must stay in this window.
-    if (!current || isLoopbackHttpOrigin(currentUrl) || isOauthProviderHost(current.hostname)) {
-      return true;
-    }
+}
+
+function httpUrlForClerkDeepLink(url: string) {
+  const incoming = new URL(url);
+  const base = new URL(serverUrl ?? (isDev ? DEV_URL : "http://127.0.0.1:4580"));
+  base.pathname = "/";
+  base.search = incoming.search;
+  base.hash = incoming.hash;
+  return base.toString();
+}
+
+function applyClerkDeepLink(url: string) {
+  if (!isClerkOauthDeepLink(url)) return;
+  const target = httpUrlForClerkDeepLink(url);
+  log(`clerk oauth callback → ${target}`);
+  if (!win) {
+    pendingClerkDeepLink = url;
+    return;
   }
-  if (isOauthProviderHost(u.hostname)) return true;
-  return false;
+  void win.loadURL(target);
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 const dataDir = process.env.RIG_DATA_DIR ?? defaultDataDir();
 const logFile = join(dataDir, "logs", "desktop.log");
@@ -157,23 +225,6 @@ function createWindow() {
     win = null;
   });
 
-  // Links open in the real browser; the window only ever shows Rig.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    const current = win?.webContents.getURL() ?? "";
-    if (oauthNavigationStaysInApp(url, current)) return { action: "allow" };
-    if (/^https?:/.test(url)) void shell.openExternal(url);
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (e, url) => {
-    const current = win?.webContents.getURL() ?? "";
-    if (current.startsWith("data:")) return;
-    if (oauthNavigationStaysInApp(url, current)) return;
-    if (new URL(url).origin !== new URL(current).origin) {
-      e.preventDefault();
-      if (/^https?:/.test(url)) void shell.openExternal(url);
-    }
-  });
-
   void win.loadURL(LOADING_HTML);
 }
 
@@ -247,16 +298,25 @@ async function onServerCrash(env: NodeJS.ProcessEnv) {
 }
 
 let serverUrl: string | null = null;
+let pendingClerkDeepLink: string | null = null;
 
 async function boot(env: NodeJS.ProcessEnv) {
-  if (isDev) return loadWhenReady(DEV_URL);
-  try {
-    // Reuse the running server (e.g. window reopened from the Dock on macOS).
-    if (!server || !serverUrl) serverUrl = `http://127.0.0.1:${await startServer(env)}`;
-    await win?.loadURL(serverUrl);
-  } catch (err) {
-    dialog.showErrorBox("Rig couldn't start", (err as Error).message);
-    app.quit();
+  if (isDev) await loadWhenReady(DEV_URL);
+  else {
+    try {
+      // Reuse the running server (e.g. window reopened from the Dock on macOS).
+      if (!server || !serverUrl) serverUrl = `http://127.0.0.1:${await startServer(env)}`;
+      await win?.loadURL(serverUrl);
+    } catch (err) {
+      dialog.showErrorBox("Rig couldn't start", (err as Error).message);
+      app.quit();
+      return;
+    }
+  }
+  if (pendingClerkDeepLink) {
+    const url = pendingClerkDeepLink;
+    pendingClerkDeepLink = null;
+    applyClerkDeepLink(url);
   }
 }
 
@@ -351,7 +411,16 @@ async function offerMoveToApplications(): Promise<boolean> {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
+  registerRigProtocol();
+  const startupUrl = process.argv.find((a) => typeof a === "string" && a.startsWith("rigcode://"));
+  if (startupUrl) pendingClerkDeepLink = startupUrl;
+  app.on("open-url", (e, url) => {
+    e.preventDefault();
+    applyClerkDeepLink(url);
+  });
+  app.on("second-instance", (_e, argv) => {
+    const url = argv.find((a) => typeof a === "string" && a.startsWith("rigcode://"));
+    if (url) applyClerkDeepLink(url);
     if (win?.isMinimized()) win.restore();
     win?.focus();
   });
@@ -391,6 +460,10 @@ if (!app.requestSingleInstanceLock()) {
     if (!updater.installOnExit(true)) return false;
     app.quit();
     return true;
+  });
+
+  app.on("web-contents-created", (_e, contents) => {
+    attachOauthGuards(contents);
   });
 
   app.whenReady().then(async () => {

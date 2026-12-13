@@ -2,6 +2,10 @@ import { ClerkProvider, HandleSSOCallback } from "@clerk/react";
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { desktop } from "./desktop";
+
+/** Desktop OAuth returns here from Safari/Chrome (Clerk native allowlist). */
+export const CLERK_DESKTOP_SSO_CALLBACK = "rigcode://oauth-callback";
 
 /** Publishable key from Vite env. Empty → Account UI shows setup instructions. */
 export const CLERK_PUBLISHABLE_KEY =
@@ -24,23 +28,25 @@ export function clerkSsoOrigin() {
   return window.location.origin.replace(/\/$/, "");
 }
 
-/** OAuth return URL (trailing slash — matches Clerk native allowlist entries). */
+/** OAuth return URL. Desktop uses a custom scheme so Google/GitHub can run in the system browser. */
 export function clerkSsoReturnUrl() {
+  if (typeof window === "undefined") return "";
+  if (desktop) return CLERK_DESKTOP_SSO_CALLBACK;
   const origin = clerkSsoOrigin();
   return origin ? `${origin}/` : "/";
 }
 
-function clerkAllowlistHint(origin: string) {
-  const bare = origin.replace(/\/$/, "");
-  const withSlash = `${bare}/`;
-  const ports =
-    "Add these to Clerk → Native applications → Allowlist for mobile SSO redirect:\n" +
-    `${bare}\n${withSlash}`;
-  const electron =
-    origin.includes(":5173") || origin.includes(":4580")
-      ? " Run Google/GitHub sign-in inside the Rig window (not Safari or Chrome)."
-      : "";
-  return ports + electron;
+function clerkSsoFailureHint(status: string, code: string | null) {
+  if (status === "expired") {
+    return "That sign-in link expired. Start Google or GitHub again from Rig.";
+  }
+  if (desktop) {
+    return "Finish Google or GitHub in Safari or Chrome (passkeys and saved passwords work there), then wait for Rig to come back to the front.";
+  }
+  if (status === "client_mismatch" || code === "client_mismatch") {
+    return "This sign-in started in a different tab. Close extra 127.0.0.1 tabs and try again.";
+  }
+  return "Sign-in did not finish. Retry Google or GitHub from this page.";
 }
 
 function clerkAllowedRedirectOrigins(): string[] {
@@ -49,6 +55,7 @@ function clerkAllowedRedirectOrigins(): string[] {
     "http://localhost:4580",
     "http://127.0.0.1:5173",
     "http://localhost:5173",
+    CLERK_DESKTOP_SSO_CALLBACK,
   ];
   const current = clerkSsoOrigin();
   if (current && !origins.includes(current)) origins.push(current);
@@ -64,7 +71,7 @@ export function RigClerkProvider({ children }: { children: ReactNode }) {
       signInFallbackRedirectUrl="/"
       signUpFallbackRedirectUrl="/"
       allowedRedirectOrigins={clerkAllowedRedirectOrigins()}
-      allowedRedirectProtocols={["http", "https"]}
+      allowedRedirectProtocols={["http", "https", "rigcode"]}
     >
       {isClerkSsoCallback() ? <SsoCallbackGate>{children}</SsoCallbackGate> : children}
     </ClerkProvider>
@@ -77,10 +84,11 @@ function SsoCallbackGate({ children }: { children: ReactNode }) {
     const q = new URLSearchParams(window.location.search);
     const status = q.get("__clerk_status");
     if (status !== "failed" && status !== "client_mismatch" && status !== "expired") return;
-    const origin = clerkSsoOrigin();
     const code = q.get("__clerk_error_code");
-    const detail = code ? `Clerk reported: ${code}. ${clerkAllowlistHint(origin)}` : clerkAllowlistHint(origin);
-    toast.error("Google or GitHub sign-in did not finish", { description: detail, duration: 14_000 });
+    toast.error("Google or GitHub sign-in did not finish", {
+      description: clerkSsoFailureHint(status, code),
+      duration: 14_000,
+    });
     window.history.replaceState(null, "", "/");
   }, []);
 

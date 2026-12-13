@@ -191,6 +191,7 @@ const [outDir] = await packager({
   overwrite: true,
   derefSymlinks: true,
   quiet: true,
+  protocols: [{ name: "Rig", schemes: ["rigcode"] }],
 });
 
 if (platform === "darwin") {
