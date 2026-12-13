@@ -1,9 +1,10 @@
 import { ClerkProvider, useAuth, useSSO, useUser } from "@clerk/expo";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Linking from "expo-linking";
+import * as SplashScreen from "expo-splash-screen";
 import * as WebBrowser from "expo-web-browser";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -17,6 +18,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   connect,
   disconnect,
@@ -32,9 +34,37 @@ import type { PairSession, Thread, ThreadEvent } from "./src/types";
 import { checkMobileUpdate, openMobileUpdate } from "./src/updates";
 
 WebBrowser.maybeCompleteAuthSession();
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const STORAGE_KEY = "rig.pair";
 const CLERK_KEY = (process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "").trim();
+
+class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Rig mobile crash", error, info.componentStack);
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <SafeAreaView style={[styles.root, styles.pad]}>
+          <Text style={styles.title}>Something broke</Text>
+          <Text style={styles.err}>{this.state.error.message}</Text>
+          <Text style={styles.sub}>
+            Force-quit and reopen. If it keeps happening, reinstall from jeetstack.com/rig.
+          </Text>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function useRigState(): RigState {
   const [snap, setSnap] = useState(getState);
@@ -74,18 +104,32 @@ async function savePair(session: PairSession | null) {
 }
 
 export default function App() {
-  if (!CLERK_KEY.startsWith("pk_")) {
-    return <LegacyPairApp />;
-  }
-  return (
+  useEffect(() => {
+    void SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
+  const body = !CLERK_KEY.startsWith("pk_") ? (
+    <LegacyPairApp />
+  ) : (
     <ClerkProvider publishableKey={CLERK_KEY} tokenCache={tokenCache}>
       <ClerkRoot />
     </ClerkProvider>
+  );
+
+  return (
+    <SafeAreaProvider>
+      <ErrorBoundary>{body}</ErrorBoundary>
+    </SafeAreaProvider>
   );
 }
 
 function ClerkRoot() {
   const { isLoaded, isSignedIn } = useAuth();
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setTimedOut(true), 10_000);
+    return () => clearTimeout(t);
+  }, []);
   useEffect(() => {
     void (async () => {
       const u = await checkMobileUpdate();
@@ -101,10 +145,16 @@ function ClerkRoot() {
       }
     })();
   }, []);
+  if (!isLoaded && timedOut) {
+    return (
+      <LegacyPairApp subtitle="Sign-in didn't load (network?). Pair with host + code, or check Wi‑Fi and reopen." />
+    );
+  }
   if (!isLoaded) {
     return (
       <SafeAreaView style={[styles.root, styles.center]}>
         <ActivityIndicator color="#7dd3fc" />
+        <Text style={styles.sub}>Starting…</Text>
       </SafeAreaView>
     );
   }

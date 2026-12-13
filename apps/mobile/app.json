@@ -2,7 +2,7 @@
   "expo": {
     "name": "Rig",
     "slug": "rigcode",
-    "version": "0.6.28",
+    "version": "0.6.29",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -21,7 +21,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "ai.rigcode.mobile",
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "Rig connects to the Rig desktop app on your Mac over Wi‑Fi.",
+        "NSLocalNetworkUsageDescription": "Rig connects to the Rig desktop app on your Mac over Wi\u2011Fi.",
         "NSBonjourServices": []
       }
     },
@@ -33,7 +33,10 @@
     },
     "plugins": [
       "expo-status-bar",
-      "expo-updates"
+      "expo-updates",
+      "expo-splash-screen",
+      "expo-secure-store",
+      "expo-web-browser"
     ]
   }
 }
