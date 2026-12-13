@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Rig",
+    "slug": "rigcode",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "scheme": "rigcode",
+    "splash": {
+      "backgroundColor": "#0a0a0a"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.rigcode.mobile",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Rig connects to the Rig desktop app on your Mac over Wi‑Fi.",
+        "NSBonjourServices": []
+      }
+    },
+    "android": {
+      "package": "ai.rigcode.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#0a0a0a"
+      }
+    },
+    "plugins": [
+      "expo-status-bar"
+    ]
+  }
+}

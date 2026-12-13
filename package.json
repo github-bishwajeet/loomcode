@@ -7,12 +7,15 @@
     "node": ">=22.13"
   },
   "workspaces": [
-    "apps/*",
+    "apps/web",
+    "apps/server",
+    "apps/desktop",
     "packages/*"
   ],
   "scripts": {
     "dev": "node scripts/check-node.mjs && turbo run dev",
     "dev:desktop": "node scripts/check-node.mjs && turbo run dev dev:desktop",
+    "dev:mobile": "bun run --cwd apps/mobile start",
     "build": "turbo run build",
     "start": "node scripts/check-node.mjs && turbo run build --filter=@rigcode/web && bun run --cwd apps/server start",
     "package:desktop": "node scripts/check-node.mjs && bun run --cwd apps/desktop package",

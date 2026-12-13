@@ -17,6 +17,12 @@ import { dataDir } from "./config.js";
 import { systemChecks } from "./doctor.js";
 import { saveImages, searchFiles } from "./files.js";
 import {
+  loadPairing,
+  pairingStatus as readPairingStatus,
+  rotatePairingToken,
+  setPairingEnabled,
+} from "./pairing.js";
+import {
   abortMerge,
   compareBranches,
   createWorktree,
@@ -99,6 +105,10 @@ export class Orchestrator {
   private firstOutputTimeoutMs: number;
   private maxRunning: number;
   private worktreeRoot: string;
+  /** Filled in after the HTTP server binds (for pairing.status). */
+  port = 0;
+  /** Actual listen host: 127.0.0.1 or 0.0.0.0. */
+  bindHost = "127.0.0.1";
 
   constructor(
     private store: Store,
@@ -427,7 +437,31 @@ export class Orchestrator {
       }
       case "sync.import":
         return this.importExternalSessions(cmd.items);
+      case "pairing.status":
+        return this.pairingStatus(true);
+      case "pairing.setEnabled": {
+        const before = loadPairing().enabled;
+        setPairingEnabled(cmd.enabled);
+        const onLan = this.bindHost !== "127.0.0.1";
+        return {
+          ...this.pairingStatus(true),
+          restartRequired: cmd.enabled !== onLan || before !== cmd.enabled,
+        };
+      }
+      case "pairing.rotateToken": {
+        rotatePairingToken();
+        return this.pairingStatus(true);
+      }
     }
+  }
+
+  private pairingStatus(includeSecret: boolean) {
+    const status = readPairingStatus(this.port, includeSecret);
+    const onLan = this.bindHost !== "127.0.0.1";
+    return {
+      ...status,
+      restartRequired: status.enabled !== onLan,
+    };
   }
 
   isRunning(threadId: string) {

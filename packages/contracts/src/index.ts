@@ -559,6 +559,10 @@ export const Command = z.discriminatedUnion("type", [
     /** Which of the offered options was picked. Defaults to the first option of that kind. */
     optionId: z.string().optional(),
   }),
+  /** Mobile pairing: status for Settings / QR. Secrets only returned to loopback clients. */
+  z.object({ type: z.literal("pairing.status") }),
+  z.object({ type: z.literal("pairing.setEnabled"), enabled: z.boolean() }),
+  z.object({ type: z.literal("pairing.rotateToken") }),
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -612,7 +616,26 @@ export type SystemCheck = {
   fix: string | null;
 };
 
-export type ServerInfo = { version: string; pid: number; dataDir: string; warnings: string[] };
+export type ServerInfo = {
+  version: string;
+  pid: number;
+  dataDir: string;
+  warnings: string[];
+  /** Whether the server is accepting LAN clients (mobile pairing). */
+  pairingEnabled?: boolean;
+};
 
 /** Response of GET /__rig/server — tells the web UI where the WebSocket lives. */
 export type ServerLocation = { wsUrl: string };
+
+/** Result of `pairing.status` / enable / rotate. */
+export type PairingStatus = {
+  enabled: boolean;
+  token?: string;
+  port: number;
+  hosts: string[];
+  pairUrl?: string;
+  bind: "loopback" | "lan";
+  /** True when enable/disable needs a server restart to change the bind address. */
+  restartRequired?: boolean;
+};

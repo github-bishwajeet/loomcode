@@ -57,6 +57,25 @@ Drag `Rig.app` into **Applications** (or open the `.dmg`). The app bundles its o
 API key / Bedrock / Vertex settings) and CLIs on your PATH work when launched from the Dock. Logs:
 `~/.rigcode/logs/desktop.log`.
 
+### Mobile (preview)
+
+The Expo app in `apps/mobile` is a **remote console** for the desktop server — not a separate cloud
+Rig. Agents still run on your Mac.
+
+1. On the Mac: **Settings → Mobile → Allow mobile on this Wi‑Fi**, restart Rig, then scan the QR.
+2. On the phone (same Wi‑Fi):
+
+```sh
+cd apps/mobile
+bun install
+bun start          # or: bun run dev:mobile from the repo root
+```
+
+Needs **Expo Go for SDK 58** (current App Store / Play build). Older Expo Go won’t open this project.
+
+Pairing uses a LAN token (`~/.rigcode/pairing.json`). Anyone on your network with that code can
+drive agents as you — treat it like a password.
+
 The disk image is about 95 MB. The Claude binary (about 95 MB more) isn't in it: Rig downloads it
 the first time it opens, while the intro light circles the window with the progress, into
 `~/.rigcode/runtime/`. It checks the binary's SHA-256 before using it, and falls back to

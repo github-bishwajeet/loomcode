@@ -197,7 +197,7 @@ export function AgentsPanel() {
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-xl px-6 py-10">
+      <div className="mx-auto max-w-2xl px-6 py-10">
         <div className="mb-10 flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold tracking-tight">Agents</h1>

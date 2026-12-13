@@ -23,6 +23,7 @@ import { cursorProvider } from "./providers/cursor.js";
 import { fakeProvider } from "./providers/fake.js";
 import { ProviderRegistry, upcomingProviders } from "./providers/registry.js";
 import type { ProviderAdapter } from "./providers/types.js";
+import { ensurePairingFile, listenHost } from "./pairing.js";
 import { Store } from "./store.js";
 
 const log = (s: string) => console.log(`[rig] ${s}`);
@@ -72,10 +73,13 @@ const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
       cursor: cursorProvider,
     };
 const providers = new ProviderRegistry(adapters);
+const pairing = ensurePairingFile();
+const host = listenHost();
 const info: ServerInfo = {
   version: VERSION,
   pid: process.pid,
   dataDir: dir,
+  pairingEnabled: pairing.enabled,
   // Agent sign-in is shown live in the app's setup guide and Agents page, not as a fixed banner.
   warnings: problems
     .filter((c) => c.name !== "Claude auth")
@@ -118,18 +122,21 @@ await new Promise<void>((resolve, reject) => {
   server.on("error", async (err: NodeJS.ErrnoException) => {
     if (err.code === "EADDRINUSE" && retries-- > 0) {
       port = await findFreePort(port + 1);
-      server.listen(port, "127.0.0.1");
+      server.listen(port, host);
     } else reject(err);
   });
   server.on("listening", () => resolve());
-  server.listen(port, "127.0.0.1");
+  server.listen(port, host);
 });
+orchestrator.port = port;
+orchestrator.bindHost = host;
 writeServerFile(port);
 tellParent({ type: "ready", port });
 log(
-  `Server ready on http://127.0.0.1:${port} (${fake ? "simulated providers, " : ""}data: ${dir})`,
+  `Server ready on http://127.0.0.1:${port} (bind ${host}${pairing.enabled ? ", mobile pairing on" : ""}${fake ? ", simulated providers" : ""}, data: ${dir})`,
 );
 if (serveWeb) log(`Open Rig: http://127.0.0.1:${port}`);
+if (pairing.enabled) log("Mobile clients: same Wi‑Fi + pairing token from Settings → Mobile");
 
 // 4. Clean shutdown
 let shuttingDown = false;

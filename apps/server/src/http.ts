@@ -9,10 +9,12 @@ import {
   type ServerMessage,
 } from "@rigcode/contracts";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { WSContext } from "hono/ws";
 import { APP_ID } from "./config.js";
 import { attachmentFile, resolveLocalMedia } from "./files.js";
 import { type Orchestrator, UserError } from "./orchestrator.js";
+import { loadPairing } from "./pairing.js";
 import type { Store } from "./store.js";
 
 const WEB_DIST =
@@ -20,13 +22,44 @@ const WEB_DIST =
 
 /** Only pages served from this machine may connect (blocks drive-by websites). */
 export function isAllowedOrigin(origin: string | undefined): boolean {
-  if (!origin) return true; // non-browser clients (CLI, tests)
+  if (!origin) return true; // non-browser clients (CLI, tests, React Native)
   try {
     const { hostname } = new URL(origin);
     return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
   } catch {
     return false;
   }
+}
+
+function requestHost(c: Context): string {
+  return (c.req.header("host") ?? "").split(":")[0] ?? "";
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+}
+
+/**
+ * Local desktop/web (loopback + allowed origin) needs no token.
+ * LAN / mobile must present the pairing token while pairing is enabled.
+ */
+export function authorizeClient(c: Context): Response | null {
+  const host = requestHost(c);
+  const loopback = isLoopbackHost(host);
+  const origin = c.req.header("origin");
+  if (loopback) {
+    if (!isAllowedOrigin(origin)) return c.text("Forbidden origin", 403);
+    return null;
+  }
+  const pairing = loadPairing();
+  if (!pairing.enabled) return c.text("Mobile pairing is off", 403);
+  const token =
+    c.req.query("token") ??
+    c.req.header("x-rig-token") ??
+    c.req.header("authorization")?.replace(/^Bearer\s+/i, "") ??
+    "";
+  if (!token || token !== pairing.token) return c.text("Unauthorized", 401);
+  return null;
 }
 
 export function createHttpApp(opts: {
@@ -46,12 +79,23 @@ export function createHttpApp(opts: {
   };
 
   app.get("/__rig/health", (c) =>
-    c.json({ app: APP_ID, pid: process.pid, version: opts.info.version }),
+    c.json({
+      app: APP_ID,
+      pid: process.pid,
+      version: opts.info.version,
+      pairingEnabled: opts.info.pairingEnabled ?? false,
+    }),
   );
-  app.get("/__rig/server", (c) => c.json({ wsUrl: `ws://${c.req.header("host")}/ws` }));
+  app.get("/__rig/server", (c) => {
+    const denied = authorizeClient(c);
+    if (denied) return denied;
+    return c.json({ wsUrl: `ws://${c.req.header("host")}/ws` });
+  });
 
   // Images sent in messages. Ids are random, and only Rig's own file names are accepted.
   app.get("/__rig/attachments/:id", (c) => {
+    const denied = authorizeClient(c);
+    if (denied) return denied;
     const file = attachmentFile(c.req.param("id"));
     if (!file || !existsSync(file)) return c.notFound();
     const ext = file.split(".").pop() as string;
@@ -70,6 +114,8 @@ export function createHttpApp(opts: {
 
   // Preview local image/SVG/HTML paths that appear in chats (T3-style inline media).
   app.get("/__rig/local-file", (c) => {
+    const denied = authorizeClient(c);
+    if (denied) return denied;
     const raw = c.req.query("path") ?? "";
     const cwd = c.req.query("cwd") || undefined;
     const media = resolveLocalMedia(raw, cwd);
@@ -85,7 +131,8 @@ export function createHttpApp(opts: {
   });
 
   app.use("/ws", async (c, next) => {
-    if (!isAllowedOrigin(c.req.header("origin"))) return c.text("Forbidden origin", 403);
+    const denied = authorizeClient(c);
+    if (denied) return denied;
     await next();
   });
 

@@ -69,7 +69,14 @@ function readWorkspace(): Workspace | null {
       Array.isArray(data.threads)
     )
       return null;
-    if (data.view !== "agents" && data.view !== "settings") data.view = "thread";
+    if (
+      data.view !== "thread" &&
+      data.view !== "agents" &&
+      data.view !== "sync" &&
+      data.view !== "usage" &&
+      data.view !== "settings"
+    )
+      data.view = "thread";
     return data;
   } catch {
     return null;

@@ -8,8 +8,8 @@ import {
   FolderMinus,
   FolderOpen,
   FolderPlus,
+  FolderSync,
   GitBranch,
-  Import,
   MoreHorizontal,
   FilePlus2,
   MoreVertical,
@@ -398,7 +398,7 @@ export function Sidebar() {
             view === "sync" && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
-          <Import /> Sync
+          <FolderSync /> Sync
           <Kbd className="ml-auto opacity-50">⌘⇧S</Kbd>
         </Button>
         <Button

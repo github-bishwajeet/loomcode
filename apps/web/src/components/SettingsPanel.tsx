@@ -25,6 +25,7 @@ import {
 import { listSpeechVoices, speakText } from "../lib/speech";
 import { SHORTCUTS } from "../lib/shortcuts";
 import { useRig } from "../store";
+import { MobilePairingSettings } from "./MobilePairing";
 import { ProviderIcon } from "./ProviderIcon";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -251,6 +252,10 @@ export function SettingsPanel() {
               onCheckedChange={(on) => setSetting("sound", on)}
             />
           </Row>
+        </Section>
+
+        <Section title="Mobile">
+          <MobilePairingSettings />
         </Section>
 
         <Section title="Keyboard shortcuts">

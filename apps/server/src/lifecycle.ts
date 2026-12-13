@@ -48,12 +48,12 @@ export async function stopPreviousServer(log: (s: string) => void) {
   await sleep(100);
 }
 
-export function isPortFree(port: number): Promise<boolean> {
+export function isPortFree(port: number, host = "127.0.0.1"): Promise<boolean> {
   return new Promise((resolve) => {
     const srv = createServer()
       .once("error", () => resolve(false))
       .once("listening", () => srv.close(() => resolve(true)))
-      .listen(port, "127.0.0.1");
+      .listen(port, host);
   });
 }
 

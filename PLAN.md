@@ -9,7 +9,8 @@
 
 - **MVP:** chat with a Claude Code agent on a local project, see streaming output, tool calls, and file diffs; threads persist across restarts.
 - **v1 (public):** multiple threads in parallel, git worktrees, approvals, terminal, desktop app, second provider (Codex).
-- **Non-goals (for now):** cloud sync, multi-user, hosted backend, mobile.
+- **Non-goals (for now):** cloud sync of the database, multi-user accounts, hosted agent backend.
+- **Mobile (in progress):** phone as a **remote console** paired to the desktop server over LAN (token + QR). Agents still run on the Mac — not a standalone cloud Rig.
 
 ## 2. Tech stack
 
@@ -40,6 +41,7 @@ apps/web (React)  ──WebSocket──►  apps/server (Node)  ──SDK──�
                                         ├─ Event store (SQLite, append-only)
                                         └─ Git / worktrees / PTY services
 apps/desktop (Electron) wraps server + web
+apps/mobile (Expo) pairs to desktop over Wi‑Fi (same WS protocol + pairing token)
 packages/contracts  shared Zod schemas (commands, events, entities)
 ```
 
