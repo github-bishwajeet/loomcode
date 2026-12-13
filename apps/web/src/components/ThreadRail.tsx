@@ -9,21 +9,30 @@ export type RailMark = {
   preview?: string;
 };
 
+/** Pixels between consecutive marks — keeps the scrub compact. */
+const MARK_GAP = 8;
+/** Cap so a long thread still fits in the pane (matches T3). */
+const RAIL_MAX = "max(4rem, calc(100% - 8rem))";
+
 function pct(index: number, count: number) {
   if (count <= 1) return 0;
   return (Math.max(0, Math.min(index, count - 1)) / (count - 1)) * 100;
 }
 
-function indexAtPointer(itemCount: number, railTop: number, railHeight: number, y: number) {
-  if (itemCount <= 0 || railHeight <= 0) return null;
+function railHeight(count: number) {
+  return `min(${Math.max(1, (count - 1) * MARK_GAP)}px, ${RAIL_MAX})`;
+}
+
+function indexAtPointer(itemCount: number, railTop: number, railHeightPx: number, y: number) {
+  if (itemCount <= 0 || railHeightPx <= 0) return null;
   if (itemCount === 1) return 0;
-  const t = Math.max(0, Math.min(1, (y - railTop) / railHeight));
+  const t = Math.max(0, Math.min(1, (y - railTop) / railHeightPx));
   return Math.max(0, Math.min(itemCount - 1, Math.round(t * (itemCount - 1))));
 }
 
 /**
- * T3-style turn minimap in the left gutter: one mark per user message.
- * Hover reveals the rail; click (or scrub) jumps to that turn.
+ * T3-style turn minimap: one mark per user message in the left gutter.
+ * Always visible; click or scrub to jump.
  */
 export function ThreadRail({
   marks,
@@ -95,12 +104,7 @@ export function ThreadRail({
   return (
     <nav
       aria-label="Jump to turn"
-      className={cn(
-        "group/rail pointer-events-none absolute inset-y-0 left-0 z-20 w-14",
-        "opacity-0 transition-opacity duration-150",
-        "hover:opacity-100 focus-within:opacity-100",
-        "[@media(pointer:fine)]:block",
-      )}
+      className="pointer-events-none absolute inset-y-0 left-3 z-20 w-10"
     >
       <div
         role="slider"
@@ -109,11 +113,11 @@ export function ThreadRail({
         aria-valuenow={activeIndex ?? 0}
         aria-label="Thread turns"
         tabIndex={0}
-        className="pointer-events-auto relative mx-2 h-full select-none py-14 outline-none"
+        className="pointer-events-auto absolute top-1/2 left-0 w-full -translate-y-1/2 select-none outline-none"
+        style={{ height: railHeight(marks.length) }}
         onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => {
-          const i = pickFromPointer(e);
-          setHover(i);
+          setHover(pickFromPointer(e));
         }}
         onClick={(e) => {
           const i = pickFromPointer(e);
@@ -141,24 +145,23 @@ export function ThreadRail({
       >
         <div className="relative h-full w-full">
           {marks.map((m, i) => {
-            const dist =
-              activeIndex === null ? null : Math.abs(i - activeIndex);
+            const dist = activeIndex === null ? null : Math.abs(i - activeIndex);
             return (
               <span
                 key={m.seq}
                 aria-hidden
                 className={cn(
-                  "pointer-events-none absolute left-0 h-0.5 w-5 origin-left -translate-y-1/2 rounded-full transition-transform duration-150",
+                  "pointer-events-none absolute left-0 h-0.5 w-3.5 origin-left -translate-y-1/2 rounded-full transition-transform duration-150",
                   "after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150",
                   dist === 0 && "after:opacity-100",
                   dist === 0
-                    ? "scale-x-100 bg-muted-foreground/60"
+                    ? "scale-x-100 bg-muted-foreground/70"
                     : dist === 1
-                      ? "scale-x-[0.667] bg-muted-foreground/25"
+                      ? "scale-x-[0.667] bg-muted-foreground/35"
                       : dist === 2
-                        ? "scale-x-[0.417] bg-muted-foreground/25"
+                        ? "scale-x-[0.417] bg-muted-foreground/30"
                         : "scale-x-[0.333] bg-muted-foreground/25",
-                  hover === i && "bg-muted-foreground/50",
+                  hover === i && "bg-muted-foreground/55",
                 )}
                 style={{ top: `${pct(i, marks.length)}%` }}
               />
@@ -167,7 +170,7 @@ export function ThreadRail({
 
           {hoverMark && (
             <span
-              className="pointer-events-none absolute left-7 z-30 w-72 -translate-y-1/2"
+              className="pointer-events-none absolute left-5 z-30 w-72 -translate-y-1/2"
               style={{ top: `${hoverTop}%` }}
             >
               <span className="block rounded-xl border border-border/60 bg-popover/95 p-3 text-left text-popover-foreground shadow-xl shadow-black/25 backdrop-blur-md">
