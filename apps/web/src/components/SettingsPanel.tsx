@@ -28,7 +28,6 @@ import { listSpeechVoices, speakText } from "../lib/speech";
 import { SHORTCUTS } from "../lib/shortcuts";
 import { useRig } from "../store";
 import { AccountSettings } from "./AccountSettings";
-import { MobilePairingSettings } from "./MobilePairing";
 import { ProviderIcon } from "./ProviderIcon";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -295,10 +294,6 @@ export function SettingsPanel() {
           <TabsContent value="account">
             <Section title="Account">
               <AccountSettings />
-            </Section>
-
-            <Section title="Mobile">
-              <MobilePairingSettings />
             </Section>
           </TabsContent>
 

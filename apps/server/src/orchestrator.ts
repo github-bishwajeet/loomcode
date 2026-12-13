@@ -466,14 +466,23 @@ export class Orchestrator {
       }
       case "account.status":
         return accountStatus();
-      case "account.link":
-        return linkAccount({
+      case "account.link": {
+        linkAccount({
           userId: cmd.userId,
           email: cmd.email,
           name: cmd.name,
           imageUrl: cmd.imageUrl,
           provider: cmd.provider,
         });
+        // Same-account phones need LAN bind — enable without a separate Mobile toggle.
+        const before = loadPairing().enabled;
+        setPairingEnabled(true);
+        const onLan = this.bindHost !== "127.0.0.1";
+        return {
+          ...accountStatus(),
+          restartRequired: !onLan || !before,
+        };
+      }
       case "account.unlink": {
         clearAccount();
         return accountStatus();

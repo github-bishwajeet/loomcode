@@ -172,9 +172,10 @@ function WelcomeScreen() {
     setBusy(which);
     setErr(null);
     try {
+      // Exact allowlisted URL (Linking.createURL can emit /// which Clerk rejects).
       const { createdSessionId, setActive } = await startSSOFlow({
         strategy: which === "google" ? "oauth_google" : "oauth_github",
-        redirectUrl: Linking.createURL("oauth-callback"),
+        redirectUrl: "ai.rigcode.mobile://callback",
       });
       if (createdSessionId && setActive) await setActive({ session: createdSessionId });
     } catch (e) {

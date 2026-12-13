@@ -67,10 +67,8 @@ release). The phone checks the same `latest.json` feed as Mac and prompts when a
 **Preferred:** same **Rig account** (Google / GitHub via Clerk) on desktop and phone.
 
 1. Copy `.env.example` → `.env` / `apps/web/.env` / `apps/mobile/.env` and set Clerk keys (enable Google + GitHub SSO in the [Clerk](https://dashboard.clerk.com) dashboard).
-2. Mac: **Settings → Account** → sign in; **Settings → Mobile → Allow mobile on this Wi‑Fi**, restart Rig.
+2. Mac: **Settings → Account** → sign in with Google or GitHub (LAN for the phone is turned on automatically; restart Rig if prompted).
 3. Phone (same Wi‑Fi): install Rig Mobile, sign in with the same account — Rig scans the LAN and connects.
-
-**Advanced:** QR / pairing code still works without Clerk (`~/.rigcode/pairing.json`). Treat the code like a password.
 
 ```sh
 cd apps/mobile

@@ -19,7 +19,12 @@ export function isClerkSsoCallback() {
 export function RigClerkProvider({ children }: { children: ReactNode }) {
   if (!clerkEnabled()) return children;
   return (
-    <ClerkProvider publishableKey={CLERK_PUBLISHABLE_KEY} afterSignOutUrl="/">
+    <ClerkProvider
+      publishableKey={CLERK_PUBLISHABLE_KEY}
+      afterSignOutUrl="/"
+      signInFallbackRedirectUrl="/"
+      signUpFallbackRedirectUrl="/"
+    >
       {isClerkSsoCallback() ? <SsoCallbackGate>{children}</SsoCallbackGate> : children}
     </ClerkProvider>
   );

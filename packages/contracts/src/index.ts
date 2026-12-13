@@ -671,10 +671,12 @@ export type RigAccount = {
   updatedAt: number;
 };
 
-/** Result of `account.status`. */
+/** Result of `account.status` / `account.link`. */
 export type AccountStatus = {
   clerkConfigured: boolean;
   account: RigAccount | null;
+  /** Set after link when LAN bind must change so the phone can discover this Mac. */
+  restartRequired?: boolean;
 };
 
 /** Public LAN discovery payload (`GET /__rig/discover`). */
