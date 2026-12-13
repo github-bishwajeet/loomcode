@@ -24,10 +24,14 @@ function flag(name) {
   const i = args.indexOf(name);
   return i >= 0 ? resolve(args[i + 1] ?? "") : null;
 }
+function rawFlag(name) {
+  const i = args.indexOf(name);
+  return i >= 0 ? (args[i + 1] ?? "") : null;
+}
 
 const android = flag("--android");
 const ios = flag("--ios");
-const tagFlag = flag("--tag"); // optional; default: latest release tag from latest.json
+const tagFlag = rawFlag("--tag"); // optional; default: latest release tag from latest.json
 
 if (!android && !ios) {
   console.error(
