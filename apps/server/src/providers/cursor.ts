@@ -7,6 +7,7 @@ import type { EventBody, ModelOption } from "@rigcode/contracts";
 import { findBinary, runQuick } from "../agents/detect.js";
 import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
+import { importImageFile, saveImages } from "../files.js";
 import { cliDetector } from "./registry.js";
 import {
   type Detection,
@@ -99,7 +100,51 @@ export function cursorToolCard(kind: string, args: Json): { name: string; input:
   }
 }
 
-function resultText(result: Json): { isError: boolean; content: string } {
+const MEDIA_PATH_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+
+/** Pull image paths / base64 out of a Cursor tool result so the UI can preview them. */
+function mediaMarkdownFromResult(result: Json, input: Json): string {
+  const s = obj(result.success ?? result);
+  const paths = [
+    str(input.file_path),
+    str(input.path),
+    str(input.filePath),
+    str(s.path),
+    str(s.filePath),
+    str(s.file_path),
+  ].filter((p) => p && MEDIA_PATH_RE.test(p));
+
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const p of paths) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    const ref = importImageFile(p);
+    if (ref) lines.push(`![${ref.name}](/__rig/attachments/${ref.id})`);
+    else lines.push(`![${p.split("/").pop() || "image"}](${p})`);
+  }
+
+  // generateImage / Read sometimes embed base64 directly.
+  const data = str(s.imageData) || str(s.data);
+  const mediaType = str(s.mediaType) || str(s.media_type) || "image/png";
+  if (data && data.length > 64 && !data.includes(" ") && mediaType.startsWith("image/")) {
+    try {
+      const { refs } = saveImages([
+        {
+          name: str(s.path).split("/").pop() || `cursor.${mediaType.split("/")[1] || "png"}`,
+          mediaType: mediaType as "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml",
+          data,
+        },
+      ]);
+      for (const r of refs) lines.push(`![${r.name}](/__rig/attachments/${r.id})`);
+    } catch {
+      /* ignore bad payloads */
+    }
+  }
+  return lines.join("\n");
+}
+
+function resultText(result: Json, input: Json = {}): { isError: boolean; content: string } {
   if (result.error || result.failure) {
     const e = obj(result.error ?? result.failure);
     return {
@@ -111,7 +156,7 @@ function resultText(result: Json): { isError: boolean; content: string } {
   const s = obj(result.success ?? result);
   const shell = [str(s.stdout), str(s.stderr)].filter(Boolean).join("\n");
   const exit = typeof s.exitCode === "number" ? s.exitCode : null;
-  const content =
+  let content =
     shell ||
     str(s.content) ||
     str(s.output) ||
@@ -121,6 +166,8 @@ function resultText(result: Json): { isError: boolean; content: string } {
       : Object.keys(s).length
         ? JSON.stringify(s).slice(0, 2000)
         : "");
+  const media = mediaMarkdownFromResult(result, input);
+  if (media) content = content ? `${media}\n${content}` : media;
   return { isError: exit !== null && exit !== 0, content: truncate(content) };
 }
 
@@ -190,7 +237,9 @@ export function translateCursor(
         out.push(ev({ type: "tool.call", toolUseId: id, name: card.name, input: card.input }));
       }
       if (m.subtype === "completed")
-        out.push(ev({ type: "tool.result", toolUseId: id, ...resultText(t.result) }));
+        out.push(
+          ev({ type: "tool.result", toolUseId: id, ...resultText(t.result, card.input) }),
+        );
       return { outputs: out };
     }
     case "result": {

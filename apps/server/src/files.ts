@@ -134,15 +134,22 @@ function searchMediaBySuffix(input: string): { path: string; contentType: string
     .replace(/\\/g, "/")
     .split("/")
     .filter((p) => p && p !== "." && p !== "..");
-  if (parts.length < 2) return null;
+  if (parts.length < 1) return null;
   const home = homedir();
   const roots: [string, number][] = [
-    [join(home, "Documents"), 4],
+    [join(home, "Documents"), 5],
+    [join(home, "Documents", "Personal-Github"), 4],
+    [join(home, ".cursor", "projects"), 4],
+    [join(home, ".t3", "projects"), 3],
     [join(home, "Desktop"), 3],
-    [join(home, "Downloads"), 2],
+    [join(home, "Downloads"), 3],
     [home, 2],
   ];
-  for (let n = Math.min(4, parts.length); n >= 2; n--) {
+  // Prefer longer suffixes; allow basename when distinctive (avoids matching every logo.png).
+  const minN = parts.length >= 2 ? 2 : 1;
+  const base = parts[parts.length - 1] ?? "";
+  for (let n = Math.min(5, parts.length); n >= minN; n--) {
+    if (n === 1 && base.length < 10) continue;
     const rel = parts.slice(-n).join("/");
     if (!LOCAL_MEDIA_EXT[extname(rel).toLowerCase()]) continue;
     for (const [root, depth] of roots) {
@@ -166,7 +173,14 @@ export function resolveLocalMedia(
   const expanded = raw.trim().replace(/^~(?=$|\/)/, homedir());
   const candidates: string[] = [];
   if (expanded.startsWith("/")) candidates.push(expanded);
-  else if (cwd && cwd.startsWith("/")) candidates.push(resolve(cwd, expanded));
+  if (cwd && cwd.startsWith("/") && !expanded.startsWith("/")) {
+    candidates.push(resolve(cwd, expanded));
+  }
+  // Absolute path that doesn't exist: also try basename under cwd (agent cwd vs save dir).
+  if (expanded.startsWith("/") && cwd && cwd.startsWith("/")) {
+    const base = expanded.split("/").pop();
+    if (base) candidates.push(resolve(cwd, base));
+  }
 
   for (const c of candidates) {
     const hit = mediaAt(c);

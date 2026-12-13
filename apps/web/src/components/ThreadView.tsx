@@ -43,6 +43,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { TerminalPanel } from "./TerminalPanel";
 import { AgentModelPicker, Hint } from "./ThreadControls";
+import { ThreadRail, type RailMark } from "./ThreadRail";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
@@ -87,6 +88,34 @@ export function ThreadView({ thread }: { thread: Thread }) {
     return { results, resolved };
   }, [events]);
   const items = useMemo(() => groupEvents(events, results, resolved), [events, results, resolved]);
+  // One rail mark per user turn — same idea as T3's timeline minimap.
+  const railMarks = useMemo(() => {
+    const marks: RailMark[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item || item.kind !== "event" || item.event.type !== "user.message") continue;
+      const text = item.event.text?.trim() ?? "";
+      let preview: string | undefined;
+      for (let j = i + 1; j < items.length; j++) {
+        const next = items[j];
+        if (!next) break;
+        if (next.kind === "event" && next.event.type === "user.message") break;
+        if (next.kind === "event" && next.event.type === "assistant.text") {
+          const reply = next.event.text?.trim();
+          if (reply) {
+            preview = reply.length > 180 ? `${reply.slice(0, 180)}…` : reply;
+            break;
+          }
+        }
+      }
+      marks.push({
+        seq: item.event.seq,
+        label: text.length > 80 ? `${text.slice(0, 80)}…` : text || "User message",
+        preview,
+      });
+    }
+    return marks;
+  }, [items]);
 
   // Stick to the bottom while new output arrives, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);
@@ -223,6 +252,14 @@ export function ThreadView({ thread }: { thread: Thread }) {
             </Button>
           </div>
         )}
+        <div className="relative min-h-0 flex-1">
+        <ThreadRail
+          marks={railMarks}
+          scrollerRef={scroller}
+          onNavigate={() => {
+            pinned.current = false;
+          }}
+        />
         <div
           ref={scroller}
           onScroll={(e) => {
@@ -230,7 +267,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
             pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           }}
           className={cn(
-            "flex-1 overflow-y-auto",
+            "rig-scroll absolute inset-0",
             !thread.archivedAt && "pt-12",
             events.length === 0 && !running && "flex flex-col",
           )}
@@ -281,6 +318,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
               <Activity thread={thread} agent={agent} events={events} results={results} />
             )}
           </div>
+        </div>
         </div>
 
         <Composer
@@ -673,7 +711,7 @@ const EventItem = memo(function EventItem(props: {
                 items={e.images.map((img) => ({
                   id: `/__rig/attachments/${img.id}`,
                   url: `/__rig/attachments/${img.id}`,
-                  label: img.name,
+                  label: img.name.split("/").pop() || img.name,
                 }))}
               />
             ) : null}

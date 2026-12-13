@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderOpen, X } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -11,15 +11,19 @@ import {
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import type { MediaItem } from "../lib/media";
+import { mediaBasename } from "../lib/media";
+import { openLocalPath } from "../lib/pathify";
 
 type GalleryApi = {
   items: MediaItem[];
   open: (id: string) => void;
+  markFailed: (id: string) => void;
 };
 
 const GalleryContext = createContext<GalleryApi>({
   items: [],
   open: () => {},
+  markFailed: () => {},
 });
 
 export function useMediaGallery() {
@@ -34,26 +38,50 @@ export function MediaGalleryProvider({
   children: ReactNode;
 }) {
   const [index, setIndex] = useState<number | null>(null);
+  const [failed, setFailed] = useState<Set<string>>(() => new Set());
+
+  const visible = useMemo(() => items.filter((i) => !failed.has(i.id)), [items, failed]);
+
+  const markFailed = useCallback((id: string) => {
+    setFailed((prev) => {
+      if (prev.has(id)) return prev;
+      return new Set(prev).add(id);
+    });
+  }, []);
 
   const open = useCallback(
     (id: string) => {
-      const i = items.findIndex((x) => x.id === id);
+      const i = visible.findIndex((x) => x.id === id);
       if (i >= 0) setIndex(i);
     },
-    [items],
+    [visible],
   );
 
-  const api = useMemo(() => ({ items, open }), [items, open]);
+  // If the current slide disappears (failed load), step forward or close.
+  useEffect(() => {
+    if (index === null) return;
+    if (!visible.length) {
+      setIndex(null);
+      return;
+    }
+    if (index >= visible.length) setIndex(visible.length - 1);
+  }, [index, visible]);
+
+  const api = useMemo(
+    () => ({ items: visible, open, markFailed }),
+    [visible, open, markFailed],
+  );
 
   return (
     <GalleryContext.Provider value={api}>
       {children}
-      {index !== null && items[index] && (
+      {index !== null && visible[index] && (
         <MediaLightbox
-          items={items}
+          items={visible}
           index={index}
           onIndex={setIndex}
           onClose={() => setIndex(null)}
+          onFailed={markFailed}
         />
       )}
     </GalleryContext.Provider>
@@ -62,24 +90,67 @@ export function MediaGalleryProvider({
 
 /** 3-column equal tiles; click opens the thread lightbox. */
 export function MediaGrid({ items, className }: { items: MediaItem[]; className?: string }) {
-  const { open, items: gallery } = useMediaGallery();
+  const { open, markFailed } = useMediaGallery();
   if (!items.length) return null;
   return (
     <div className={cn("mt-2 grid grid-cols-3 gap-2", className)}>
-      {items.map((item) => {
-        const id = gallery.some((g) => g.id === item.id) ? item.id : gallery[0]?.id;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            title={item.label}
-            className="aspect-square w-full overflow-hidden rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            onClick={() => id && open(item.id)}
-          >
-            <img src={item.url} alt={item.label} className="size-full object-contain" />
-          </button>
-        );
-      })}
+      {items.map((item) => (
+        <MediaTile key={item.id} item={item} onOpen={open} onFailed={markFailed} />
+      ))}
+    </div>
+  );
+}
+
+function MediaTile({
+  item,
+  onOpen,
+  onFailed,
+}: {
+  item: MediaItem;
+  onOpen: (id: string) => void;
+  onFailed: (id: string) => void;
+}) {
+  const [dead, setDead] = useState(false);
+  if (dead) return null;
+  const name = mediaBasename(item.label);
+  const reveal = item.revealPath;
+  return (
+    <div className="group/tile flex min-w-0 flex-col gap-1">
+      <button
+        type="button"
+        title={name}
+        className="aspect-square w-full overflow-hidden rounded-md bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        onClick={() => onOpen(item.id)}
+      >
+        <img
+          src={item.url}
+          alt={name}
+          className="size-full bg-background object-contain"
+          onError={() => {
+            setDead(true);
+            onFailed(item.id);
+          }}
+        />
+      </button>
+      {reveal ? (
+        <button
+          type="button"
+          title={`Open ${reveal} in Finder`}
+          className="inline-flex max-w-full items-center gap-1 self-start text-[11px] text-muted-foreground opacity-0 transition-opacity group-hover/tile:opacity-100 hover:text-sky-400 focus-visible:opacity-100"
+          onClick={(e) => {
+            e.stopPropagation();
+            void openLocalPath(reveal);
+          }}
+        >
+          <FolderOpen className="size-3 shrink-0" />
+          <span className="truncate">{name}</span>
+        </button>
+      ) : (
+        <span className="inline-flex max-w-full items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity group-hover/tile:opacity-100">
+          <FolderOpen className="size-3 shrink-0 opacity-50" />
+          <span className="truncate">{name}</span>
+        </span>
+      )}
     </div>
   );
 }
@@ -89,16 +160,16 @@ function MediaLightbox({
   index,
   onIndex,
   onClose,
+  onFailed,
 }: {
   items: MediaItem[];
   index: number;
   onIndex: (i: number) => void;
   onClose: () => void;
+  onFailed: (id: string) => void;
 }) {
   const item = items[index]!;
   const total = items.length;
-  const prev = () => onIndex((index - 1 + total) % total);
-  const next = () => onIndex((index + 1) % total);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -117,55 +188,61 @@ function MediaLightbox({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex flex-col bg-black/92"
+      className="fixed inset-0 z-[100] bg-black/92"
       role="dialog"
       aria-modal
       aria-label="Media preview"
+      onClick={onClose}
     >
-      <div className="flex items-center justify-between px-3 py-2 text-white/80">
-        <span className="tabular-nums text-sm">
-          {index + 1} / {total}
-        </span>
-        <button
-          type="button"
-          title="Close"
-          className="rounded-md p-2 hover:bg-white/10 hover:text-white"
-          onClick={onClose}
-        >
-          <X className="size-5" />
-        </button>
-      </div>
+      <button
+        type="button"
+        title="Close"
+        className="absolute z-10 rounded-md p-2 text-white/80 hover:bg-white/10 hover:text-white"
+        style={{ top: 100, right: 100 }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+      >
+        <X className="size-5" />
+      </button>
 
-      <div className="relative flex min-h-0 flex-1 items-center justify-center px-14 pb-6">
+      <div
+        className="flex h-full items-center justify-center px-16"
+        onClick={(e) => e.stopPropagation()}
+      >
         {total > 1 && (
           <button
             type="button"
             title="Previous"
-            className="absolute left-2 rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-white"
-            onClick={prev}
+            className="absolute left-4 rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-white"
+            onClick={() => onIndex((index - 1 + total) % total)}
           >
             <ChevronLeft className="size-8" />
           </button>
         )}
         <img
+          key={item.id}
           src={item.url}
-          alt={item.label}
-          className="max-h-full max-w-full object-contain"
-          onClick={(e) => e.stopPropagation()}
+          alt=""
+          className="max-h-[calc(100vh-10rem)] max-w-[calc(100vw-8rem)] object-contain"
+          onError={() => onFailed(item.id)}
         />
         {total > 1 && (
           <button
             type="button"
             title="Next"
-            className="absolute right-2 rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-white"
-            onClick={next}
+            className="absolute right-4 rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-white"
+            onClick={() => onIndex((index + 1) % total)}
           >
             <ChevronRight className="size-8" />
           </button>
         )}
       </div>
 
-      <div className="truncate px-4 pb-3 text-center text-xs text-white/50">{item.label}</div>
+      <div className="pointer-events-none absolute inset-x-0 bottom-6 text-center text-sm text-white/80 tabular-nums">
+        {index + 1} / {total}
+      </div>
     </div>,
     document.body,
   );

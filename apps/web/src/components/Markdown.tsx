@@ -1,5 +1,5 @@
 import { common } from "lowlight";
-import { Check, Copy, FolderOpen } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import {
   Children,
   createContext,
@@ -22,8 +22,7 @@ import {
   linkifyPaths,
   looksLikeRelativeMediaPath,
   normalizeLocalPath,
-  openLocalPath,
-  resolveAgainstCwd,
+  PathChip,
 } from "../lib/pathify";
 
 const CwdContext = createContext("");
@@ -74,7 +73,7 @@ function SvgPreview({ code }: { code: string }) {
     return URL.createObjectURL(blob);
   }, [code]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
-  return <img src={url} alt="" className="my-2 max-h-80 max-w-full object-contain" />;
+  return <img src={url} alt="" className="my-2 max-h-80 max-w-full bg-background object-contain" />;
 }
 
 function MdImage({ src, alt }: { src?: string; alt?: string }) {
@@ -91,37 +90,18 @@ function MdImage({ src, alt }: { src?: string; alt?: string }) {
   }
 
   if (isLocalPath(src) && !isLocalMediaPath(src)) {
-    const path = normalizeLocalPath(src);
-    return (
-      <button
-        type="button"
-        onClick={() => void openLocalPath(path)}
-        className="my-2 inline-flex max-w-full items-center gap-1.5 text-left text-[13px] text-sky-400 hover:text-sky-300"
-        title={`Open ${path} in Finder`}
-      >
-        <FolderOpen className="size-3.5 shrink-0" />
-        <span className="min-w-0 break-all">{alt || path}</span>
-      </button>
-    );
+    return <PathChip path={normalizeLocalPath(src)} />;
   }
 
-  return <img src={src} alt={alt ?? ""} className="my-2 max-h-96 max-w-full object-contain" />;
+  return (
+    <img src={src} alt={alt ?? ""} className="my-2 max-h-96 max-w-full bg-background object-contain" />
+  );
 }
 
 function MdLink({ href, children }: { href?: string; children?: ReactNode }) {
   const cwd = useContext(CwdContext);
   if (href && (isLocalPath(href) || looksLikeRelativeMediaPath(href))) {
-    const path = resolveAgainstCwd(href, cwd);
-    return (
-      <button
-        type="button"
-        className="break-all text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
-        title={`Open ${path} in Finder`}
-        onClick={() => void openLocalPath(path)}
-      >
-        {children}
-      </button>
-    );
+    return <PathChip path={normalizeLocalPath(href)} cwd={cwd} />;
   }
   return (
     <a href={href} target="_blank" rel="noreferrer">
@@ -150,13 +130,20 @@ function MdCode({
   children?: ReactNode;
   inline?: boolean;
 }) {
+  const cwd = useContext(CwdContext);
   const lang = /language-([\w-]+)/.exec(className ?? "")?.[1];
   if (lang === "svg" || lang === "xml") {
     const code = codeText(children).replace(/\n$/, "");
     if (code.includes("<svg")) return <SvgPreview code={code} />;
   }
-  // Inline code stays code — MediaGrid handles image/SVG file previews.
-  if (!className) return <code {...props}>{children}</code>;
+  // Inline media paths → folder chip (basename); MediaGrid shows the preview.
+  if (!className) {
+    const raw = codeText(children).trim();
+    if (isLocalMediaPath(raw) || looksLikeRelativeMediaPath(raw) || isLocalPath(raw)) {
+      return <PathChip path={raw} cwd={cwd} />;
+    }
+    return <code {...props}>{children}</code>;
+  }
   return (
     <code className={className} {...props}>
       {children}

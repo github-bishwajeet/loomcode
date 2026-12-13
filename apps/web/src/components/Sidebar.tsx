@@ -43,7 +43,6 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -358,7 +357,7 @@ export function Sidebar() {
           </div>
         </div>
       </div>
-      <ScrollArea className="min-h-0 min-w-0 flex-1">
+      <div className="rig-scroll min-h-0 min-w-0 flex-1">
         <nav className="min-w-0 px-2 pt-1 pb-4">
           {query.trim() ? (
             <SearchResults query={query.trim()} onPick={() => setQuery("")} />
@@ -366,7 +365,7 @@ export function Sidebar() {
             sortedProjects.map((p) => <ProjectGroup key={p.id} project={p} />)
           )}
         </nav>
-      </ScrollArea>
+      </div>
       <div className="space-y-1 border-t p-2">
         <Button
           variant="ghost"
@@ -601,8 +600,19 @@ function ThreadRow({
     if (r?.note) showToast(r.note, "info");
   };
 
+  useEffect(() => {
+    if (!selected) return;
+    const id = requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-thread-id="${t.id}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [selected, t.id]);
+
   return (
     <div
+      data-thread-id={t.id}
       className={cn(
         "group/row flex h-11 w-full min-w-0 max-w-full items-center overflow-hidden rounded-lg text-[13px] font-medium transition-colors",
         selected

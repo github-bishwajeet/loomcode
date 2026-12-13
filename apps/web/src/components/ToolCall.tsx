@@ -8,12 +8,12 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { Highlighted, languageFor } from "../lib/highlight";
-import { extractMediaFromText } from "../lib/media";
+import { extractMediaFromSteps, extractMediaFromText } from "../lib/media";
 import { Diff, UnifiedDiff } from "./Diff";
 import { Markdown } from "./Markdown";
 import { MediaGrid } from "./MediaGallery";
@@ -155,12 +155,26 @@ function groupSummary(calls: ToolStep[]): string {
 export type ToolStep = { id: string; name: string; input: Input; result: Result };
 
 /** One step as a single quiet line, expandable to its input and output. */
-function ToolRow({ step, cwd }: { step: ToolStep; cwd: string }) {
+function ToolRow({
+  step,
+  cwd,
+  showMedia = true,
+}: {
+  step: ToolStep;
+  cwd: string;
+  /** When false, parent ToolGroup owns the MediaGrid (avoids duplicates). */
+  showMedia?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const { name, input, result } = step;
   const running = !result;
   const isEdit = EDITS.includes(name);
+  const media = useMemo(
+    () => (showMedia ? extractMediaFromSteps([{ input, result }], cwd) : []),
+    [input, result, cwd, showMedia],
+  );
   return (
+    <div>
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="group/row flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
         <span className="shrink-0">{running ? <Spinner className="size-3.5" /> : icon(name)}</span>
@@ -182,8 +196,8 @@ function ToolRow({ step, cwd }: { step: ToolStep; cwd: string }) {
           <ToolPreview name={name} input={input} />
           {result && !(isEdit && !result.isError) && (
             (() => {
-              const media = extractMediaFromText(result.content || "", cwd);
-              if (media.length || /!\[.*\]\(\/__rig\/attachments\//.test(result.content)) {
+              const nested = extractMediaFromText(result.content || "", cwd);
+              if (nested.length || /!\[.*\]\(\/__rig\/attachments\//.test(result.content)) {
                 return (
                   <div
                     className={cn(
@@ -192,7 +206,6 @@ function ToolRow({ step, cwd }: { step: ToolStep; cwd: string }) {
                     )}
                   >
                     <Markdown text={result.content || "(no output)"} cwd={cwd} />
-                    <MediaGrid items={media} />
                   </div>
                 );
               }
@@ -211,6 +224,9 @@ function ToolRow({ step, cwd }: { step: ToolStep; cwd: string }) {
         </div>
       </CollapsibleContent>
     </Collapsible>
+    {/* Always show media outside the fold so Cursor Read/generateImage previews aren't hidden. */}
+    <MediaGrid items={media} />
+    </div>
   );
 }
 
@@ -220,10 +236,12 @@ function ToolRow({ step, cwd }: { step: ToolStep; cwd: string }) {
  */
 export function ToolGroup({ steps, cwd, live }: { steps: ToolStep[]; cwd: string; live: boolean }) {
   const [open, setOpen] = useState(false);
+  const media = useMemo(() => extractMediaFromSteps(steps, cwd), [steps, cwd]);
   if (steps.length === 1) return <ToolRow step={steps[0] as ToolStep} cwd={cwd} />;
   const current = live ? steps.findLast((s) => !s.result) : undefined;
   const failed = steps.filter((s) => s.result?.isError).length;
   return (
+    <div>
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="group/grp flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
         <span>{groupSummary(steps)}</span>
@@ -238,15 +256,17 @@ export function ToolGroup({ steps, cwd, live }: { steps: ToolStep[]; cwd: string
       <CollapsibleContent>
         <div className="mt-0.5 ml-1.5 border-l pl-1.5">
           {steps.map((s) => (
-            <ToolRow key={s.id} step={s} cwd={cwd} />
+            <ToolRow key={s.id} step={s} cwd={cwd} showMedia={false} />
           ))}
         </div>
       </CollapsibleContent>
       {!open && current && (
         <div className="ml-1.5 border-l pl-1.5">
-          <ToolRow step={current} cwd={cwd} />
+          <ToolRow step={current} cwd={cwd} showMedia={false} />
         </div>
       )}
     </Collapsible>
+    <MediaGrid items={media} />
+    </div>
   );
 }
