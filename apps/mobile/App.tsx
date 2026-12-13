@@ -1,8 +1,12 @@
+import { ClerkProvider, useAuth, useSSO, useUser } from "@clerk/expo";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -22,9 +26,15 @@ import {
   subscribe,
   type RigState,
 } from "./src/connection";
+import { findDesktopForAccount } from "./src/discover";
+import { tokenCache } from "./src/tokenCache";
 import type { PairSession, Thread, ThreadEvent } from "./src/types";
+import { checkMobileUpdate, openMobileUpdate } from "./src/updates";
+
+WebBrowser.maybeCompleteAuthSession();
 
 const STORAGE_KEY = "rig.pair";
+const CLERK_KEY = (process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "").trim();
 
 function useRigState(): RigState {
   const [snap, setSnap] = useState(getState);
@@ -50,19 +60,326 @@ function parsePairUrl(url: string): PairSession | null {
 
 async function loadSavedPair(): Promise<PairSession | null> {
   try {
-    // Avoid AsyncStorage dep for MVP — in-memory + deep link / manual only.
-    // Persist via a tiny global for the session.
-    return (globalThis as { __rigPair?: PairSession }).__rigPair ?? null;
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as PairSession;
   } catch {
     return null;
   }
 }
 
-function savePair(session: PairSession | null) {
-  (globalThis as { __rigPair?: PairSession }).__rigPair = session ?? undefined;
+async function savePair(session: PairSession | null) {
+  if (!session) await AsyncStorage.removeItem(STORAGE_KEY);
+  else await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(session));
 }
 
 export default function App() {
+  if (!CLERK_KEY.startsWith("pk_")) {
+    return <LegacyPairApp />;
+  }
+  return (
+    <ClerkProvider publishableKey={CLERK_KEY} tokenCache={tokenCache}>
+      <ClerkRoot />
+    </ClerkProvider>
+  );
+}
+
+function ClerkRoot() {
+  const { isLoaded, isSignedIn } = useAuth();
+  useEffect(() => {
+    void (async () => {
+      const u = await checkMobileUpdate();
+      if (u.available && u.url && u.version) {
+        Alert.alert(
+          "Update available",
+          `Rig ${u.version} is on the same release as Mac. Download now?`,
+          [
+            { text: "Later", style: "cancel" },
+            { text: "Download", onPress: () => void openMobileUpdate(u.url!) },
+          ],
+        );
+      }
+    })();
+  }, []);
+  if (!isLoaded) {
+    return (
+      <SafeAreaView style={[styles.root, styles.center]}>
+        <ActivityIndicator color="#7dd3fc" />
+      </SafeAreaView>
+    );
+  }
+  if (!isSignedIn) return <WelcomeScreen />;
+  return <SignedInApp />;
+}
+
+function WelcomeScreen() {
+  const { startSSOFlow } = useSSO();
+  const [busy, setBusy] = useState<"google" | "github" | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState(false);
+
+  const oauth = async (which: "google" | "github") => {
+    setBusy(which);
+    setErr(null);
+    try {
+      const { createdSessionId, setActive } = await startSSOFlow({
+        strategy: which === "google" ? "oauth_google" : "oauth_github",
+        redirectUrl: Linking.createURL("oauth-callback"),
+      });
+      if (createdSessionId && setActive) await setActive({ session: createdSessionId });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Sign-in failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (advanced) {
+    return (
+      <LegacyPairApp
+        onBack={() => setAdvanced(false)}
+        subtitle="Advanced: pair with host + code (same as before)."
+      />
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.root}>
+      <StatusBar style="light" />
+      <View style={styles.pad}>
+        <Text style={styles.title}>Rig</Text>
+        <Text style={styles.sub}>
+          Sign in with the same Google or GitHub account as on your Mac. We'll find Rig on this
+          Wi‑Fi and sync threads from the desktop.
+        </Text>
+        {err ? <Text style={styles.err}>{err}</Text> : null}
+        <Pressable
+          style={styles.btn}
+          disabled={!!busy}
+          onPress={() => void oauth("google")}
+        >
+          <Text style={styles.btnText}>{busy === "google" ? "Opening Google…" : "Continue with Google"}</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.btn, styles.btnSecondary]}
+          disabled={!!busy}
+          onPress={() => void oauth("github")}
+        >
+          <Text style={styles.btnText}>
+            {busy === "github" ? "Opening GitHub…" : "Continue with GitHub"}
+          </Text>
+        </Pressable>
+        <Pressable onPress={() => setAdvanced(true)} style={{ marginTop: 20 }}>
+          <Text style={styles.link}>Advanced: pair with QR / code</Text>
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function SignedInApp() {
+  const { user } = useUser();
+  const { getToken, signOut } = useAuth();
+  const state = useRigState();
+  const [session, setSession] = useState<PairSession | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [phase, setPhase] = useState<"discover" | "ready" | "manual">("discover");
+  const [progress, setProgress] = useState("Looking for your Mac…");
+  const [err, setErr] = useState<string | null>(null);
+
+  const applySession = useCallback((next: PairSession) => {
+    void savePair(next);
+    setSession(next);
+    connect(next);
+    setPhase("ready");
+  }, []);
+
+  const discover = useCallback(async () => {
+    if (!user?.id) return;
+    setPhase("discover");
+    setErr(null);
+    setProgress("Looking for your Mac on this Wi‑Fi…");
+    try {
+      const jwt = await getToken();
+      if (!jwt) throw new Error("No Clerk session token");
+      const hit = await findDesktopForAccount(user.id, { onProgress: setProgress });
+      if (!hit) {
+        setPhase("manual");
+        setErr("Couldn't find a Rig desktop signed in as you on this Wi‑Fi. Enable Mobile on the Mac, or enter host manually.");
+        return;
+      }
+      applySession({
+        host: hit.host,
+        port: hit.info.port || 4580,
+        token: "",
+        clerkJwt: jwt,
+      });
+    } catch (e) {
+      setPhase("manual");
+      setErr(e instanceof Error ? e.message : "Discovery failed");
+    }
+  }, [user?.id, getToken, applySession]);
+
+  useEffect(() => {
+    void (async () => {
+      const saved = await loadSavedPair();
+      if (saved?.clerkJwt || saved?.token) {
+        // Refresh JWT if we have a Clerk session.
+        try {
+          const jwt = await getToken({ skipCache: true });
+          if (jwt) {
+            applySession({ ...saved, clerkJwt: jwt, token: saved.token || "" });
+            return;
+          }
+        } catch {}
+        if (saved.token) {
+          applySession(saved);
+          return;
+        }
+      }
+      await discover();
+    })();
+  }, [discover, getToken, applySession]);
+
+  const threads = useMemo(() => {
+    return Object.values(state.threads)
+      .filter((t) => !t.archivedAt)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [state.threads]);
+
+  if (phase === "discover" || state.status === "connecting") {
+    return (
+      <SafeAreaView style={[styles.root, styles.center]}>
+        <ActivityIndicator color="#7dd3fc" />
+        <Text style={styles.sub}>{progress}</Text>
+        <Text style={[styles.sub, { marginTop: 0 }]}>{user?.primaryEmailAddress?.emailAddress}</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (phase === "manual" || !session || state.status === "idle" || state.status === "error") {
+    return (
+      <ManualConnect
+        email={user?.primaryEmailAddress?.emailAddress}
+        error={err ?? state.error}
+        onRetry={() => void discover()}
+        onConnect={async (host, port) => {
+          const jwt = await getToken();
+          if (!jwt) {
+            setErr("No Clerk session");
+            return;
+          }
+          applySession({ host, port, token: "", clerkJwt: jwt });
+        }}
+        onSignOut={() => {
+          disconnect();
+          void savePair(null);
+          void signOut();
+        }}
+      />
+    );
+  }
+
+  if (threadId) {
+    return (
+      <ChatScreen
+        threadId={threadId}
+        state={state}
+        onBack={() => setThreadId(null)}
+        onDisconnect={() => {
+          disconnect();
+          void savePair(null);
+          setSession(null);
+          setThreadId(null);
+          void signOut();
+        }}
+      />
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.root}>
+      <StatusBar style="light" />
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.title}>Threads</Text>
+          <Text style={styles.sub}>
+            {state.server?.version ? `Rig ${state.server.version} · ` : ""}
+            {session.host}
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => {
+            disconnect();
+            void savePair(null);
+            setSession(null);
+            void signOut();
+          }}
+        >
+          <Text style={styles.link}>Sign out</Text>
+        </Pressable>
+      </View>
+      <FlatList
+        data={threads}
+        keyExtractor={(t) => t.id}
+        contentContainerStyle={styles.list}
+        ListEmptyComponent={<Text style={styles.sub}>No threads yet on this Mac.</Text>}
+        renderItem={({ item }) => (
+          <ThreadRow
+            thread={item}
+            projectName={state.projects[item.projectId]?.name}
+            onPress={() => setThreadId(item.id)}
+          />
+        )}
+      />
+    </SafeAreaView>
+  );
+}
+
+function ManualConnect(props: {
+  email?: string | null;
+  error?: string | null;
+  onRetry: () => void;
+  onConnect: (host: string, port: number) => Promise<void>;
+  onSignOut: () => void;
+}) {
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState("4580");
+  return (
+    <SafeAreaView style={styles.root}>
+      <StatusBar style="light" />
+      <View style={styles.pad}>
+        <Text style={styles.title}>Connect</Text>
+        <Text style={styles.sub}>
+          Signed in as {props.email ?? "you"}. Enter your Mac's LAN IP (Settings → Mobile shows it),
+          with Mobile access on.
+        </Text>
+        {props.error ? <Text style={styles.err}>{props.error}</Text> : null}
+        <Field label="Host (Mac LAN IP)" value={host} onChangeText={setHost} autoCapitalize="none" />
+        <Field label="Port" value={port} onChangeText={setPort} keyboardType="number-pad" />
+        <Pressable
+          style={styles.btn}
+          onPress={() => {
+            const p = Number(port);
+            if (!host.trim() || !Number.isFinite(p)) return;
+            void props.onConnect(host.trim(), p);
+          }}
+        >
+          <Text style={styles.btnText}>Connect</Text>
+        </Pressable>
+        <Pressable onPress={props.onRetry} style={{ marginTop: 16 }}>
+          <Text style={styles.link}>Scan Wi‑Fi again</Text>
+        </Pressable>
+        <Pressable onPress={props.onSignOut} style={{ marginTop: 12 }}>
+          <Text style={styles.link}>Sign out</Text>
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+/** Fallback when Clerk isn't configured — original host + pairing code flow. */
+function LegacyPairApp(props?: { onBack?: () => void; subtitle?: string }) {
   const state = useRigState();
   const [session, setSession] = useState<PairSession | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -71,7 +388,7 @@ export default function App() {
   const [token, setToken] = useState("");
 
   const applySession = useCallback((next: PairSession) => {
-    savePair(next);
+    void savePair(next);
     setSession(next);
     connect(next);
   }, []);
@@ -113,10 +430,15 @@ export default function App() {
       <SafeAreaView style={styles.root}>
         <StatusBar style="light" />
         <View style={styles.pad}>
+          {props?.onBack ? (
+            <Pressable onPress={props.onBack} style={{ marginBottom: 12 }}>
+              <Text style={styles.link}>← Back</Text>
+            </Pressable>
+          ) : null}
           <Text style={styles.title}>Rig</Text>
           <Text style={styles.sub}>
-            Pair with the desktop app on the same Wi‑Fi. Settings → Mobile → scan the QR, or enter
-            host and code.
+            {props?.subtitle ??
+              "Pair with the desktop app on the same Wi‑Fi. Settings → Mobile → scan the QR, or enter host and code. (Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY for Google/GitHub sign-in.)"}
           </Text>
           <Field label="Host (Mac LAN IP)" value={host} onChangeText={setHost} autoCapitalize="none" />
           <Field label="Port" value={port} onChangeText={setPort} keyboardType="number-pad" />
@@ -156,7 +478,7 @@ export default function App() {
         onBack={() => setThreadId(null)}
         onDisconnect={() => {
           disconnect();
-          savePair(null);
+          void savePair(null);
           setSession(null);
           setThreadId(null);
         }}
@@ -178,7 +500,7 @@ export default function App() {
         <Pressable
           onPress={() => {
             disconnect();
-            savePair(null);
+            void savePair(null);
             setSession(null);
           }}
         >
@@ -397,6 +719,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: "center",
   },
+  btnSecondary: { backgroundColor: "#27272a" },
   btnText: { color: "#fff", fontWeight: "600", fontSize: 16 },
   err: { color: "#f87171", marginBottom: 8 },
   header: {

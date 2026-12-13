@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createNodeWebSocket } from "@hono/node-ws";
@@ -11,7 +12,9 @@ import {
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { WSContext } from "hono/ws";
-import { APP_ID } from "./config.js";
+import { loadAccount } from "./account.js";
+import { clerkJwtMatchesLinkedAccount } from "./clerk-auth.js";
+import { APP_ID, VERSION } from "./config.js";
 import { attachmentFile, resolveLocalMedia } from "./files.js";
 import { type Orchestrator, UserError } from "./orchestrator.js";
 import { loadPairing } from "./pairing.js";
@@ -41,9 +44,9 @@ function isLoopbackHost(host: string): boolean {
 
 /**
  * Local desktop/web (loopback + allowed origin) needs no token.
- * LAN / mobile must present the pairing token while pairing is enabled.
+ * LAN / mobile must present the pairing token, or a Clerk JWT for the linked account.
  */
-export function authorizeClient(c: Context): Response | null {
+export async function authorizeClient(c: Context): Promise<Response | null> {
   const host = requestHost(c);
   const loopback = isLoopbackHost(host);
   const origin = c.req.header("origin");
@@ -55,11 +58,14 @@ export function authorizeClient(c: Context): Response | null {
   if (!pairing.enabled) return c.text("Mobile pairing is off", 403);
   const token =
     c.req.query("token") ??
+    c.req.query("clerkJwt") ??
     c.req.header("x-rig-token") ??
     c.req.header("authorization")?.replace(/^Bearer\s+/i, "") ??
     "";
-  if (!token || token !== pairing.token) return c.text("Unauthorized", 401);
-  return null;
+  if (!token) return c.text("Unauthorized", 401);
+  if (token === pairing.token) return null;
+  if (await clerkJwtMatchesLinkedAccount(token)) return null;
+  return c.text("Unauthorized", 401);
 }
 
 export function createHttpApp(opts: {
@@ -86,15 +92,29 @@ export function createHttpApp(opts: {
       pairingEnabled: opts.info.pairingEnabled ?? false,
     }),
   );
-  app.get("/__rig/server", (c) => {
-    const denied = authorizeClient(c);
+  /** Unauthenticated LAN probe for same-account mobile discovery. */
+  app.get("/__rig/discover", (c) => {
+    const account = loadAccount();
+    const pairing = loadPairing();
+    return c.json({
+      app: APP_ID,
+      version: VERSION,
+      port: opts.info.port ?? (Number((c.req.header("host") ?? "").split(":")[1]) || 4580),
+      name: hostname(),
+      accountUserId: account?.userId ?? null,
+      accountEmail: account?.email ?? null,
+      pairingEnabled: pairing.enabled,
+    });
+  });
+  app.get("/__rig/server", async (c) => {
+    const denied = await authorizeClient(c);
     if (denied) return denied;
     return c.json({ wsUrl: `ws://${c.req.header("host")}/ws` });
   });
 
   // Images sent in messages. Ids are random, and only Rig's own file names are accepted.
-  app.get("/__rig/attachments/:id", (c) => {
-    const denied = authorizeClient(c);
+  app.get("/__rig/attachments/:id", async (c) => {
+    const denied = await authorizeClient(c);
     if (denied) return denied;
     const file = attachmentFile(c.req.param("id"));
     if (!file || !existsSync(file)) return c.notFound();
@@ -113,8 +133,8 @@ export function createHttpApp(opts: {
   });
 
   // Preview local image/SVG/HTML paths that appear in chats (T3-style inline media).
-  app.get("/__rig/local-file", (c) => {
-    const denied = authorizeClient(c);
+  app.get("/__rig/local-file", async (c) => {
+    const denied = await authorizeClient(c);
     if (denied) return denied;
     const raw = c.req.query("path") ?? "";
     const cwd = c.req.query("cwd") || undefined;
@@ -131,7 +151,7 @@ export function createHttpApp(opts: {
   });
 
   app.use("/ws", async (c, next) => {
-    const denied = authorizeClient(c);
+    const denied = await authorizeClient(c);
     if (denied) return denied;
     await next();
   });

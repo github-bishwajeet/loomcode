@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { gitCommit, gitDiff, gitStatus, parseStatus } from "../src/git.js";
+import { ensureGitRepo, gitCommit, gitDiff, gitStatus, parseStatus } from "../src/git.js";
 import { Orchestrator } from "../src/orchestrator.js";
 import { fakeProvider } from "../src/providers/fake.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
@@ -385,7 +385,7 @@ describe("worktree per thread", () => {
     });
   });
 
-  it("only changes before the first message, and needs a repo with a commit", async () => {
+  it("only changes before the first message", async () => {
     const c = await setupWt();
     const t = await c.newThread();
     const { worktree } = await c.enable(t.id);
@@ -396,19 +396,38 @@ describe("worktree per thread", () => {
     await c.orch.handle({ type: "turn.send", threadId: t.id, text: "hi" });
     await c.idle(t.id);
     await expect(c.enable(t.id)).rejects.toThrow(/before its first message/);
+  });
 
-    const noRepo = mkdtempSync(join(tmpdir(), "rig-plain-"));
-    const fresh = repo(false);
-    for (const [path, msg] of [
-      [noRepo, /need a Git repository/],
-      [fresh, /at least one commit/],
-    ] as const) {
+  it("initializes git (and an empty commit) when enabling a worktree on a plain folder", async () => {
+    const c = await setupWt();
+    for (const path of [mkdtempSync(join(tmpdir(), "rig-plain-")), repo(false)]) {
       const p = (await c.orch.handle({ type: "project.add", path })) as { id: string };
       const th = (await c.orch.handle({ type: "thread.create", projectId: p.id })) as {
         id: string;
       };
-      await expect(c.enable(th.id)).rejects.toThrow(msg);
+      const enabled = (await c.enable(th.id)) as {
+        worktree: { path: string; branch: string } | null;
+      };
+      expect(enabled.worktree?.branch).toMatch(/^rig\//);
+      expect(await gitStatus(path)).toMatchObject({ isRepo: true, hasCommits: true });
+      expect(exists(enabled.worktree!.path)).toBe(true);
     }
+  });
+});
+
+describe("ensureGitRepo", () => {
+  it("inits a plain folder and can add an empty first commit", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rig-ensure-"));
+    expect(await ensureGitRepo(dir)).toMatchObject({ isRepo: true, hasCommits: false });
+    expect(await ensureGitRepo(dir, { emptyCommit: true })).toMatchObject({
+      isRepo: true,
+      hasCommits: true,
+    });
+    // Idempotent.
+    expect(await ensureGitRepo(dir, { emptyCommit: true })).toMatchObject({
+      isRepo: true,
+      hasCommits: true,
+    });
   });
 });
 

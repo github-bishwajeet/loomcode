@@ -2,13 +2,20 @@
   "expo": {
     "name": "Rig",
     "slug": "rigcode",
-    "version": "0.1.0",
+    "version": "0.6.28",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "scheme": "rigcode",
     "splash": {
       "backgroundColor": "#0a0a0a"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     },
     "ios": {
       "supportsTablet": true,
@@ -25,7 +32,8 @@
       }
     },
     "plugins": [
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-updates"
     ]
   }
 }

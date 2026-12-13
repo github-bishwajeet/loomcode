@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { connect, request } from "./lib/connection";
 import { desktop } from "./lib/desktop";
+import { RigClerkProvider } from "./lib/clerk";
 import "./lib/settings"; // applies the theme before the first paint
 import { installShortcuts } from "./lib/shortcuts";
 import { get } from "./store";
@@ -24,6 +25,8 @@ window.addEventListener("focus", () => {
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
-    <App />
+    <RigClerkProvider>
+      <App />
+    </RigClerkProvider>
   </StrictMode>,
 );

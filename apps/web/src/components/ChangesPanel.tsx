@@ -41,6 +41,27 @@ const KIND: Record<GitFile["kind"], { letter: string; className: string; label: 
   conflicted: { letter: "!", className: "text-red-400", label: "Conflict" },
 };
 
+/** Prefill for the commit box: thread title when useful, else a short file summary. */
+function suggestCommitMessage(
+  title: string | undefined,
+  files: GitFile[],
+  merge?: { base: string; branch: string } | null,
+): string {
+  if (merge?.base) return `Merge ${merge.base} into ${merge.branch}`;
+  const t = title?.trim();
+  if (t && t !== "New thread") return t;
+  if (!files.length) return "";
+  if (files.length === 1) {
+    const f = files[0]!;
+    const name = f.path.split("/").pop() ?? f.path;
+    if (f.kind === "added" || f.kind === "untracked") return `Add ${name}`;
+    if (f.kind === "deleted") return `Delete ${name}`;
+    if (f.kind === "renamed") return `Rename ${name}`;
+    return `Update ${name}`;
+  }
+  return `Update ${files.length} files`;
+}
+
 /** Working-tree changes of a project: per-file diffs, commit, and push or open a pull request. */
 export function ChangesPanel({
   projectId,
@@ -64,7 +85,10 @@ export function ChangesPanel({
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(() =>
+    defaultTitle && defaultTitle !== "New thread" ? defaultTitle : "",
+  );
+  const editedMessage = useRef(false);
   const [committing, setCommitting] = useState(false);
   /** Bumped on every refresh so open diffs reload too (contents change without the status letters changing). */
   const [version, setVersion] = useState(0);
@@ -114,10 +138,17 @@ export function ChangesPanel({
   const wt = status?.worktree ?? null;
   const [busy, setBusy] = useState<null | "merge" | "update" | "abort">(null);
 
-  // Suggest a message for finishing a merge.
+  // Prefill until the user edits (thread title, merge, or a short file summary).
+  const fileKey = files.map((f) => `${f.kind}:${f.path}`).join("|");
   useEffect(() => {
-    if (merging && wt?.base) setMessage((m) => m || `Merge ${wt.base} into ${wt.branch}`);
-  }, [merging, wt?.base, wt?.branch]);
+    if (editedMessage.current || !status) return;
+    const next = suggestCommitMessage(
+      defaultTitle,
+      status.files,
+      merging && wt?.base && wt.branch ? { base: wt.base, branch: wt.branch } : null,
+    );
+    if (next) setMessage(next);
+  }, [defaultTitle, fileKey, merging, status, wt?.base, wt?.branch]);
 
   const gitAction = async (kind: "merge" | "update" | "abort") => {
     if (!threadId && kind !== "abort") return;
@@ -164,6 +195,7 @@ export function ChangesPanel({
         );
       } else {
         await request({ type: "git.abortMerge", projectId, threadId });
+        editedMessage.current = false;
         setMessage("");
         showToast("Merge aborted.", "info");
       }
@@ -187,6 +219,7 @@ export function ChangesPanel({
         message,
         paths,
       });
+      editedMessage.current = false;
       setMessage("");
       showToast(`Committed ${r.sha}: ${r.summary}`, "info");
     } catch (e) {
@@ -353,9 +386,7 @@ export function ChangesPanel({
           </p>
         ) : !status.isRepo ? (
           <p className="p-4 text-sm text-muted-foreground">
-            This project isn't a Git repository. Run{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-foreground/80">git init</code> in it
-            to track changes here.
+            Couldn't set up Git in this project folder.
           </p>
         ) : files.length === 0 ? (
           <p className="p-4 text-sm text-muted-foreground">
@@ -395,7 +426,10 @@ export function ChangesPanel({
           )}
           <Textarea
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            onChange={(e) => {
+              editedMessage.current = true;
+              setMessage(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();

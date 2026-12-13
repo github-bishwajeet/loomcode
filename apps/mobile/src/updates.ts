@@ -1,0 +1,70 @@
+import { Platform } from "react-native";
+import Constants from "expo-constants";
+import * as Linking from "expo-linking";
+
+const LATEST =
+  "https://github.com/github-bishwajeet/rigcode/releases/latest/download/latest.json";
+
+type MobileAsset = {
+  version: string;
+  url: string;
+  sha256?: string;
+  size?: number;
+};
+
+type Manifest = {
+  version: string;
+  mobile?: {
+    ios?: MobileAsset;
+    android?: MobileAsset;
+  };
+};
+
+function currentVersion(): string {
+  return (
+    Constants.expoConfig?.version ??
+    Constants.nativeAppVersion ??
+    "0.0.0"
+  );
+}
+
+/** Semver-ish compare: positive if a > b. */
+function cmp(a: string, b: string): number {
+  const pa = a.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/**
+ * Same release feed as Mac (`latest.json`). When a newer mobile build is published,
+ * open its download URL so the phone stays on the same channel as desktop/web.
+ */
+export async function checkMobileUpdate(): Promise<{
+  available: boolean;
+  version?: string;
+  url?: string;
+}> {
+  try {
+    const res = await fetch(LATEST, { headers: { Accept: "application/json" } });
+    if (!res.ok) return { available: false };
+    const manifest = (await res.json()) as Manifest;
+    const asset =
+      Platform.OS === "ios" ? manifest.mobile?.ios : manifest.mobile?.android;
+    if (!asset?.url || !asset.version) return { available: false };
+    if (cmp(asset.version, currentVersion()) <= 0) return { available: false };
+    return { available: true, version: asset.version, url: asset.url };
+  } catch {
+    return { available: false };
+  }
+}
+
+export async function openMobileUpdate(url: string) {
+  await Linking.openURL(url);
+}
+
+export { currentVersion };

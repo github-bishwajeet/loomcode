@@ -61,5 +61,18 @@ export type Command =
 export type PairSession = {
   host: string;
   port: number;
+  /** Legacy LAN pairing code, or empty when using clerkJwt. */
   token: string;
+  /** Clerk session JWT — preferred when signed into the same Rig account. */
+  clerkJwt?: string;
+};
+
+export type DiscoverInfo = {
+  app: string;
+  version: string;
+  port: number;
+  name: string;
+  accountUserId: string | null;
+  accountEmail: string | null;
+  pairingEnabled: boolean;
 };

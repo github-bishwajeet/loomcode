@@ -376,6 +376,14 @@ export const Command = z.discriminatedUnion("type", [
     create: z.boolean().optional(),
   }),
   z.object({ type: z.literal("project.remove"), projectId: z.string() }),
+  z.object({
+    type: z.literal("project.rename"),
+    projectId: z.string(),
+    name: z
+      .string()
+      .max(200)
+      .refine((t) => t.trim().length > 0, "Name can't be empty"),
+  }),
   /** Opens the project folder in Finder (macOS) / the system file manager. Returns { ok: true }. */
   z.object({ type: z.literal("project.reveal"), projectId: z.string() }),
   /** Opens any local file or folder in Finder / the system file manager. Returns { ok: true }. */
@@ -563,6 +571,17 @@ export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pairing.status") }),
   z.object({ type: z.literal("pairing.setEnabled"), enabled: z.boolean() }),
   z.object({ type: z.literal("pairing.rotateToken") }),
+  /** Rig account (Clerk): status / link after Google or GitHub sign-in / unlink. */
+  z.object({ type: z.literal("account.status") }),
+  z.object({
+    type: z.literal("account.link"),
+    userId: z.string().min(1),
+    email: z.string().nullable().optional(),
+    name: z.string().nullable().optional(),
+    imageUrl: z.string().nullable().optional(),
+    provider: z.string().nullable().optional(),
+  }),
+  z.object({ type: z.literal("account.unlink") }),
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -623,6 +642,8 @@ export type ServerInfo = {
   warnings: string[];
   /** Whether the server is accepting LAN clients (mobile pairing). */
   pairingEnabled?: boolean;
+  /** Bound TCP port (for discovery). */
+  port?: number;
 };
 
 /** Response of GET /__rig/server — tells the web UI where the WebSocket lives. */
@@ -638,4 +659,32 @@ export type PairingStatus = {
   bind: "loopback" | "lan";
   /** True when enable/disable needs a server restart to change the bind address. */
   restartRequired?: boolean;
+};
+
+/** Linked Clerk account stored on this Mac (`~/.rigcode/account.json`). */
+export type RigAccount = {
+  userId: string;
+  email: string | null;
+  name: string | null;
+  imageUrl: string | null;
+  provider: string | null;
+  updatedAt: number;
+};
+
+/** Result of `account.status`. */
+export type AccountStatus = {
+  clerkConfigured: boolean;
+  account: RigAccount | null;
+};
+
+/** Public LAN discovery payload (`GET /__rig/discover`). */
+export type DiscoverInfo = {
+  app: string;
+  version: string;
+  port: number;
+  name: string;
+  /** Clerk user id linked on this Mac, if any. */
+  accountUserId: string | null;
+  accountEmail: string | null;
+  pairingEnabled: boolean;
 };

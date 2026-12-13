@@ -97,8 +97,18 @@ export function MobilePairingSettings() {
             Allow mobile on this Wi‑Fi
           </div>
           <div className="mt-0.5 text-xs text-muted-foreground">
-            Phone becomes a remote console for threads on this Mac. Same network required. Anyone
-            with the code can run agents as you — keep it private.
+            Phone becomes a remote console for threads on this Mac. Same Wi‑Fi required. Get the app
+            from{" "}
+            <a
+              href="https://jeetstack.com/rig/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-foreground underline-offset-2 hover:underline"
+            >
+              jeetstack.com/rig
+            </a>{" "}
+            (iPhone / Android, same release as Mac). Prefer Account sign-in on the phone; QR/code
+            below is the advanced fallback.
           </div>
         </div>
         <Switch
@@ -128,9 +138,9 @@ export function MobilePairingSettings() {
           )}
           <div className="min-w-0 flex-1 space-y-3 text-xs">
             <div>
-              <div className="font-medium text-foreground">Scan with Rig Mobile</div>
+              <div className="font-medium text-foreground">Advanced: scan or enter code</div>
               <p className="mt-0.5 text-muted-foreground">
-                Or enter host and code manually. Hosts:{" "}
+                Same-account phones discover this Mac automatically. Hosts:{" "}
                 {status.hosts.length ? status.hosts.join(", ") : "no LAN address found"}
               </p>
             </div>

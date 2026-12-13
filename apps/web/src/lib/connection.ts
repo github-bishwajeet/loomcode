@@ -16,11 +16,44 @@ let retryMs = 500;
 let nextId = 0;
 const loading = new Set<string>();
 const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+/** Commands issued before the socket is open (e.g. Sync/Usage on refresh). */
+const deferred: {
+  command: Command;
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+}[] = [];
 
 async function locateServer(): Promise<string> {
   const res = await fetch("/__rig/server");
   if (!res.ok) throw new Error("server not running");
   return ((await res.json()) as ServerLocation).wsUrl;
+}
+
+function rejectInflight(message: string) {
+  for (const p of pending.values()) p.reject(new Error(message));
+  pending.clear();
+  for (const d of deferred.splice(0)) d.reject(new Error(message));
+}
+
+function sendCommand(
+  command: Command,
+  resolve: (v: unknown) => void,
+  reject: (e: Error) => void,
+) {
+  const socket = ws;
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    deferred.push({ command, resolve, reject });
+    return;
+  }
+  const id = String(++nextId);
+  pending.set(id, { resolve, reject });
+  socket.send(JSON.stringify({ id, command }));
+}
+
+function flushDeferred() {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !deferred.length) return;
+  const batch = deferred.splice(0);
+  for (const d of batch) sendCommand(d.command, d.resolve, d.reject);
 }
 
 export async function connect() {
@@ -33,12 +66,15 @@ export async function connect() {
   }
   const socket = new WebSocket(url);
   ws = socket;
+  socket.onopen = () => {
+    if (ws !== socket) return;
+    flushDeferred();
+  };
   socket.onmessage = (e) => onMessage(JSON.parse(e.data) as ServerMessage);
   socket.onclose = () => {
     if (ws !== socket) return;
     ws = null;
-    for (const p of pending.values()) p.reject(new Error("Disconnected from Rig server"));
-    pending.clear();
+    rejectInflight("Disconnected from Rig server");
     queued.clear();
     set({ status: "disconnected", streaming: {}, thinking: {} });
     scheduleReconnect();
@@ -124,13 +160,8 @@ function scheduleReconnect() {
 }
 
 export function request<T = unknown>(command: Command): Promise<T> {
-  const socket = ws;
-  if (!socket || socket.readyState !== WebSocket.OPEN)
-    return Promise.reject(new Error("Not connected to the Rig server"));
-  const id = String(++nextId);
   return new Promise<T>((resolve, reject) => {
-    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-    socket.send(JSON.stringify({ id, command }));
+    sendCommand(command, resolve as (v: unknown) => void, reject);
   });
 }
 

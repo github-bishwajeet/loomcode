@@ -9,8 +9,8 @@
 
 - **MVP:** chat with a Claude Code agent on a local project, see streaming output, tool calls, and file diffs; threads persist across restarts.
 - **v1 (public):** multiple threads in parallel, git worktrees, approvals, terminal, desktop app, second provider (Codex).
-- **Non-goals (for now):** cloud sync of the database, multi-user accounts, hosted agent backend.
-- **Mobile (in progress):** phone as a **remote console** paired to the desktop server over LAN (token + QR). Agents still run on the Mac — not a standalone cloud Rig.
+- **Non-goals (for now):** cloud sync of the database, multi-user Rig cloud backend, hosted agent runtime.
+- **Mobile (in progress):** phone as a **remote console** on the same Wi‑Fi. **Account (Clerk):** Google/GitHub sign-in on desktop + mobile; same account auto-discovers the Mac (LAN scan + Clerk JWT). QR/pairing token remains as advanced fallback. Download CTAs on [jeetstack.com/rig](https://jeetstack.com/rig/) (Mac + iPhone + Android); builds ship on the same GitHub release / `latest.json` channel as desktop (`scripts/attach-mobile-release.mjs`). Agents still run on the Mac — not a standalone cloud Rig. Optional Connect-style relay is later.
 
 ## 2. Tech stack
 

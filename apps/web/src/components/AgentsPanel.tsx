@@ -274,7 +274,7 @@ function AgentRow({ p, onDone }: { p: ProviderStatus; onDone?: () => void }) {
   const needsKey = action === "Update key" && Boolean(p.tokenUpdate);
 
   useEffect(() => {
-    return onInstallProgress((msg) => {
+    const off = onInstallProgress((msg) => {
       if (msg.providerId !== p.id) return;
       if (msg.status === "running") {
         setInstall({
@@ -296,6 +296,9 @@ function AgentRow({ p, onDone }: { p: ProviderStatus; onDone?: () => void }) {
         error: msg.error,
       });
     });
+    return () => {
+      off();
+    };
   }, [p.id, signingIn]);
 
   const run = async () => {

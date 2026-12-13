@@ -11,9 +11,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { desktop } from "../lib/desktop";
+import { desktop, type UpdateState } from "../lib/desktop";
 import { displayName } from "../lib/providers";
 import {
   notificationsAllowed,
@@ -25,6 +27,7 @@ import {
 import { listSpeechVoices, speakText } from "../lib/speech";
 import { SHORTCUTS } from "../lib/shortcuts";
 import { useRig } from "../store";
+import { AccountSettings } from "./AccountSettings";
 import { MobilePairingSettings } from "./MobilePairing";
 import { ProviderIcon } from "./ProviderIcon";
 
@@ -130,11 +133,24 @@ function ReadAloudSettings() {
   );
 }
 
+const SETTINGS_TAB_KEY = "rig.settings.tab";
+const SETTINGS_TABS = ["general", "appearance", "account", "shortcuts", "about"] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+function loadSettingsTab(): SettingsTab {
+  try {
+    const v = localStorage.getItem(SETTINGS_TAB_KEY);
+    if (v && (SETTINGS_TABS as readonly string[]).includes(v)) return v as SettingsTab;
+  } catch {}
+  return "general";
+}
+
 /** Rig's preferences. Stored on this Mac (in the app's local storage). */
 export function SettingsPanel() {
   const s = useSettings();
   const providers = useRig((st) => st.providers);
   const server = useRig((st) => st.server);
+  const [tab, setTab] = useState<SettingsTab>(loadSettingsTab);
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -145,163 +161,246 @@ export function SettingsPanel() {
           model and approval mode.
         </p>
 
-        <Section title="New threads">
-          <Row label="Agent" hint="Who new threads start with.">
-            <Select
-              value={s.defaultProvider ?? "last"}
-              onValueChange={(v) =>
-                setSetting("defaultProvider", v === "last" ? null : (v as ProviderId))
-              }
-            >
-              <SelectTrigger size="sm" className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="last">The last one used</SelectItem>
-                {providers.map((p) => (
-                  <SelectItem key={p.id} value={p.id} disabled={!p.ready}>
-                    <ProviderIcon id={p.id} size={14} />
-                    {displayName(p, p.id)}
-                    {!p.ready && " (not set up)"}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-          <Row
-            label="Approvals"
-            hint="Ask first: the agent asks before edits and commands. Auto-approve: it just does them."
-          >
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={s.defaultMode}
-              onValueChange={(v) => v && setSetting("defaultMode", v as ApprovalMode)}
-            >
-              <ToggleGroupItem value="ask" className="px-3">
-                Ask first
-              </ToggleGroupItem>
-              <ToggleGroupItem value="auto" className="px-3">
-                Auto-approve
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </Row>
-        </Section>
+        <Tabs
+          value={tab}
+          onValueChange={(v) => {
+            const next = v as SettingsTab;
+            setTab(next);
+            try {
+              localStorage.setItem(SETTINGS_TAB_KEY, next);
+            } catch {}
+          }}
+        >
+          <TabsList>
+            <TabsTrigger value="general">General</TabsTrigger>
+            <TabsTrigger value="appearance">Appearance</TabsTrigger>
+            <TabsTrigger value="account">Account</TabsTrigger>
+            <TabsTrigger value="shortcuts">Shortcuts</TabsTrigger>
+            <TabsTrigger value="about">About</TabsTrigger>
+          </TabsList>
 
-        <Section title="Appearance">
-          <Row label="Theme">
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={s.theme}
-              onValueChange={(v) => v && setSetting("theme", v as Theme)}
-            >
-              <ToggleGroupItem value="dark" className="px-3">
-                <Moon /> Dark
-              </ToggleGroupItem>
-              <ToggleGroupItem value="light" className="px-3">
-                <Sun /> Light
-              </ToggleGroupItem>
-              <ToggleGroupItem value="system" className="px-3">
-                <Monitor /> System
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </Row>
-          <Row label="Your messages" hint="Where your chat bubbles sit in a thread.">
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={s.userMessageSide}
-              onValueChange={(v) => v && setSetting("userMessageSide", v as UserMessageSide)}
-            >
-              <ToggleGroupItem value="left" className="px-3">
-                Left
-              </ToggleGroupItem>
-              <ToggleGroupItem value="right" className="px-3">
-                Right
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </Row>
-        </Section>
-
-        <Section title="Read aloud">
-          <ReadAloudSettings />
-        </Section>
-
-        <Section title="Notifications">
-          <Row
-            label="Notify me"
-            hint="When an agent finishes or needs your approval while Rig isn't the app in front."
-          >
-            <Switch
-              checked={s.notify}
-              onCheckedChange={async (on) => {
-                if (on && !(await notificationsAllowed()))
-                  toast.error("Notifications are turned off for Rig in System Settings.");
-                setSetting("notify", on);
-              }}
-            />
-          </Row>
-          <Row label="Play a sound" hint="A short chime with each notification.">
-            <Switch
-              checked={s.sound}
-              disabled={!s.notify}
-              onCheckedChange={(on) => setSetting("sound", on)}
-            />
-          </Row>
-        </Section>
-
-        <Section title="Mobile">
-          <MobilePairingSettings />
-        </Section>
-
-        <Section title="Keyboard shortcuts">
-          {SHORTCUTS.map((k) => (
-            <Row key={k.label} label={k.label}>
-              <span className="flex gap-1">
-                {k.keys.map((key) => (
-                  <Kbd key={key}>{key}</Kbd>
-                ))}
-              </span>
-            </Row>
-          ))}
-        </Section>
-
-        <Section title="About">
-          <Row
-            label={`Rig Beta${server?.version ? ` ${server.version}` : ""}`}
-            hint="Beta build — updates download on their own."
-          >
-            {desktop?.updates && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  const st = await desktop?.updates?.check();
-                  if (st?.status === "current") toast("Rig is up to date.");
-                  else if (st?.status === "error") toast.error(st.message);
-                  else if (st?.status === "downloading" || st?.status === "ready")
-                    toast(`Rig ${st.version} is on its way.`);
-                }}
+          <TabsContent value="general">
+            <Section title="New threads">
+              <Row label="Agent" hint="Who new threads start with.">
+                <Select
+                  value={s.defaultProvider ?? "last"}
+                  onValueChange={(v) =>
+                    setSetting("defaultProvider", v === "last" ? null : (v as ProviderId))
+                  }
+                >
+                  <SelectTrigger size="sm" className="w-48">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="last">The last one used</SelectItem>
+                    {providers.map((p) => (
+                      <SelectItem key={p.id} value={p.id} disabled={!p.ready}>
+                        <ProviderIcon id={p.id} size={14} />
+                        {displayName(p, p.id)}
+                        {!p.ready && " (not set up)"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Row>
+              <Row
+                label="Approvals"
+                hint="Ask first: the agent asks before edits and commands. Auto-approve: it just does them."
               >
-                <RotateCw /> Check for updates
-              </Button>
-            )}
-          </Row>
-          {server?.dataDir && (
-            <Row label="Data folder" hint={server.dataDir}>
-              {desktop?.revealData && (
-                <Button variant="outline" size="sm" onClick={() => void desktop?.revealData?.()}>
-                  <FolderOpen /> Show in Finder
-                </Button>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={s.defaultMode}
+                  onValueChange={(v) => v && setSetting("defaultMode", v as ApprovalMode)}
+                >
+                  <ToggleGroupItem value="ask" className="px-3">
+                    Ask first
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="auto" className="px-3">
+                    Auto-approve
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </Row>
+            </Section>
+
+            <Section title="Notifications">
+              <Row
+                label="Notify me"
+                hint="When an agent finishes or needs your approval while Rig isn't the app in front."
+              >
+                <Switch
+                  checked={s.notify}
+                  onCheckedChange={async (on) => {
+                    if (on && !(await notificationsAllowed()))
+                      toast.error("Notifications are turned off for Rig in System Settings.");
+                    setSetting("notify", on);
+                  }}
+                />
+              </Row>
+              <Row label="Play a sound" hint="A short chime with each notification.">
+                <Switch
+                  checked={s.sound}
+                  disabled={!s.notify}
+                  onCheckedChange={(on) => setSetting("sound", on)}
+                />
+              </Row>
+            </Section>
+          </TabsContent>
+
+          <TabsContent value="appearance">
+            <Section title="Look">
+              <Row label="Theme">
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={s.theme}
+                  onValueChange={(v) => v && setSetting("theme", v as Theme)}
+                >
+                  <ToggleGroupItem value="dark" className="px-3">
+                    <Moon /> Dark
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="light" className="px-3">
+                    <Sun /> Light
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="system" className="px-3">
+                    <Monitor /> System
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </Row>
+              <Row label="Your messages" hint="Where your chat bubbles sit in a thread.">
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={s.userMessageSide}
+                  onValueChange={(v) => v && setSetting("userMessageSide", v as UserMessageSide)}
+                >
+                  <ToggleGroupItem value="left" className="px-3">
+                    Left
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="right" className="px-3">
+                    Right
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </Row>
+            </Section>
+
+            <Section title="Read aloud">
+              <ReadAloudSettings />
+            </Section>
+          </TabsContent>
+
+          <TabsContent value="account">
+            <Section title="Account">
+              <AccountSettings />
+            </Section>
+
+            <Section title="Mobile">
+              <MobilePairingSettings />
+            </Section>
+          </TabsContent>
+
+          <TabsContent value="shortcuts">
+            <Section title="Keyboard shortcuts">
+              {SHORTCUTS.map((k) => (
+                <Row key={k.label} label={k.label}>
+                  <span className="flex gap-1">
+                    {k.keys.map((key) => (
+                      <Kbd key={key}>{key}</Kbd>
+                    ))}
+                  </span>
+                </Row>
+              ))}
+            </Section>
+          </TabsContent>
+
+          <TabsContent value="about">
+            <Section title="About">
+              <Row
+                label={`Rig Beta${server?.version ? ` ${server.version}` : ""}`}
+                hint="Beta build — updates download on their own."
+              >
+                {desktop?.updates ? <UpdateCheckButton /> : null}
+              </Row>
+              {server?.dataDir && (
+                <Row label="Data folder" hint={server.dataDir}>
+                  {desktop?.revealData && (
+                    <Button variant="outline" size="sm" onClick={() => void desktop?.revealData?.()}>
+                      <FolderOpen /> Show in Finder
+                    </Button>
+                  )}
+                </Row>
               )}
-            </Row>
-          )}
-        </Section>
+            </Section>
+          </TabsContent>
+        </Tabs>
       </div>
     </div>
+  );
+}
+
+/** Manual update check: spinner while checking, Restart when a build is staged. */
+function UpdateCheckButton() {
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [update, setUpdate] = useState<UpdateState>({ status: "idle" });
+
+  useEffect(() => {
+    const api = desktop?.updates;
+    if (!api) return;
+    void api.state().then((s) => setUpdate(s.state));
+    return api.onChange(setUpdate);
+  }, []);
+
+  if (update.status === "ready") {
+    return (
+      <Button
+        size="sm"
+        disabled={installing}
+        onClick={async () => {
+          setInstalling(true);
+          if (!(await desktop?.updates?.install())) setInstalling(false);
+        }}
+      >
+        {installing ? <Spinner /> : <RotateCw />}
+        Restart to update
+      </Button>
+    );
+  }
+
+  if (update.status === "downloading") {
+    const pct = update.total ? Math.round((update.received / update.total) * 100) : null;
+    return (
+      <Button variant="outline" size="sm" disabled>
+        <Spinner />
+        {pct !== null ? `Downloading ${pct}%` : "Downloading…"}
+      </Button>
+    );
+  }
+
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={checking}
+      onClick={async () => {
+        setChecking(true);
+        try {
+          const st = await desktop?.updates?.check();
+          if (st) setUpdate(st);
+          if (st?.status === "current") toast("Rig is up to date.");
+          else if (st?.status === "error") toast.error(st.message);
+          else if (st?.status === "downloading") toast(`Rig ${st.version} is downloading…`);
+          else if (st?.status === "ready") toast(`Rig ${st.version} is ready to install.`);
+        } finally {
+          setChecking(false);
+        }
+      }}
+    >
+      {checking ? <Spinner /> : <RotateCw />}
+      {checking ? "Checking…" : "Check for updates"}
+    </Button>
   );
 }

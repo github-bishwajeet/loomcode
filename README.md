@@ -60,21 +60,35 @@ API key / Bedrock / Vertex settings) and CLIs on your PATH work when launched fr
 ### Mobile (preview)
 
 The Expo app in `apps/mobile` is a **remote console** for the desktop server — not a separate cloud
-Rig. Agents still run on your Mac.
+Rig. Agents still run on your Mac. Download links live next to Mac on
+[jeetstack.com/rig](https://jeetstack.com/rig/) (`Rig-android.apk` / `Rig-ios.ipa` on each GitHub
+release). The phone checks the same `latest.json` feed as Mac and prompts when a newer build ships.
 
-1. On the Mac: **Settings → Mobile → Allow mobile on this Wi‑Fi**, restart Rig, then scan the QR.
-2. On the phone (same Wi‑Fi):
+**Preferred:** same **Rig account** (Google / GitHub via Clerk) on desktop and phone.
+
+1. Copy `.env.example` → `.env` / `apps/web/.env` / `apps/mobile/.env` and set Clerk keys (enable Google + GitHub SSO in the [Clerk](https://dashboard.clerk.com) dashboard).
+2. Mac: **Settings → Account** → sign in; **Settings → Mobile → Allow mobile on this Wi‑Fi**, restart Rig.
+3. Phone (same Wi‑Fi): install Rig Mobile, sign in with the same account — Rig scans the LAN and connects.
+
+**Advanced:** QR / pairing code still works without Clerk (`~/.rigcode/pairing.json`). Treat the code like a password.
 
 ```sh
 cd apps/mobile
 bun install
-bun start          # or: bun run dev:mobile from the repo root
+bun start          # or: bun run dev:mobile from the repo root (Expo Go / dev client)
 ```
 
-Needs **Expo Go for SDK 58** (current App Store / Play build). Older Expo Go won’t open this project.
+**Release builds** (what the download buttons serve):
 
-Pairing uses a LAN token (`~/.rigcode/pairing.json`). Anyone on your network with that code can
-drive agents as you — treat it like a password.
+```sh
+cd apps/mobile
+eas build --platform android --profile production   # APK
+eas build --platform ios --profile production        # IPA (needs Apple creds)
+# then, with the downloaded artifacts:
+node ../../scripts/attach-mobile-release.mjs --android ./Rig.apk --ios ./Rig.ipa
+```
+
+Dev with Expo Go still works for SDK 58. Production installs use the native builds above.
 
 The disk image is about 95 MB. The Claude binary (about 95 MB more) isn't in it: Rig downloads it
 the first time it opens, while the intro light circles the window with the progress, into

@@ -229,6 +229,12 @@ if (platform === "darwin") {
   const { files, packs } = buildPacks(appPath, join(release, "packs"));
   for (const p of packs)
     console.log(`  ${p.name.padEnd(9)} ${(p.size / 1e6).toFixed(1).padStart(6)} MB  ${p.file}`);
+  // Mobile remote console (same release channel as Mac). Attach APK/IPA via
+  // `node scripts/attach-mobile-release.mjs` after EAS build; placeholders keep the feed shape stable.
+  const mobileBase = {
+    ios: { version: pkg.version, url: `${base}/Rig-ios.ipa` },
+    android: { version: pkg.version, url: `${base}/Rig-android.apk` },
+  };
   const manifest = {
     version: pkg.version,
     url: `${base}/Rig-macOS-${arch}.dmg`,
@@ -236,6 +242,7 @@ if (platform === "darwin") {
     size: bytes.length,
     packs: packs.map((p) => ({ ...p, url: `${base}/${p.file}` })),
     files,
+    mobile: mobileBase,
   };
   writeFileSync(join(release, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   // The Claude archive, uploaded by scripts/release.mjs if its release doesn't exist yet.

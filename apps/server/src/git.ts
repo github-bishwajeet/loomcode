@@ -160,6 +160,36 @@ export async function gitStatus(cwd: string): Promise<GitStatus> {
   return { isRepo: true, ...parseStatus(out), merging: await isMerging(cwd) };
 }
 
+/**
+ * Makes sure `cwd` is a Git repo. Optionally creates an empty initial commit
+ * (needed before `git worktree add` can run). Uses a one-shot identity so we
+ * don't require the user to have configured `user.name` / `user.email` yet.
+ */
+export async function ensureGitRepo(
+  cwd: string,
+  opts: { emptyCommit?: boolean } = {},
+): Promise<GitStatus> {
+  let status = await gitStatus(cwd);
+  if (!status.isRepo) {
+    await gitOk(cwd, ["init"]);
+    status = await gitStatus(cwd);
+  }
+  if (opts.emptyCommit && !status.hasCommits) {
+    await gitOk(cwd, [
+      "-c",
+      "user.name=Rig",
+      "-c",
+      "user.email=rig@localhost",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Initial commit",
+    ]);
+    status = await gitStatus(cwd);
+  }
+  return status;
+}
+
 /** Rejects paths that aren't plain repo-relative paths. */
 function safeRelative(path: string) {
   const n = normalize(path);
@@ -286,16 +316,10 @@ export function slugify(text: string, max = 32): string {
 
 /**
  * Creates `<root>/<name>` as a new worktree on a new branch `rig/<name>`, starting at HEAD.
- * Requires a repository with at least one commit.
+ * Initializes the project as a Git repo (with an empty first commit) when needed.
  */
 export async function createWorktree(repo: string, root: string, name: string): Promise<Worktree> {
-  const status = await gitStatus(repo);
-  if (!status.isRepo)
-    throw new GitError("Worktrees need a Git repository. Run `git init` in the project first.");
-  if (!status.hasCommits)
-    throw new GitError(
-      "Worktrees need at least one commit in the project. Commit once, then try again.",
-    );
+  const status = await ensureGitRepo(repo, { emptyCommit: true });
   const branch = `rig/${name}`;
   const path = join(root, name);
   const exists = await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);

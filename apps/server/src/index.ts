@@ -4,6 +4,9 @@ import { createAdaptorServer } from "@hono/node-server";
 import type { ProviderId, ServerInfo } from "@rigcode/contracts";
 import { AgentProcess } from "./agents/process.js";
 import { DEFAULT_PORT, dataDir, migrateDefaultDataDir, VERSION } from "./config.js";
+import { loadRigEnv } from "./load-env.js";
+
+loadRigEnv();
 import { formatChecks, runChecks } from "./doctor.js";
 import { createHttpApp } from "./http.js";
 import {
@@ -130,13 +133,15 @@ await new Promise<void>((resolve, reject) => {
 });
 orchestrator.port = port;
 orchestrator.bindHost = host;
+info.port = port;
 writeServerFile(port);
 tellParent({ type: "ready", port });
 log(
   `Server ready on http://127.0.0.1:${port} (bind ${host}${pairing.enabled ? ", mobile pairing on" : ""}${fake ? ", simulated providers" : ""}, data: ${dir})`,
 );
 if (serveWeb) log(`Open Rig: http://127.0.0.1:${port}`);
-if (pairing.enabled) log("Mobile clients: same Wi‑Fi + pairing token from Settings → Mobile");
+if (pairing.enabled)
+  log("Mobile clients: same Wi‑Fi — sign in with the same Rig account, or use the pairing code");
 
 // 4. Clean shutdown
 let shuttingDown = false;

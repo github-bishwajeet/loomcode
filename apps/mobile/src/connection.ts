@@ -43,7 +43,9 @@ function setState(patch: Partial<RigState>) {
 }
 
 export function wsUrl(session: PairSession) {
-  const q = new URLSearchParams({ token: session.token });
+  const q = new URLSearchParams();
+  if (session.clerkJwt) q.set("clerkJwt", session.clerkJwt);
+  else q.set("token", session.token);
   return `ws://${session.host}:${session.port}/ws?${q}`;
 }
 

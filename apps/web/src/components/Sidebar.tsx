@@ -14,6 +14,7 @@ import {
   FilePlus2,
   MoreVertical,
   ChevronLeft,
+  Pencil,
   Plus,
   Search,
   Settings,
@@ -34,6 +35,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -65,7 +69,7 @@ import { AddProject } from "./AddProject";
 import { confirmAction } from "./confirm";
 import { IconButton } from "./IconButton";
 import { ProviderIcon } from "./ProviderIcon";
-import { RenameInput } from "./RenameInput";
+import { ProjectRenameInput, RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
 import { BetaBadge } from "./BetaBadge";
 import { Wordmark } from "./Wordmark";
@@ -431,6 +435,30 @@ export function Sidebar() {
   );
 }
 
+function RenameProjectSubmenu({
+  project,
+  onDone,
+}: {
+  project: Project;
+  onDone?: () => void;
+}) {
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger className="py-2">
+        <Pencil /> Rename project
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-56 p-2" sideOffset={8}>
+        <p className="mb-1.5 px-0.5 text-xs text-muted-foreground">Project name</p>
+        <ProjectRenameInput
+          project={project}
+          onDone={() => onDone?.()}
+          className="h-8 w-full text-sm"
+        />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
 function ProjectGroup({ project: p }: { project: Project }) {
   const threads = useRig((s) => s.threads);
   const providers = useRig((s) => s.providers);
@@ -463,53 +491,25 @@ function ProjectGroup({ project: p }: { project: Project }) {
     if (ok) void run({ type: "project.remove", projectId: p.id });
   };
 
-  const projectMenu = (
-    <DropdownMenuContent align="end" className="min-w-44 gap-0.5 p-1.5">
-      <DropdownMenuItem className="py-2" onSelect={() => void reveal()}>
-        <FolderOpen /> Open in Finder
-      </DropdownMenuItem>
-      <DropdownMenuSeparator className="my-1.5" />
-      <DropdownMenuItem className="py-2" variant="destructive" onSelect={() => void remove()}>
-        <FolderMinus /> Remove from Rig
-      </DropdownMenuItem>
-    </DropdownMenuContent>
-  );
-
   return (
     <div className="mb-2">
       {list.map((t) => (
         <ThreadRow
           key={t.id}
           thread={t}
+          project={p}
           projectName={p.name}
           onNewThread={newThread}
           onRevealProject={() => void reveal()}
         />
       ))}
       {list.length === 0 && (
-        <div className="group/empty flex items-center gap-1 px-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={newThread}
-            className="min-w-0 flex-1 justify-start gap-2 px-2.5 text-[13px] text-muted-foreground"
-          >
-            <Plus /> New thread
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Project actions"
-                className="opacity-0 group-hover/empty:opacity-100 data-[state=open]:opacity-100"
-              >
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            {projectMenu}
-          </DropdownMenu>
-        </div>
+        <EmptyProjectRow
+          project={p}
+          onNewThread={newThread}
+          onReveal={() => void reveal()}
+          onRemove={() => void remove()}
+        />
       )}
       {archived.length > 0 && (
         <Collapsible>
@@ -525,7 +525,14 @@ function ProjectGroup({ project: p }: { project: Project }) {
           </CollapsibleTrigger>
           <CollapsibleContent>
             {archived.map((t) => (
-              <ThreadRow key={t.id} thread={t} projectName={p.name} onNewThread={newThread} />
+              <ThreadRow
+                key={t.id}
+                thread={t}
+                project={p}
+                projectName={p.name}
+                onNewThread={newThread}
+                onRevealProject={() => void reveal()}
+              />
             ))}
           </CollapsibleContent>
         </Collapsible>
@@ -534,45 +541,95 @@ function ProjectGroup({ project: p }: { project: Project }) {
   );
 }
 
-/** Compact token + cost for the right side of a thread row. */
-function ThreadUsage({
-  costUsd,
-  tokens,
-  className,
-}: {
-  costUsd?: number;
-  tokens?: number;
-  className?: string;
-}) {
-  const cost = costUsd && costUsd > 0 ? costUsd : 0;
-  const tok = tokens && tokens > 0 ? tokens : 0;
-  if (!cost && !tok) return null;
-  const parts: string[] = [];
-  if (tok) parts.push(tok >= 1000 ? `${(tok / 1000).toFixed(tok >= 10_000 ? 0 : 1)}k` : `${tok}`);
-  if (cost) parts.push(cost < 0.01 ? `$${cost.toFixed(3)}` : `$${cost.toFixed(2)}`);
+/** Compact “last used” for the right side of a thread row. */
+function relativeTime(ms: number): string {
+  if (!ms) return "";
+  const sec = Math.round((Date.now() - ms) / 1000);
+  if (sec < 60) return "now";
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}m`;
+  const hr = Math.round(min / 60);
+  if (hr < 48) return `${hr}h`;
+  const day = Math.round(hr / 24);
+  if (day < 14) return `${day}d`;
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function ThreadLastUsed({ at, className }: { at: number; className?: string }) {
+  if (!at) return null;
+  const label = relativeTime(at);
+  if (!label) return null;
   return (
     <span
       className={cn(
         "max-w-full truncate text-2xs font-normal tabular-nums text-muted-foreground",
         className,
       )}
-      title={[tok ? `${tok.toLocaleString()} tokens` : null, cost ? `~$${cost.toFixed(4)}` : null]
-        .filter(Boolean)
-        .join(" · ")}
+      title={`Last used ${new Date(at).toLocaleString()}`}
     >
-      {parts.join(" · ")}
+      {label}
     </span>
+  );
+}
+
+function EmptyProjectRow({
+  project,
+  onNewThread,
+  onReveal,
+  onRemove,
+}: {
+  project: Project;
+  onNewThread: () => void;
+  onReveal: () => void;
+  onRemove: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <div className="group/empty flex items-center gap-1 px-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onNewThread}
+        className="min-w-0 flex-1 justify-start gap-2 px-2.5 text-[13px] text-muted-foreground"
+      >
+        <Plus /> New thread
+      </Button>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Project actions"
+            className="opacity-0 group-hover/empty:opacity-100 data-[state=open]:opacity-100"
+          >
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-44 gap-0.5 p-1.5">
+          <RenameProjectSubmenu project={project} onDone={() => setMenuOpen(false)} />
+          <DropdownMenuItem className="py-2" onSelect={onReveal}>
+            <FolderOpen /> Open in Finder
+          </DropdownMenuItem>
+          <DropdownMenuSeparator className="my-1.5" />
+          <DropdownMenuItem className="py-2" variant="destructive" onSelect={onRemove}>
+            <FolderMinus /> Remove from Rig
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
 
 function ThreadRow({
   thread: t,
+  project,
   projectName,
   onNewThread,
   onRevealProject,
   onSelect,
 }: {
   thread: Thread;
+  project?: Project;
   projectName: string;
   onNewThread: () => void;
   onRevealProject?: () => void;
@@ -582,9 +639,9 @@ function ThreadRow({
   const selected = useRig((s) => s.view === "thread" && s.selectedThreadId === t.id);
   const providerName = useRig((s) => s.providers.find((p) => p.id === t.provider)?.name);
   const [editing, setEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const archived = !!t.archivedAt;
   const running = t.status === "running";
-  const hasUsage = (t.costUsd ?? 0) > 0 || (t.tokens ?? 0) > 0;
 
   const remove = async () => {
     const ok = await confirmAction({
@@ -654,15 +711,14 @@ function ThreadRow({
         </button>
       )}
       {!editing && (
-        <div className="relative mr-1 grid max-w-[4.25rem] shrink-0 place-items-center justify-self-end">
-          {hasUsage && (
-            <ThreadUsage
-              costUsd={t.costUsd}
-              tokens={t.tokens}
-              className="col-start-1 row-start-1 max-w-[4.25rem] px-0.5 transition-opacity duration-150 group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[[data-state=open]]/row:pointer-events-none group-has-[[data-state=open]]/row:opacity-0"
+        <div className="relative mr-1 grid max-w-[3.5rem] shrink-0 place-items-center justify-self-end">
+          {t.updatedAt > 0 && (
+            <ThreadLastUsed
+              at={t.updatedAt}
+              className="col-start-1 row-start-1 max-w-[3.5rem] px-0.5 transition-opacity duration-150 group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[[data-state=open]]/row:pointer-events-none group-has-[[data-state=open]]/row:opacity-0"
             />
           )}
-          <DropdownMenu>
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -680,6 +736,9 @@ function ThreadRow({
               <DropdownMenuItem className="py-2" onSelect={onNewThread}>
                 <FilePlus2 /> Add thread
               </DropdownMenuItem>
+              {project && (
+                <RenameProjectSubmenu project={project} onDone={() => setMenuOpen(false)} />
+              )}
               {onRevealProject && (
                 <DropdownMenuItem className="py-2" onSelect={onRevealProject}>
                   <FolderOpen /> Open in Finder

@@ -17,6 +17,11 @@ import { dataDir } from "./config.js";
 import { systemChecks } from "./doctor.js";
 import { saveImages, searchFiles } from "./files.js";
 import {
+  accountStatus,
+  clearAccount,
+  linkAccount,
+} from "./account.js";
+import {
   loadPairing,
   pairingStatus as readPairingStatus,
   rotatePairingToken,
@@ -26,6 +31,7 @@ import {
   abortMerge,
   compareBranches,
   createWorktree,
+  ensureGitRepo,
   ensureWorktree,
   GitError,
   gitCommit,
@@ -152,6 +158,12 @@ export class Orchestrator {
         this.store.removeProject(cmd.projectId);
         this.broadcast({ type: "project.removed", projectId: cmd.projectId });
         return;
+      }
+      case "project.rename": {
+        if (!this.store.getProject(cmd.projectId)) throw new UserError("Project not found");
+        const project = this.store.renameProject(cmd.projectId, cmd.name.trim());
+        this.broadcast({ type: "project.upserted", project });
+        return project;
       }
       case "project.reveal": {
         const project = this.store.getProject(cmd.projectId);
@@ -452,6 +464,20 @@ export class Orchestrator {
         rotatePairingToken();
         return this.pairingStatus(true);
       }
+      case "account.status":
+        return accountStatus();
+      case "account.link":
+        return linkAccount({
+          userId: cmd.userId,
+          email: cmd.email,
+          name: cmd.name,
+          imageUrl: cmd.imageUrl,
+          provider: cmd.provider,
+        });
+      case "account.unlink": {
+        clearAccount();
+        return accountStatus();
+      }
     }
   }
 
@@ -624,7 +650,9 @@ export class Orchestrator {
   /** Status of the project folder or a thread's worktree (with how its branch compares to base). */
   private async status(projectId: string, threadId?: string) {
     const cwd = this.gitCwd(projectId, threadId);
-    const status = await gitStatus(cwd);
+    // Changes / worktree flows need a repo — init quietly if the folder isn't one yet.
+    let status = await gitStatus(cwd);
+    if (!status.isRepo) status = await this.withGit(() => ensureGitRepo(cwd));
     const wt = threadId ? this.store.getThread(threadId)?.worktree : null;
     if (!wt || !status.isRepo) return status;
     const cmp = wt.baseBranch ? await compareBranches(cwd, wt.baseBranch, wt.branch) : null;

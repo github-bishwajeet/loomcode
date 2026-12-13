@@ -228,6 +228,13 @@ export class Store {
     this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
   }
 
+  renameProject(id: string, name: string): Project {
+    this.db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(name, id);
+    const p = this.getProject(id);
+    if (!p) throw new Error(`Project ${id} not found`);
+    return p;
+  }
+
   // ----- threads -----
 
   listThreads(): Thread[] {

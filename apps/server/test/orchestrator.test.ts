@@ -161,6 +161,21 @@ describe("orchestrator", () => {
     expect(a).toEqual(b);
   });
 
+  it("renames a project", async () => {
+    const o = setup();
+    const project = (await o.orch.handle({ type: "project.add", path: o.dir })) as {
+      id: string;
+      name: string;
+    };
+    const renamed = (await o.orch.handle({
+      type: "project.rename",
+      projectId: project.id,
+      name: "  New Name  ",
+    })) as { id: string; name: string };
+    expect(renamed).toMatchObject({ id: project.id, name: "New Name" });
+    expect(o.store.getProject(project.id)?.name).toBe("New Name");
+  });
+
   it("creates a missing folder when create is set", async () => {
     const o = setup();
     const path = join(o.dir, "brand-new");
