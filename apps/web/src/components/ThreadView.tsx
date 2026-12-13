@@ -43,6 +43,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { TerminalPanel } from "./TerminalPanel";
 import { AgentModelPicker, Hint } from "./ThreadControls";
+import { revealFindMatch, ThreadFindBar, type FindMatch } from "./ThreadFind";
 import { ThreadRail, type RailMark } from "./ThreadRail";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
@@ -184,16 +185,82 @@ export function ThreadView({ thread }: { thread: Thread }) {
     });
   const toggleTerminalRef = useRef(toggleTerminal);
   toggleTerminalRef.current = toggleTerminal;
+
+  // ⌘F / Ctrl+F — find in this thread.
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const findMatches = useMemo(() => findInThread(items, findQuery), [items, findQuery]);
+  const findMatchesRef = useRef(findMatches);
+  findMatchesRef.current = findMatches;
+  const findIndexRef = useRef(findIndex);
+  findIndexRef.current = findIndex;
+
+  const jumpFind = (index: number) => {
+    const list = findMatchesRef.current;
+    if (!list.length) return;
+    const next = ((index % list.length) + list.length) % list.length;
+    setFindIndex(next);
+    const match = list[next];
+    if (match) revealFindMatch(scroller.current, match.seq, pinned);
+  };
+
+  // Reveal the current hit when the match list changes (new query / content).
+  useEffect(() => {
+    if (!findOpen) return;
+    if (!findMatches.length) {
+      setFindIndex(0);
+      return;
+    }
+    setFindIndex((i) => {
+      const next = Math.min(i, findMatches.length - 1);
+      const match = findMatches[next];
+      if (match) revealFindMatch(scroller.current, match.seq, pinned);
+      return next;
+    });
+  }, [findMatches, findOpen]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "j") {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
         toggleTerminalRef.current();
+        return;
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        e.stopPropagation();
+        setFindOpen(true);
+        requestAnimationFrame(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        });
+        return;
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === "g") {
+        if (!findOpen) return;
+        e.preventDefault();
+        if (e.shiftKey) jumpFind(findIndexRef.current - 1);
+        else jumpFind(findIndexRef.current + 1);
+        return;
+      }
+      if (e.key === "Escape" && findOpen) {
+        e.preventDefault();
+        setFindOpen(false);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [findOpen]);
+
+  // Reset find when switching threads.
+  useEffect(() => {
+    setFindOpen(false);
+    setFindQuery("");
+    setFindIndex(0);
+  }, [thread.id]);
 
   const toggleChanges = () =>
     setShowChanges((v) => {
@@ -237,6 +304,21 @@ export function ThreadView({ thread }: { thread: Thread }) {
             </div>
           </div>
         </header>
+
+        <ThreadFindBar
+          open={findOpen}
+          query={findQuery}
+          matchIndex={findIndex}
+          matches={findMatches}
+          inputRef={findInputRef}
+          onQueryChange={(q) => {
+            setFindQuery(q);
+            setFindIndex(0);
+          }}
+          onClose={() => setFindOpen(false)}
+          onNext={() => jumpFind(findIndexRef.current + 1)}
+          onPrev={() => jumpFind(findIndexRef.current - 1)}
+        />
 
         {thread.archivedAt && (
           <div className="relative z-20 flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 pt-12 text-2xs text-muted-foreground">
@@ -388,6 +470,50 @@ const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 type Item =
   | { kind: "event"; event: ThreadEvent }
   | { kind: "tools"; seq: number; steps: ToolStep[] };
+
+/** Case-insensitive substring match across visible turns (messages, tools, notices). */
+function findInThread(items: Item[], query: string): FindMatch[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const hits: FindMatch[] = [];
+  for (const item of items) {
+    if (item.kind === "tools") {
+      const hay = item.steps
+        .map((s) => {
+          const input =
+            s.input && typeof s.input === "object" ? JSON.stringify(s.input) : String(s.input ?? "");
+          return `${s.name}\n${input}\n${s.result?.content ?? ""}`;
+        })
+        .join("\n")
+        .toLowerCase();
+      if (hay.includes(q)) hits.push({ seq: item.seq });
+      continue;
+    }
+    const e = item.event;
+    let hay = "";
+    switch (e.type) {
+      case "user.message":
+      case "assistant.text":
+      case "reasoning.text":
+      case "notice":
+        hay = e.text;
+        break;
+      case "approval.requested":
+        hay = `${e.title ?? ""} ${e.toolName} ${JSON.stringify(e.input ?? "")}`;
+        break;
+      case "plan.updated":
+        hay = e.steps.map((s) => s.text).join("\n");
+        break;
+      case "turn.completed":
+        if (e.outcome === "error") hay = e.message ?? "";
+        break;
+      default:
+        break;
+    }
+    if (hay.toLowerCase().includes(q)) hits.push({ seq: e.seq });
+  }
+  return hits;
+}
 
 /**
  * Folds tool calls in a row into one item, like T3 Code's work log. Events that show nothing

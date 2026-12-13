@@ -8,6 +8,7 @@ const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
 /** Shown in Settings. ⌘K (search) is handled by the sidebar. */
 export const SHORTCUTS = [
   { label: "Search threads", keys: [mod, "K"] },
+  { label: "Find in thread", keys: [mod, "F"] },
   { label: "Show or hide sidebar", keys: [mod, "B"] },
   { label: "New thread in this project", keys: [mod, "N"] },
   { label: "Stop the agent", keys: [mod, "."] },
