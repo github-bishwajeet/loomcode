@@ -102,7 +102,19 @@ function Main() {
               </span>
             </div>
           ) : hasProjects ? (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
+            <div className="flex flex-1 flex-col items-center justify-center text-[13px] text-muted-foreground">
+              <svg
+                viewBox="0 0 1024 1024"
+                className="mb-4 size-12"
+                aria-hidden
+              >
+                <rect width="1024" height="1024" rx="228" fill="#000" />
+                <path
+                  fill="#fff"
+                  fillRule="evenodd"
+                  d="M300 300H724V724H300Z M456 384H580V472H456Z M456 724V590L590 724Z M724 520L640 590L724 660Z"
+                />
+              </svg>
               Pick a thread, or start a new one from the sidebar.
             </div>
           ) : (
