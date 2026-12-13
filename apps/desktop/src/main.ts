@@ -17,6 +17,50 @@ import { Updater, type UpdateState } from "./updater";
 
 const isDev = !app.isPackaged;
 const DEV_URL = process.env.RIG_DEV_URL ?? "http://127.0.0.1:5173";
+
+function isLoopbackHttpOrigin(url: string) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== "http:") return false;
+    const host = hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+function isOauthProviderHost(host: string) {
+  const h = host.toLowerCase();
+  if (h === "clerk.jeetstack.com" || h.endsWith(".clerk.com") || h.endsWith(".accounts.dev")) {
+    return true;
+  }
+  if (h === "github.com" || h === "www.github.com" || h === "api.github.com") return true;
+  if (h === "accounts.google.com" || h === "google.com" || h === "www.google.com") {
+    return true;
+  }
+  return false;
+}
+
+/** OAuth must finish in the same window — opening Clerk/GitHub externally breaks Clerk SSO. */
+function oauthNavigationStaysInApp(targetUrl: string, currentUrl: string) {
+  let u: URL;
+  let current: URL | null = null;
+  try {
+    u = new URL(targetUrl);
+    if (!currentUrl.startsWith("data:")) current = new URL(currentUrl);
+  } catch {
+    return false;
+  }
+  if (current && u.origin === current.origin) return true;
+  if (isLoopbackHttpOrigin(targetUrl)) {
+    // Clerk returns to http://127.0.0.1:5173/?sso=1 after Google/GitHub — must stay in this window.
+    if (!current || isLoopbackHttpOrigin(currentUrl) || isOauthProviderHost(current.hostname)) {
+      return true;
+    }
+  }
+  if (isOauthProviderHost(u.hostname)) return true;
+  return false;
+}
 const dataDir = process.env.RIG_DATA_DIR ?? defaultDataDir();
 const logFile = join(dataDir, "logs", "desktop.log");
 
@@ -104,6 +148,8 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      // Keeps Clerk client cookies across Google/GitHub navigations in the same window.
+      partition: "persist:rig",
     },
   });
   win.once("ready-to-show", () => win?.show());
@@ -113,12 +159,16 @@ function createWindow() {
 
   // Links open in the real browser; the window only ever shows Rig.
   win.webContents.setWindowOpenHandler(({ url }) => {
+    const current = win?.webContents.getURL() ?? "";
+    if (oauthNavigationStaysInApp(url, current)) return { action: "allow" };
     if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => {
     const current = win?.webContents.getURL() ?? "";
-    if (!current.startsWith("data:") && new URL(url).origin !== new URL(current).origin) {
+    if (current.startsWith("data:")) return;
+    if (oauthNavigationStaysInApp(url, current)) return;
+    if (new URL(url).origin !== new URL(current).origin) {
       e.preventDefault();
       if (/^https?:/.test(url)) void shell.openExternal(url);
     }

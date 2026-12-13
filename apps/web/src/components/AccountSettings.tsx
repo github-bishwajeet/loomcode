@@ -1,12 +1,31 @@
 import { useAuth, useClerk, useSignIn, useUser } from "@clerk/react";
-import type { AccountStatus } from "@rigcode/contracts";
-import { LogOut, UserRound } from "lucide-react";
+import type { AccountDevice, AccountSessionsResult, AccountStatus } from "@rigcode/contracts";
+import { KeyRound, LogOut, MonitorSmartphone, Trash2, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "../lib/connection";
-import { clerkEnabled } from "../lib/clerk";
+import { clerkEnabled, clerkSsoReturnUrl } from "../lib/clerk";
+
+type Busy =
+  | "google"
+  | "github"
+  | "out"
+  | "profile"
+  | "password"
+  | "delete"
+  | `revoke:${string}`
+  | null;
 
 function GoogleMark({ className }: { className?: string }) {
   return (
@@ -39,7 +58,6 @@ function GitHubMark({ className }: { className?: string }) {
   );
 }
 
-/** Official-style Clerk mark for the “Secured by Clerk” badge. */
 function ClerkMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden>
@@ -82,6 +100,30 @@ function SecuredByClerk() {
   );
 }
 
+function formatWhen(value: number) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "Unknown";
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function deviceLabel(s: AccountDevice) {
+  const browser = [s.browserName, s.browserVersion].filter(Boolean).join(" ");
+  const device = s.deviceType || (s.isMobile ? "Mobile" : "Desktop");
+  if (browser && device) return `${browser} · ${device}`;
+  return browser || device || "Signed-in device";
+}
+
+function devicePlace(s: AccountDevice) {
+  const place = [s.city, s.country].filter(Boolean).join(", ");
+  if (place && s.ipAddress) return `${place} · ${s.ipAddress}`;
+  return place || s.ipAddress || null;
+}
+
 /** Settings → Account: Google / GitHub via Clerk; links identity for same-account mobile. */
 export function AccountSettings() {
   if (!clerkEnabled()) {
@@ -106,9 +148,26 @@ function AccountSettingsLive() {
   const { getToken } = useAuth();
   const { signIn } = useSignIn();
   const [status, setStatus] = useState<AccountStatus | null>(null);
-  const [busy, setBusy] = useState<"google" | "github" | "out" | null>(null);
+  const [busy, setBusy] = useState<Busy>(null);
   const [timedOut, setTimedOut] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const [sessions, setSessions] = useState<AccountDevice[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [savedFirstName, setSavedFirstName] = useState("");
+  const [savedLastName, setSavedLastName] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+
+  const requireJwt = useCallback(async () => {
+    const token = await getToken({ skipCache: true });
+    if (!token) throw new Error("Sign in again, then retry");
+    return token;
+  }, [getToken]);
 
   const refresh = useCallback(async () => {
     try {
@@ -117,6 +176,27 @@ function AccountSettingsLive() {
       toast.error(err instanceof Error ? err.message : "Couldn't load account");
     }
   }, []);
+
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    try {
+      const token = await requireJwt();
+      const result = await request<AccountSessionsResult>({
+        type: "account.sessions",
+        clerkJwt: token,
+      });
+      setSessions(result.sessions);
+      setPasswordEnabled(result.passwordEnabled);
+      setFirstName(result.firstName ?? "");
+      setLastName(result.lastName ?? "");
+      setSavedFirstName(result.firstName ?? "");
+      setSavedLastName(result.lastName ?? "");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't load devices");
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, [requireJwt]);
 
   useEffect(() => {
     void refresh();
@@ -128,7 +208,6 @@ function AccountSettingsLive() {
     return () => window.clearTimeout(t);
   }, [retryKey]);
 
-  // After Clerk sign-in, link this Mac to the Clerk user (local account.json).
   useEffect(() => {
     if (!isLoaded || !isSignedIn || !user) return;
     let cancelled = false;
@@ -153,6 +232,7 @@ function AccountSettingsLive() {
             description: "So your phone can find this Mac on Wi‑Fi.",
           });
         }
+        await loadSessions();
       } catch (err) {
         if (!cancelled)
           toast.error(err instanceof Error ? err.message : "Couldn't link account on this Mac");
@@ -161,7 +241,7 @@ function AccountSettingsLive() {
     return () => {
       cancelled = true;
     };
-  }, [isLoaded, isSignedIn, user, getToken]);
+  }, [isLoaded, isSignedIn, user, getToken, loadSessions]);
 
   const oauth = async (strategy: "oauth_google" | "oauth_github") => {
     if (!signIn) {
@@ -170,19 +250,16 @@ function AccountSettingsLive() {
     }
     setBusy(strategy === "oauth_google" ? "google" : "github");
     try {
-      // Must match Native applications → Allowlist for mobile SSO redirect exactly
-      // (trailing slash matters — prefer no slash to match `http://127.0.0.1:4580`).
-      const origin = window.location.origin.replace(/\/$/, "");
+      const returnTo = clerkSsoReturnUrl();
       const { error } = await signIn.sso({
         strategy,
-        redirectUrl: origin,
-        redirectCallbackUrl: `${origin}/?sso=1`,
+        redirectUrl: returnTo,
+        redirectCallbackUrl: returnTo,
       });
       if (error) toast.error(error.message ?? "Sign-in failed");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Sign-in failed");
     } finally {
-      // Re-enable even when Clerk returns 400 without navigating away.
       setBusy(null);
     }
   };
@@ -196,6 +273,100 @@ function AccountSettingsLive() {
       toast("Signed out of Rig account");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't sign out");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveProfile = async () => {
+    setBusy("profile");
+    try {
+      const token = await requireJwt();
+      const updated = await request<{
+        firstName: string | null;
+        lastName: string | null;
+        name: string | null;
+      }>({
+        type: "account.updateProfile",
+        clerkJwt: token,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+      });
+      setSavedFirstName(updated.firstName ?? "");
+      setSavedLastName(updated.lastName ?? "");
+      setFirstName(updated.firstName ?? "");
+      setLastName(updated.lastName ?? "");
+      await refresh();
+      toast("Profile updated");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't update profile");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const savePassword = async () => {
+    if (newPassword.length < 8) {
+      toast.error("Password must be at least 8 characters");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("Passwords don’t match");
+      return;
+    }
+    setBusy("password");
+    try {
+      const token = await requireJwt();
+      await request({
+        type: "account.setPassword",
+        clerkJwt: token,
+        password: newPassword,
+        signOutOfOtherSessions: false,
+      });
+      setPasswordEnabled(true);
+      setNewPassword("");
+      setConfirmPassword("");
+      toast(passwordEnabled ? "Password updated" : "Password added");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't save password");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const revoke = async (s: AccountDevice) => {
+    setBusy(`revoke:${s.id}`);
+    try {
+      const token = await requireJwt();
+      const result = await request<AccountSessionsResult>({
+        type: "account.revokeSession",
+        clerkJwt: token,
+        sessionId: s.id,
+      });
+      setSessions(result.sessions);
+      toast("Device signed out");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't revoke device");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (deleteConfirm.trim().toLowerCase() !== "delete") {
+      toast.error('Type "delete" to confirm');
+      return;
+    }
+    setBusy("delete");
+    try {
+      const token = await requireJwt();
+      await request({ type: "account.delete", clerkJwt: token });
+      await signOut();
+      setDeleteOpen(false);
+      await refresh();
+      toast("Account deleted");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't delete account");
     } finally {
       setBusy(null);
     }
@@ -237,7 +408,14 @@ function AccountSettingsLive() {
 
   if (isSignedIn && user) {
     const email = user.primaryEmailAddress?.emailAddress ?? status?.account?.email;
-    const name = user.fullName || email || "Signed in";
+    const name =
+      [firstName, lastName].filter(Boolean).join(" ").trim() ||
+      user.fullName ||
+      email ||
+      "Signed in";
+    const profileDirty =
+      firstName.trim() !== savedFirstName.trim() || lastName.trim() !== savedLastName.trim();
+
     return (
       <>
         <div className="flex items-start justify-between gap-6 px-4 py-3">
@@ -268,6 +446,204 @@ function AccountSettingsLive() {
             Sign out
           </Button>
         </div>
+
+        <div className="space-y-3 border-t px-4 py-3">
+          <div className="text-[13px] font-medium">Profile</div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-[11px] text-muted-foreground">First name</span>
+              <Input
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                autoComplete="given-name"
+                disabled={busy === "profile"}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] text-muted-foreground">Last name</span>
+              <Input
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                autoComplete="family-name"
+                disabled={busy === "profile"}
+              />
+            </label>
+          </div>
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              disabled={busy === "profile" || !profileDirty}
+              onClick={() => void saveProfile()}
+            >
+              {busy === "profile" ? <Spinner /> : null}
+              Save profile
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-3 border-t px-4 py-3">
+          <div className="flex items-center gap-2 text-[13px] font-medium">
+            <KeyRound className="size-3.5 text-muted-foreground" />
+            {passwordEnabled ? "Change password" : "Add password"}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Optional. You can keep using Google or GitHub, or sign in with email and a password.
+          </p>
+          <div className="grid gap-2">
+            <label className="space-y-1">
+              <span className="text-[11px] text-muted-foreground">New password</span>
+              <Input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
+                disabled={busy === "password"}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] text-muted-foreground">Confirm password</span>
+              <Input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                autoComplete="new-password"
+                disabled={busy === "password"}
+              />
+            </label>
+          </div>
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy === "password" || !newPassword || !confirmPassword}
+              onClick={() => void savePassword()}
+            >
+              {busy === "password" ? <Spinner /> : null}
+              {passwordEnabled ? "Update password" : "Add password"}
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-3 border-t px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-[13px] font-medium">
+              <MonitorSmartphone className="size-3.5 text-muted-foreground" />
+              Devices
+            </div>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={sessionsLoading}
+              onClick={() => void loadSessions()}
+            >
+              {sessionsLoading ? <Spinner /> : null}
+              Refresh
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Sessions signed in with this Rig account. Revoke a device to sign it out.
+          </p>
+          {sessionsLoading && sessions.length === 0 ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Spinner /> Loading devices…
+            </div>
+          ) : sessions.length === 0 ? (
+            <div className="text-xs text-muted-foreground">No active devices found.</div>
+          ) : (
+            <ul className="divide-y rounded-lg border">
+              {sessions.map((s) => {
+                const place = devicePlace(s);
+                return (
+                  <li key={s.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-medium">
+                        {deviceLabel(s)}
+                        {s.current ? (
+                          <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+                            This Mac
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        Last active {formatWhen(s.lastActiveAt)}
+                        {place ? ` · ${place}` : ""}
+                      </div>
+                    </div>
+                    {s.current ? (
+                      <span className="shrink-0 text-[11px] text-muted-foreground">Current</span>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy === `revoke:${s.id}`}
+                        onClick={() => void revoke(s)}
+                      >
+                        {busy === `revoke:${s.id}` ? <Spinner /> : null}
+                        Revoke
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="space-y-3 border-t px-4 py-3">
+          <div className="flex items-center gap-2 text-[13px] font-medium text-destructive">
+            <Trash2 className="size-3.5" />
+            Delete account
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Permanently deletes your Clerk account used by Rig on Mac and phone. Local threads on
+            this Mac stay on disk.
+          </p>
+          <div className="flex justify-end">
+            <Button size="sm" variant="destructive" onClick={() => setDeleteOpen(true)}>
+              Delete account
+            </Button>
+          </div>
+        </div>
+
+        <Dialog
+          open={deleteOpen}
+          onOpenChange={(open) => {
+            setDeleteOpen(open);
+            if (!open) setDeleteConfirm("");
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Delete Rig account?</DialogTitle>
+              <DialogDescription>
+                This removes your Clerk user and signs you out everywhere. Type{" "}
+                <span className="font-medium text-foreground">delete</span> to confirm.
+              </DialogDescription>
+            </DialogHeader>
+            <Input
+              value={deleteConfirm}
+              onChange={(e) => setDeleteConfirm(e.target.value)}
+              placeholder="delete"
+              autoComplete="off"
+              disabled={busy === "delete"}
+            />
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={() => setDeleteOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={busy === "delete" || deleteConfirm.trim().toLowerCase() !== "delete"}
+                onClick={() => void deleteAccount()}
+              >
+                {busy === "delete" ? <Spinner /> : null}
+                Delete forever
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         <SecuredByClerk />
       </>
     );

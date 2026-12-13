@@ -22,6 +22,13 @@ import {
   linkAccount,
 } from "./account.js";
 import {
+  deleteClerkAccount,
+  listAccountSessions,
+  revokeAccountSession,
+  setAccountPassword,
+  updateAccountProfile,
+} from "./clerk-auth.js";
+import {
   loadPairing,
   pairingStatus as readPairingStatus,
   rotatePairingToken,
@@ -487,6 +494,36 @@ export class Orchestrator {
         clearAccount();
         return accountStatus();
       }
+      case "account.sessions":
+        try {
+          return await listAccountSessions(cmd.clerkJwt);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      case "account.revokeSession":
+        try {
+          return await revokeAccountSession(cmd.clerkJwt, cmd.sessionId);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      case "account.updateProfile":
+        try {
+          return await updateAccountProfile(cmd.clerkJwt, cmd.firstName, cmd.lastName);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      case "account.setPassword":
+        try {
+          return await setAccountPassword(cmd.clerkJwt, cmd.password, cmd.signOutOfOtherSessions);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      case "account.delete":
+        try {
+          return await deleteClerkAccount(cmd.clerkJwt);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
     }
   }
 

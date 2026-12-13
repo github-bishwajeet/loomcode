@@ -582,6 +582,26 @@ export const Command = z.discriminatedUnion("type", [
     provider: z.string().nullable().optional(),
   }),
   z.object({ type: z.literal("account.unlink") }),
+  /** List / revoke Clerk sessions (Backend API; needs a Clerk JWT for the linked user). */
+  z.object({ type: z.literal("account.sessions"), clerkJwt: z.string().min(1) }),
+  z.object({
+    type: z.literal("account.revokeSession"),
+    clerkJwt: z.string().min(1),
+    sessionId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("account.updateProfile"),
+    clerkJwt: z.string().min(1),
+    firstName: z.string(),
+    lastName: z.string(),
+  }),
+  z.object({
+    type: z.literal("account.setPassword"),
+    clerkJwt: z.string().min(1),
+    password: z.string().min(8),
+    signOutOfOtherSessions: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal("account.delete"), clerkJwt: z.string().min(1) }),
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -677,6 +697,28 @@ export type AccountStatus = {
   account: RigAccount | null;
   /** Set after link when LAN bind must change so the phone can discover this Mac. */
   restartRequired?: boolean;
+};
+
+/** One Clerk session for Settings → Account → Devices. */
+export type AccountDevice = {
+  id: string;
+  current: boolean;
+  lastActiveAt: number;
+  browserName: string | null;
+  browserVersion: string | null;
+  deviceType: string | null;
+  isMobile: boolean;
+  ipAddress: string | null;
+  city: string | null;
+  country: string | null;
+};
+
+export type AccountSessionsResult = {
+  sessions: AccountDevice[];
+  /** Whether this Clerk user already has a password. */
+  passwordEnabled: boolean;
+  firstName: string | null;
+  lastName: string | null;
 };
 
 /** Public LAN discovery payload (`GET /__rig/discover`). */
