@@ -46,15 +46,29 @@ export async function verifyClerkJwt(token: string): Promise<string | null> {
   return claims?.userId ?? null;
 }
 
-/** Ensures the JWT belongs to the account linked on this Mac. */
-async function requireLinkedClerkUser(clerkJwt: string) {
+/**
+ * Resolve the linked Clerk user for account management (password, profile, devices).
+ *
+ * Desktop Google/GitHub sign-in often only has a short-lived handoff JWT (or none once it
+ * expires) even though the Mac is already linked. The local Rig server is already trusted for
+ * loopback clients, so we fall back to the linked user id when the JWT is missing/expired.
+ * A valid JWT for a *different* user is still rejected.
+ */
+async function requireLinkedClerkUser(clerkJwt?: string | null) {
   const account = loadAccount();
   if (!account) throw new Error("No Rig account linked on this Mac");
-  const claims = await verifyClerkJwtClaims(clerkJwt);
-  if (!claims || claims.userId !== account.userId) {
-    throw new Error("Sign in again, then retry");
+  const token = clerkJwt?.trim() || "";
+  if (token) {
+    const claims = await verifyClerkJwtClaims(token);
+    if (claims) {
+      if (claims.userId !== account.userId) {
+        throw new Error("Sign in again, then retry");
+      }
+      return { account, userId: claims.userId, sessionId: claims.sessionId, clerk: clerkClient() };
+    }
+    // Expired / unreadable JWT — continue with the linked account below.
   }
-  return { account, ...claims, clerk: clerkClient() };
+  return { account, userId: account.userId, sessionId: null as string | null, clerk: clerkClient() };
 }
 
 /**
@@ -92,7 +106,7 @@ export async function fetchClerkUser(userId: string): Promise<{
 }
 
 /** Active devices for the linked Clerk user (Backend API — avoids FAPI 403s). */
-export async function listAccountSessions(clerkJwt: string): Promise<AccountSessionsResult> {
+export async function listAccountSessions(clerkJwt?: string | null): Promise<AccountSessionsResult> {
   const { clerk, userId, sessionId } = await requireLinkedClerkUser(clerkJwt);
   try {
     const [user, listed] = await Promise.all([
@@ -125,7 +139,7 @@ export async function listAccountSessions(clerkJwt: string): Promise<AccountSess
   }
 }
 
-export async function revokeAccountSession(clerkJwt: string, sessionId: string) {
+export async function revokeAccountSession(clerkJwt: string | null | undefined, sessionId: string) {
   const { clerk, userId, sessionId: currentId } = await requireLinkedClerkUser(clerkJwt);
   if (currentId && sessionId === currentId) {
     throw new Error("Can't revoke this Mac’s session — use Sign out instead");
@@ -141,7 +155,7 @@ export async function revokeAccountSession(clerkJwt: string, sessionId: string) 
 }
 
 export async function updateAccountProfile(
-  clerkJwt: string,
+  clerkJwt: string | null | undefined,
   firstName: string,
   lastName: string,
 ) {
@@ -177,7 +191,7 @@ export async function updateAccountProfile(
 }
 
 export async function setAccountPassword(
-  clerkJwt: string,
+  clerkJwt: string | null | undefined,
   password: string,
   signOutOfOtherSessions?: boolean,
 ) {
@@ -193,7 +207,7 @@ export async function setAccountPassword(
   return { passwordEnabled: true };
 }
 
-export async function deleteClerkAccount(clerkJwt: string) {
+export async function deleteClerkAccount(clerkJwt?: string | null) {
   const { clerk, userId } = await requireLinkedClerkUser(clerkJwt);
   try {
     await clerk.users.deleteUser(userId);

@@ -582,26 +582,30 @@ export const Command = z.discriminatedUnion("type", [
     provider: z.string().nullable().optional(),
   }),
   z.object({ type: z.literal("account.unlink") }),
-  /** List / revoke Clerk sessions (Backend API; needs a Clerk JWT for the linked user). */
-  z.object({ type: z.literal("account.sessions"), clerkJwt: z.string().min(1) }),
+  /**
+   * Account management via Clerk Backend API.
+   * `clerkJwt` is optional: desktop Google/GitHub handoff JWTs expire quickly; the local server
+   * falls back to the account already linked on this Mac.
+   */
+  z.object({ type: z.literal("account.sessions"), clerkJwt: z.string().optional() }),
   z.object({
     type: z.literal("account.revokeSession"),
-    clerkJwt: z.string().min(1),
+    clerkJwt: z.string().optional(),
     sessionId: z.string().min(1),
   }),
   z.object({
     type: z.literal("account.updateProfile"),
-    clerkJwt: z.string().min(1),
+    clerkJwt: z.string().optional(),
     firstName: z.string(),
     lastName: z.string(),
   }),
   z.object({
     type: z.literal("account.setPassword"),
-    clerkJwt: z.string().min(1),
+    clerkJwt: z.string().optional(),
     password: z.string().min(8),
     signOutOfOtherSessions: z.boolean().optional(),
   }),
-  z.object({ type: z.literal("account.delete"), clerkJwt: z.string().min(1) }),
+  z.object({ type: z.literal("account.delete"), clerkJwt: z.string().optional() }),
 ]);
 export type Command = z.infer<typeof Command>;
 

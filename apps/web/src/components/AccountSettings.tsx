@@ -197,10 +197,15 @@ function AccountSettingsLive() {
       : null;
   const hasAccount = Boolean(isSignedIn && user) || Boolean(handoffUser);
 
-  const requireJwt = useCallback(async () => {
-    const token = (await getToken({ skipCache: true })) || getStoredClerkHandoff()?.jwt || null;
-    if (!token) throw new Error("Sign in again, then retry");
-    return token;
+  /** Best-effort Clerk JWT; desktop handoff tokens expire fast — server can use the linked account. */
+  const clerkJwtIfAny = useCallback(async () => {
+    try {
+      const live = await getToken({ skipCache: true });
+      if (live) return live;
+    } catch {
+      // Native / handoff sessions often have no Clerk client token.
+    }
+    return getStoredClerkHandoff()?.jwt || undefined;
   }, [getToken]);
 
   const refresh = useCallback(async () => {
@@ -214,10 +219,9 @@ function AccountSettingsLive() {
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
     try {
-      const token = await requireJwt();
       const result = await request<AccountSessionsResult>({
         type: "account.sessions",
-        clerkJwt: token,
+        clerkJwt: await clerkJwtIfAny(),
       });
       setSessions(result.sessions);
       setPasswordEnabled(result.passwordEnabled);
@@ -230,7 +234,7 @@ function AccountSettingsLive() {
     } finally {
       setSessionsLoading(false);
     }
-  }, [requireJwt]);
+  }, [clerkJwtIfAny]);
 
   useEffect(() => {
     void refresh();
@@ -328,14 +332,13 @@ function AccountSettingsLive() {
   const saveProfile = async () => {
     setBusy("profile");
     try {
-      const token = await requireJwt();
       const updated = await request<{
         firstName: string | null;
         lastName: string | null;
         name: string | null;
       }>({
         type: "account.updateProfile",
-        clerkJwt: token,
+        clerkJwt: await clerkJwtIfAny(),
         firstName: firstName.trim(),
         lastName: lastName.trim(),
       });
@@ -363,10 +366,9 @@ function AccountSettingsLive() {
     }
     setBusy("password");
     try {
-      const token = await requireJwt();
       await request({
         type: "account.setPassword",
-        clerkJwt: token,
+        clerkJwt: await clerkJwtIfAny(),
         password: newPassword,
         signOutOfOtherSessions: false,
       });
@@ -384,10 +386,9 @@ function AccountSettingsLive() {
   const revoke = async (s: AccountDevice) => {
     setBusy(`revoke:${s.id}`);
     try {
-      const token = await requireJwt();
       const result = await request<AccountSessionsResult>({
         type: "account.revokeSession",
-        clerkJwt: token,
+        clerkJwt: await clerkJwtIfAny(),
         sessionId: s.id,
       });
       setSessions(result.sessions);
@@ -406,8 +407,7 @@ function AccountSettingsLive() {
     }
     setBusy("delete");
     try {
-      const token = await requireJwt();
-      await request({ type: "account.delete", clerkJwt: token });
+      await request({ type: "account.delete", clerkJwt: await clerkJwtIfAny() });
       clearStoredClerkHandoff();
       setHandoffUser(null);
       setSessions([]);
