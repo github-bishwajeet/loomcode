@@ -2,7 +2,7 @@
   "expo": {
     "name": "Rig",
     "slug": "rigcode",
-    "version": "0.6.33",
+    "version": "0.6.34",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",

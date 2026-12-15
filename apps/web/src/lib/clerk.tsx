@@ -1,11 +1,29 @@
-import { ClerkProvider, HandleSSOCallback } from "@clerk/react";
+import { ClerkProvider, HandleSSOCallback, useUser } from "@clerk/react";
+import { useSignIn as useLegacySignIn } from "@clerk/react/legacy";
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { getStoredClerkHandoff, readClerkHandoffFromHash } from "./clerk-handoff";
 import { desktop } from "./desktop";
+
+/** One-time tickets burn on use; React StrictMode remounts must not retry the same ticket. */
+const clerkTicketsStarted = new Set<string>();
 
 /** Desktop OAuth returns here from Safari/Chrome (Clerk native allowlist). */
 export const CLERK_DESKTOP_SSO_CALLBACK = "rigcode://oauth-callback";
+
+/** Production Account Portal return; jeetstack bounces to local Rig with a session handoff. */
+export const CLERK_WEB_SSO_CALLBACK = "https://jeetstack.com/rig/clerk-return/";
+
+/** Hosted Account Portal (production). Never start Google/GitHub from 127.0.0.1 — that yields authorization_invalid. */
+export const CLERK_ACCOUNT_SIGN_IN_URL = "https://accounts.jeetstack.com/sign-in";
+
+/** Open production sign-in in this browser tab, then return via clerk-return → local Rig. */
+export function clerkWebHostedSignInUrl() {
+  const u = new URL(CLERK_ACCOUNT_SIGN_IN_URL);
+  u.searchParams.set("redirect_url", CLERK_WEB_SSO_CALLBACK);
+  return u.toString();
+}
 
 /** Publishable key from Vite env. Empty → Account UI shows setup instructions. */
 export const CLERK_PUBLISHABLE_KEY =
@@ -19,7 +37,12 @@ export function clerkEnabled() {
 export function isClerkSsoCallback() {
   if (typeof window === "undefined") return false;
   const q = new URLSearchParams(window.location.search);
-  return q.has("sso") || q.has("__clerk_status") || q.has("__clerk_created_session");
+  return (
+    q.has("sso") ||
+    q.has("__clerk_status") ||
+    q.has("__clerk_created_session") ||
+    q.has("__clerk_handshake")
+  );
 }
 
 /** Origin for SSO redirect URLs (must match Clerk allowlist exactly). */
@@ -44,7 +67,7 @@ function clerkSsoFailureHint(status: string, code: string | null) {
     return "Finish Google or GitHub in Safari or Chrome (passkeys and saved passwords work there), then wait for Rig to come back to the front.";
   }
   if (status === "client_mismatch" || code === "client_mismatch") {
-    return "This sign-in started in a different tab. Close extra 127.0.0.1 tabs and try again.";
+    return "This sign-in started in a different tab. Close extra tabs and try again.";
   }
   return "Sign-in did not finish. Retry Google or GitHub from this page.";
 }
@@ -56,6 +79,7 @@ function clerkAllowedRedirectOrigins(): string[] {
     "http://127.0.0.1:5173",
     "http://localhost:5173",
     CLERK_DESKTOP_SSO_CALLBACK,
+    CLERK_WEB_SSO_CALLBACK,
   ];
   const current = clerkSsoOrigin();
   if (current && !origins.includes(current)) origins.push(current);
@@ -64,21 +88,67 @@ function clerkAllowedRedirectOrigins(): string[] {
 
 export function RigClerkProvider({ children }: { children: ReactNode }) {
   if (!clerkEnabled()) return children;
+  // Capture hash handoff as early as possible (before React children mount).
+  if (typeof window !== "undefined") readClerkHandoffFromHash();
   return (
     <ClerkProvider
       publishableKey={CLERK_PUBLISHABLE_KEY}
       afterSignOutUrl="/"
       signInFallbackRedirectUrl="/"
       signUpFallbackRedirectUrl="/"
+      standardBrowser={!desktop}
       allowedRedirectOrigins={clerkAllowedRedirectOrigins()}
       allowedRedirectProtocols={["http", "https", "rigcode"]}
     >
-      {isClerkSsoCallback() ? <SsoCallbackGate>{children}</SsoCallbackGate> : children}
+      <ClerkAuthGates>{children}</ClerkAuthGates>
     </ClerkProvider>
   );
 }
 
-/** Finish OAuth, then land on `/` without SSO query params. */
+function clerkTicketFromUrl() {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("__clerk_ticket");
+}
+
+function ClerkAuthGates({ children }: { children: ReactNode }) {
+  const ticket = clerkTicketFromUrl() || getStoredClerkHandoff()?.ticket || null;
+  if (ticket) return <TicketHandoff ticket={ticket}>{children}</TicketHandoff>;
+  if (isClerkSsoCallback()) return <SsoCallbackGate>{children}</SsoCallbackGate>;
+  return children;
+}
+
+/** Best-effort: adopt ticket into Clerk client. Account UI also works from handoff JWT alone. */
+function TicketHandoff({ ticket, children }: { ticket: string; children: ReactNode }) {
+  const { isLoaded, isSignedIn } = useUser();
+  const { isLoaded: signInLoaded, signIn, setActive } = useLegacySignIn();
+
+  useEffect(() => {
+    if (!isLoaded || !signInLoaded) return;
+    if (isSignedIn) {
+      window.history.replaceState(null, "", "/");
+      return;
+    }
+    if (!signIn || !setActive || !ticket) return;
+    if (clerkTicketsStarted.has(ticket)) return;
+    clerkTicketsStarted.add(ticket);
+
+    void (async () => {
+      try {
+        const attempt = await signIn.create({ strategy: "ticket", ticket });
+        if (attempt.status === "complete" && attempt.createdSessionId) {
+          await setActive({ session: attempt.createdSessionId });
+        }
+      } catch {
+        // Handoff JWT still powers Account on localhost when Clerk cookies can't stick.
+      } finally {
+        window.history.replaceState(null, "", "/");
+      }
+    })();
+  }, [isLoaded, isSignedIn, signInLoaded, signIn, setActive, ticket]);
+
+  return children;
+}
+
 function SsoCallbackGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);

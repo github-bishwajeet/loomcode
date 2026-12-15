@@ -68,7 +68,6 @@ import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
 import { confirmAction } from "./confirm";
 import { IconButton } from "./IconButton";
-import { ProviderIcon } from "./ProviderIcon";
 import { ProjectRenameInput, RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
 import { BetaBadge } from "./BetaBadge";
@@ -493,23 +492,30 @@ function ProjectGroup({ project: p }: { project: Project }) {
 
   return (
     <div className="mb-2">
+      <ProjectHeader
+        project={p}
+        onNewThread={newThread}
+        onReveal={() => void reveal()}
+        onRemove={() => void remove()}
+      />
       {list.map((t) => (
         <ThreadRow
           key={t.id}
           thread={t}
           project={p}
-          projectName={p.name}
           onNewThread={newThread}
           onRevealProject={() => void reveal()}
         />
       ))}
       {list.length === 0 && (
-        <EmptyProjectRow
-          project={p}
-          onNewThread={newThread}
-          onReveal={() => void reveal()}
-          onRemove={() => void remove()}
-        />
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={newThread}
+          className="w-full justify-start gap-2 px-2.5 text-[13px] text-muted-foreground"
+        >
+          <Plus /> New thread
+        </Button>
       )}
       {archived.length > 0 && (
         <Collapsible>
@@ -529,7 +535,6 @@ function ProjectGroup({ project: p }: { project: Project }) {
                 key={t.id}
                 thread={t}
                 project={p}
-                projectName={p.name}
                 onNewThread={newThread}
                 onRevealProject={() => void reveal()}
               />
@@ -572,7 +577,7 @@ function ThreadLastUsed({ at, className }: { at: number; className?: string }) {
   );
 }
 
-function EmptyProjectRow({
+function ProjectHeader({
   project,
   onNewThread,
   onReveal,
@@ -585,14 +590,22 @@ function EmptyProjectRow({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <div className="group/empty flex items-center gap-1 px-1">
+    <div className="group/project flex h-7 items-center gap-0.5 pr-1 pl-2.5">
+      <span
+        className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground"
+        title={project.path}
+      >
+        {project.name}
+      </span>
       <Button
         variant="ghost"
-        size="sm"
+        size="icon-xs"
+        aria-label="New thread"
+        title="New thread"
         onClick={onNewThread}
-        className="min-w-0 flex-1 justify-start gap-2 px-2.5 text-[13px] text-muted-foreground"
+        className="text-muted-foreground opacity-0 group-hover/project:opacity-100 focus-visible:opacity-100"
       >
-        <Plus /> New thread
+        <Plus />
       </Button>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
@@ -600,7 +613,7 @@ function EmptyProjectRow({
             variant="ghost"
             size="icon-xs"
             aria-label="Project actions"
-            className="opacity-0 group-hover/empty:opacity-100 data-[state=open]:opacity-100"
+            className="text-muted-foreground opacity-0 group-hover/project:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
           >
             <MoreHorizontal />
           </Button>
@@ -620,17 +633,73 @@ function EmptyProjectRow({
   );
 }
 
+/** Two letters from the title, for the sidebar avatar. */
+function threadInitials(title: string) {
+  const words = title
+    .trim()
+    .split(/[\s/_-]+/)
+    .filter(Boolean);
+  const a = words[0]?.[0];
+  const b = words[1]?.[0];
+  if (a && b) return (a + b).toUpperCase();
+  return (words[0] ?? "?").slice(0, 2).toUpperCase();
+}
+
+const AVATAR_TONES = [
+  "bg-violet-500/20 text-violet-200",
+  "bg-sky-500/20 text-sky-200",
+  "bg-emerald-500/20 text-emerald-200",
+  "bg-amber-500/20 text-amber-200",
+  "bg-rose-500/20 text-rose-200",
+  "bg-cyan-500/20 text-cyan-200",
+  "bg-fuchsia-500/20 text-fuchsia-200",
+  "bg-orange-500/20 text-orange-200",
+] as const;
+
+function avatarTone(seed: string) {
+  let n = 0;
+  for (let i = 0; i < seed.length; i++)
+    n = (n + seed.charCodeAt(i) * (i + 1)) % AVATAR_TONES.length;
+  return AVATAR_TONES[n] ?? AVATAR_TONES[0];
+}
+
+function ThreadAvatar({
+  title,
+  running,
+  hint,
+}: {
+  title: string;
+  running?: boolean;
+  hint?: string;
+}) {
+  return (
+    <span
+      title={hint}
+      className={cn(
+        "relative flex size-5 shrink-0 items-center justify-center rounded-md text-[9px] font-semibold tracking-wide",
+        avatarTone(title),
+      )}
+    >
+      {threadInitials(title)}
+      {running && (
+        <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-emerald-400 ring-2 ring-sidebar" />
+      )}
+    </span>
+  );
+}
+
 function ThreadRow({
   thread: t,
   project,
-  projectName,
+  subtitle,
   onNewThread,
   onRevealProject,
   onSelect,
 }: {
   thread: Thread;
   project?: Project;
-  projectName: string;
+  /** Second line, e.g. the matched text in search results. */
+  subtitle?: string;
   onNewThread: () => void;
   onRevealProject?: () => void;
   /** Override click (e.g. search hit → jump to message). */
@@ -671,16 +740,17 @@ function ThreadRow({
     <div
       data-thread-id={t.id}
       className={cn(
-        "group/row flex h-11 w-full min-w-0 max-w-full items-center overflow-hidden rounded-lg text-[13px] font-medium transition-colors",
+        "group/row flex w-full min-w-0 max-w-full items-center overflow-hidden rounded-lg text-[13px] font-medium transition-colors",
         selected
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+        subtitle ? "h-11" : "h-9",
         archived && "opacity-60",
       )}
     >
       {editing ? (
         <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
-          <ProviderIcon id={t.provider} size={16} title={providerName ?? t.provider} />
+          <ThreadAvatar title={t.title} hint={providerName ?? t.provider} />
           <RenameInput thread={t} onDone={() => setEditing(false)} className="h-6 min-w-0 flex-1" />
         </div>
       ) : (
@@ -690,17 +760,14 @@ function ThreadRow({
           onDoubleClick={() => setEditing(true)}
           className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <span className="relative shrink-0">
-            <ProviderIcon id={t.provider} size={16} title={providerName ?? t.provider} />
-            {running && (
-              <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-emerald-400 ring-2 ring-sidebar" />
-            )}
-          </span>
+          <ThreadAvatar title={t.title} running={running} hint={providerName ?? t.provider} />
           <span className="min-w-0 flex-1 overflow-hidden">
             <span className="block truncate text-sm font-medium leading-tight">{t.title}</span>
-            <span className="block truncate text-2xs font-normal text-muted-foreground leading-tight">
-              {projectName}
-            </span>
+            {subtitle && (
+              <span className="block truncate text-2xs font-normal text-muted-foreground leading-tight">
+                {subtitle}
+              </span>
+            )}
           </span>
           {t.worktree && (
             <GitBranch
@@ -836,7 +903,7 @@ function SearchResults({ query, onPick }: { query: string; onPick: () => void })
           <ThreadRow
             key={t.id}
             thread={t}
-            projectName={subtitle}
+            subtitle={subtitle}
             onSelect={() => {
               selectThread(t.id, hit?.seq);
               onPick();

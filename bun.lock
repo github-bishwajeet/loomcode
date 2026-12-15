@@ -12,7 +12,7 @@
     },
     "apps/desktop": {
       "name": "@rigcode/desktop",
-      "version": "0.6.27",
+      "version": "0.6.34",
       "devDependencies": {
         "@electron/packager": "^20.3.1",
         "@types/node": "^24",
@@ -22,7 +22,7 @@
     },
     "apps/server": {
       "name": "@rigcode/server",
-      "version": "0.6.27",
+      "version": "0.6.34",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "0.3.341",
         "@clerk/backend": "^3.39.0",
@@ -42,7 +42,7 @@
     },
     "apps/web": {
       "name": "@rigcode/web",
-      "version": "0.6.27",
+      "version": "0.6.34",
       "dependencies": {
         "@clerk/react": "^6.22.1",
         "@rigcode/contracts": "workspace:*",

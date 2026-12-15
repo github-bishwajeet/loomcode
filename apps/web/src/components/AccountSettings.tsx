@@ -15,7 +15,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "../lib/connection";
-import { clerkEnabled, clerkSsoReturnUrl } from "../lib/clerk";
+import { clerkEnabled, clerkSsoReturnUrl, clerkWebHostedSignInUrl } from "../lib/clerk";
+import {
+  clearStoredClerkHandoff,
+  getStoredClerkHandoff,
+  type ClerkHandoffUser,
+} from "../lib/clerk-handoff";
 import { desktop } from "../lib/desktop";
 
 type Busy =
@@ -148,6 +153,9 @@ function AccountSettingsLive() {
   const { signOut } = useClerk();
   const { getToken } = useAuth();
   const { signIn } = useSignIn();
+  const [handoffUser, setHandoffUser] = useState<ClerkHandoffUser | null>(
+    () => getStoredClerkHandoff()?.user ?? null,
+  );
   const [status, setStatus] = useState<AccountStatus | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [timedOut, setTimedOut] = useState(false);
@@ -164,8 +172,31 @@ function AccountSettingsLive() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
 
+  const authedUser = user
+    ? {
+        id: user.id,
+        email: user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null,
+        name: user.fullName ?? user.username ?? null,
+        imageUrl: user.imageUrl ?? null,
+        provider: user.externalAccounts[0]?.provider ?? null,
+        firstName: user.firstName ?? null,
+        lastName: user.lastName ?? null,
+      }
+    : handoffUser
+      ? {
+          id: handoffUser.id,
+          email: handoffUser.email,
+          name: handoffUser.name,
+          imageUrl: handoffUser.imageUrl,
+          provider: handoffUser.provider,
+          firstName: handoffUser.firstName,
+          lastName: handoffUser.lastName,
+        }
+      : null;
+  const hasAccount = Boolean(isSignedIn && user) || Boolean(handoffUser);
+
   const requireJwt = useCallback(async () => {
-    const token = await getToken({ skipCache: true });
+    const token = (await getToken({ skipCache: true })) || getStoredClerkHandoff()?.jwt || null;
     if (!token) throw new Error("Sign in again, then retry");
     return token;
   }, [getToken]);
@@ -210,22 +241,26 @@ function AccountSettingsLive() {
   }, [retryKey]);
 
   useEffect(() => {
-    if (!isLoaded || !isSignedIn || !user) return;
+    const stored = getStoredClerkHandoff()?.user ?? null;
+    if (stored) setHandoffUser(stored);
+  }, []);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    const identity = authedUser;
+    if (!identity) return;
     let cancelled = false;
     void (async () => {
       try {
-        const primary =
-          user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress;
-        const ext = user.externalAccounts[0];
         const linked = await request<AccountStatus>({
           type: "account.link",
-          userId: user.id,
-          email: primary ?? null,
-          name: user.fullName ?? user.username ?? null,
-          imageUrl: user.imageUrl ?? null,
-          provider: ext?.provider ?? null,
+          userId: identity.id,
+          email: identity.email,
+          name: identity.name,
+          imageUrl: identity.imageUrl,
+          provider: identity.provider,
         });
-        await getToken({ skipCache: true });
+        await getToken({ skipCache: true }).catch(() => null);
         if (cancelled) return;
         setStatus(linked);
         if (linked.restartRequired) {
@@ -242,15 +277,21 @@ function AccountSettingsLive() {
     return () => {
       cancelled = true;
     };
-  }, [isLoaded, isSignedIn, user, getToken, loadSessions]);
+  }, [isLoaded, authedUser?.id, getToken, loadSessions]);
 
   const oauth = async (strategy: "oauth_google" | "oauth_github") => {
-    if (!signIn) {
-      toast.error("Sign-in isn’t ready yet. Wait a moment and try again.");
-      return;
-    }
     setBusy(strategy === "oauth_google" ? "google" : "github");
     try {
+      if (!desktop) {
+        // Live keys: OAuth must start on accounts.jeetstack.com, not 127.0.0.1.
+        // Starting from localhost makes /v1/oauth_callback return authorization_invalid.
+        window.location.assign(clerkWebHostedSignInUrl());
+        return;
+      }
+      if (!signIn) {
+        toast.error("Sign-in isn’t ready yet. Wait a moment and try again.");
+        return;
+      }
       const returnTo = clerkSsoReturnUrl();
       const { error } = await signIn.sso({
         strategy,
@@ -258,7 +299,7 @@ function AccountSettingsLive() {
         redirectCallbackUrl: returnTo,
       });
       if (error) toast.error(error.message ?? "Sign-in failed");
-      else if (desktop) {
+      else {
         toast("Finish in your browser", {
           description: "Saved passwords and passkeys work in Safari or Chrome. Rig signs you in when you come back.",
         });
@@ -274,7 +315,9 @@ function AccountSettingsLive() {
     setBusy("out");
     try {
       await request({ type: "account.unlink" });
-      await signOut();
+      clearStoredClerkHandoff();
+      setHandoffUser(null);
+      await signOut().catch(() => null);
       await refresh();
       toast("Signed out of Rig account");
     } catch (err) {
@@ -367,7 +410,9 @@ function AccountSettingsLive() {
     try {
       const token = await requireJwt();
       await request({ type: "account.delete", clerkJwt: token });
-      await signOut();
+      clearStoredClerkHandoff();
+      setHandoffUser(null);
+      await signOut().catch(() => null);
       setDeleteOpen(false);
       await refresh();
       toast("Account deleted");
@@ -412,11 +457,11 @@ function AccountSettingsLive() {
     );
   }
 
-  if (isSignedIn && user) {
-    const email = user.primaryEmailAddress?.emailAddress ?? status?.account?.email;
+  if (hasAccount && authedUser) {
+    const email = authedUser.email ?? status?.account?.email;
     const name =
       [firstName, lastName].filter(Boolean).join(" ").trim() ||
-      user.fullName ||
+      authedUser.name ||
       email ||
       "Signed in";
     const profileDirty =
@@ -426,8 +471,8 @@ function AccountSettingsLive() {
       <>
         <div className="flex items-start justify-between gap-6 px-4 py-3">
           <div className="flex min-w-0 items-start gap-3">
-            {user.imageUrl ? (
-              <img src={user.imageUrl} alt="" className="size-8 shrink-0 rounded-full" />
+            {authedUser.imageUrl ? (
+              <img src={authedUser.imageUrl} alt="" className="size-8 shrink-0 rounded-full" />
             ) : (
               <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
                 <UserRound className="size-4 text-muted-foreground" />
@@ -662,7 +707,7 @@ function AccountSettingsLive() {
         hint={
           desktop
             ? "Google or GitHub opens in your browser so saved passwords and passkeys work. Rig signs you in when you return."
-            : "Same Google or GitHub on desktop and phone. Chat stays on this Mac. The phone is a remote console."
+            : "Opens Clerk’s sign-in page (Google, GitHub, passkeys). You’ll come back here after. Chat stays on this Mac."
         }
       >
         <div className="flex flex-wrap justify-end gap-2">

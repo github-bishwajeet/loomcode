@@ -5,7 +5,6 @@ import type { EventBody, ImageUpload, SyncSource } from "@rigcode/contracts";
 import { saveImages } from "../files.js";
 import { contentText, existsDir, existsFile, home, listDirs, listFiles } from "./util.js";
 
-const MAX_EVENTS = 200;
 const MAX_TEXT = 40_000;
 
 type ChatTurn = { role: "user" | "assistant"; text: string; images?: ImageUpload[] };
@@ -83,7 +82,7 @@ function textBlocks(content: unknown): string {
   return parts.join("\n");
 }
 
-/** Collapse consecutive same-role chunks and cap length. */
+/** Collapse consecutive same-role chunks. Keeps the whole conversation. */
 function toEvents(turns: ChatTurn[]): EventBody[] {
   const merged: ChatTurn[] = [];
   for (const turn of turns) {
@@ -104,17 +103,8 @@ function toEvents(turns: ChatTurn[]): EventBody[] {
       });
     }
   }
-  const sliced =
-    merged.length > MAX_EVENTS ? merged.slice(merged.length - MAX_EVENTS) : merged;
   const events: EventBody[] = [];
-  if (merged.length > MAX_EVENTS) {
-    events.push({
-      type: "notice",
-      level: "info",
-      text: `Showing the last ${MAX_EVENTS} messages from the imported chat (${merged.length} total).`,
-    });
-  }
-  for (const t of sliced) {
+  for (const t of merged) {
     let images = undefined as ReturnType<typeof saveImages>["refs"] | undefined;
     if (t.images?.length) {
       try {
