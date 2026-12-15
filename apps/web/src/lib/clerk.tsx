@@ -18,10 +18,15 @@ export const CLERK_WEB_SSO_CALLBACK = "https://jeetstack.com/rig/clerk-return/";
 /** Hosted Account Portal (production). Never start Google/GitHub from 127.0.0.1 — that yields authorization_invalid. */
 export const CLERK_ACCOUNT_SIGN_IN_URL = "https://accounts.jeetstack.com/sign-in";
 
-/** Open production sign-in in this browser tab, then return via clerk-return → local Rig. */
-export function clerkWebHostedSignInUrl() {
+/**
+ * Open production Account Portal sign-in (Google/GitHub/passkeys).
+ * Desktop sets `to=app` so the bounce returns through `rigcode://` into the packaged app.
+ */
+export function clerkWebHostedSignInUrl(opts?: { toApp?: boolean }) {
+  const returnTo = new URL(CLERK_WEB_SSO_CALLBACK);
+  if (opts?.toApp) returnTo.searchParams.set("to", "app");
   const u = new URL(CLERK_ACCOUNT_SIGN_IN_URL);
-  u.searchParams.set("redirect_url", CLERK_WEB_SSO_CALLBACK);
+  u.searchParams.set("redirect_url", returnTo.toString());
   return u.toString();
 }
 

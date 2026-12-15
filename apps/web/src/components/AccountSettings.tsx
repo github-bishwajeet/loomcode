@@ -1,4 +1,4 @@
-import { useAuth, useClerk, useSignIn, useUser } from "@clerk/react";
+import { useAuth, useClerk, useUser } from "@clerk/react";
 import type { AccountDevice, AccountSessionsResult, AccountStatus } from "@rigcode/contracts";
 import { KeyRound, LogOut, MonitorSmartphone, Trash2, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -15,7 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "../lib/connection";
-import { clerkEnabled, clerkSsoReturnUrl, clerkWebHostedSignInUrl } from "../lib/clerk";
+import { clerkEnabled, clerkWebHostedSignInUrl } from "../lib/clerk";
 import {
   clearStoredClerkHandoff,
   getStoredClerkHandoff,
@@ -152,7 +152,6 @@ function AccountSettingsLive() {
   const { isLoaded, isSignedIn, user } = useUser();
   const { signOut } = useClerk();
   const { getToken } = useAuth();
-  const { signIn } = useSignIn();
   const [handoffUser, setHandoffUser] = useState<ClerkHandoffUser | null>(
     () => getStoredClerkHandoff()?.user ?? null,
   );
@@ -279,27 +278,14 @@ function AccountSettingsLive() {
     };
   }, [isLoaded, authedUser?.id, getToken, loadSessions]);
 
-  const oauth = async (strategy: "oauth_google" | "oauth_github") => {
-    setBusy(strategy === "oauth_google" ? "google" : "github");
+  const oauth = async (_strategy: "oauth_google" | "oauth_github") => {
+    setBusy(_strategy === "oauth_google" ? "google" : "github");
     try {
-      if (!desktop) {
-        // Live keys: OAuth must start on accounts.jeetstack.com, not 127.0.0.1.
-        // Starting from localhost makes /v1/oauth_callback return authorization_invalid.
-        window.location.assign(clerkWebHostedSignInUrl());
-        return;
-      }
-      if (!signIn) {
-        toast.error("Sign-in isn’t ready yet. Wait a moment and try again.");
-        return;
-      }
-      const returnTo = clerkSsoReturnUrl();
-      const { error } = await signIn.sso({
-        strategy,
-        redirectUrl: returnTo,
-        redirectCallbackUrl: returnTo,
-      });
-      if (error) toast.error(error.message ?? "Sign-in failed");
-      else {
+      // Live Clerk: never start OAuth from the Electron/native client or 127.0.0.1 —
+      // that yields authorization_invalid on /v1/oauth_callback. Use Account Portal;
+      // desktop returns via rigcode:// after jeetstack mints a handoff.
+      window.location.assign(clerkWebHostedSignInUrl({ toApp: Boolean(desktop) }));
+      if (desktop) {
         toast("Finish in your browser", {
           description: "Saved passwords and passkeys work in Safari or Chrome. Rig signs you in when you come back.",
         });
