@@ -183,6 +183,8 @@ const updater = new Updater(
 );
 let server: ChildProcess | null = null;
 let quitting = false;
+/** Avoid stacking crash dialogs (and a second one while Restart is booting). */
+let crashDialogOpen = false;
 const recentLogs: string[] = [];
 
 function log(line: string) {
@@ -191,6 +193,21 @@ function log(line: string) {
   try {
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
   } catch {}
+}
+
+/**
+ * Native macOS alert detail can grow taller than the screen when it includes stack traces,
+ * leaving Restart/Quit below the fold with no scroll. Keep it short; full lines stay in the log file.
+ */
+function shortCrashDetail(lines: string[]) {
+  const clipped = lines.slice(-5).map((l) => {
+    const one = l.replace(/\s+/g, " ").trim();
+    return one.length > 96 ? `${one.slice(0, 93)}…` : one;
+  });
+  const body = clipped.filter(Boolean).join("\n");
+  const hint = "Full log: Settings → Reveal data folder → logs.";
+  if (!body) return hint;
+  return `${body.length > 320 ? `${body.slice(0, 317)}…` : body}\n\n${hint}`;
 }
 
 // The app icon's stamped R, small enough to inline.
@@ -289,16 +306,32 @@ function startServer(env: NodeJS.ProcessEnv): Promise<number> {
 }
 
 async function onServerCrash(env: NodeJS.ProcessEnv) {
-  const { response } = await dialog.showMessageBox({
-    type: "error",
-    title: "Rig Beta",
-    message: "Rig's background server stopped unexpectedly.",
-    detail: recentLogs.slice(-10).join("\n"),
-    buttons: ["Restart", "Quit"],
-    defaultId: 0,
-  });
-  if (response !== 0) return app.quit();
-  await boot(env);
+  if (quitting || crashDialogOpen) return;
+  crashDialogOpen = true;
+  try {
+    const opts: Electron.MessageBoxOptions = {
+      type: "error",
+      title: "Rig Beta",
+      message: "Rig's background server stopped unexpectedly.",
+      detail: shortCrashDetail(recentLogs),
+      buttons: ["Restart", "Quit"],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    };
+    // Prefer a window-attached sheet when possible; never dump unbounded log text (see shortCrashDetail).
+    const { response } = win
+      ? await dialog.showMessageBox(win, opts)
+      : await dialog.showMessageBox(opts);
+    if (response !== 0) {
+      quitting = true;
+      app.quit();
+      return;
+    }
+    await boot(env);
+  } finally {
+    crashDialogOpen = false;
+  }
 }
 
 let serverUrl: string | null = null;
@@ -312,7 +345,11 @@ async function boot(env: NodeJS.ProcessEnv) {
       if (!server || !serverUrl) serverUrl = `http://127.0.0.1:${await startServer(env)}`;
       await win?.loadURL(serverUrl);
     } catch (err) {
-      dialog.showErrorBox("Rig couldn't start", (err as Error).message);
+      dialog.showErrorBox(
+        "Rig couldn't start",
+        shortCrashDetail([(err as Error).message ?? "Unknown error"]),
+      );
+      quitting = true;
       app.quit();
       return;
     }
@@ -461,7 +498,10 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle("rig:update-state", () => ({ enabled: updater.enabled, state: updater.state }));
   ipcMain.handle("rig:update-check", () => updater.check());
   ipcMain.handle("rig:update-install", () => {
+    // Mark quitting first so killing the server in before-quit doesn't open the crash dialog
+    // (which can cover Restart/Quit if log detail is huge).
     if (!updater.installOnExit(true)) return false;
+    quitting = true;
     app.quit();
     return true;
   });
