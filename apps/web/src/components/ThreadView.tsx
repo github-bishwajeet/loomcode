@@ -357,8 +357,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
           <div
             ref={content}
             className={cn(
-              "mx-auto max-w-[46rem] space-y-4 px-5 py-6 text-sm",
-              events.length === 0 && !running && "my-auto w-full",
+              "mx-auto w-full min-w-0 max-w-[46rem] space-y-4 px-5 py-6 text-sm",
+              events.length === 0 && !running && "my-auto",
             )}
           >
             {events.length === 0 && !running && (
@@ -824,10 +824,10 @@ const EventItem = memo(function EventItem(props: {
     case "user.message": {
       const right = userSide === "right";
       return (
-        <div className={cn("flex", right ? "justify-end" : "justify-start")}>
+        <div className={cn("flex min-w-0", right ? "justify-end" : "justify-start")}>
           <div
             className={cn(
-              "flex max-w-[85%] flex-col gap-1.5",
+              "flex min-w-0 max-w-[85%] flex-col gap-1.5",
               right ? "items-end" : "items-start",
             )}
           >
@@ -842,7 +842,7 @@ const EventItem = memo(function EventItem(props: {
               />
             ) : null}
             {e.text && (
-              <div className="rounded-[18px] bg-secondary px-3.5 py-2 leading-relaxed whitespace-pre-wrap text-secondary-foreground">
+              <div className="min-w-0 max-w-full overflow-hidden rounded-[18px] bg-secondary px-3.5 py-2 leading-relaxed break-words whitespace-pre-wrap text-secondary-foreground [overflow-wrap:anywhere]">
                 <UserText text={e.text} cwd={cwd} />
               </div>
             )}

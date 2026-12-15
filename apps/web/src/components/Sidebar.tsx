@@ -177,13 +177,9 @@ export function SidebarFrame() {
           )}
           aria-hidden={open}
         >
-          {/* No mac-inset here: the collapsed rail is narrow; lights sit over the left, icon on the right. */}
-          <div
-            className={cn(
-              "titlebar flex h-[52px] w-full items-center",
-              desktop?.platform === "darwin" ? "justify-end pr-2.5" : "justify-center",
-            )}
-          >
+          {/* Drag strip under the traffic lights; mark + actions share the centered column. */}
+          <div className="titlebar h-[52px] w-full shrink-0" />
+          <div className="flex size-7 items-center justify-center" aria-hidden>
             <img src="/icon.svg" alt="" className="size-5 opacity-80" />
           </div>
           <IconButton
