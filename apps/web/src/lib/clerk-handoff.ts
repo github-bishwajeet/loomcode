@@ -1,6 +1,7 @@
 /** Short-lived Clerk session handed off from jeetstack.com after Google/GitHub. */
 
 const STORAGE_KEY = "rig.clerk.handoff.v1";
+export const CLERK_HANDOFF_EVENT = "rig:clerk-handoff";
 
 export type ClerkHandoffUser = {
   id: string;
@@ -30,6 +31,11 @@ function parsePayload(raw: string): ClerkHandoff | null {
   }
 }
 
+function persistHandoff(handoff: ClerkHandoff) {
+  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(handoff));
+  window.dispatchEvent(new CustomEvent(CLERK_HANDOFF_EVENT, { detail: handoff }));
+}
+
 export function readClerkHandoffFromHash(): ClerkHandoff | null {
   if (typeof window === "undefined") return null;
   const hash = window.location.hash.replace(/^#/, "");
@@ -38,8 +44,12 @@ export function readClerkHandoffFromHash(): ClerkHandoff | null {
   if (!raw) return null;
   const handoff = parsePayload(raw);
   if (!handoff) return null;
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(handoff));
-  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  persistHandoff(handoff);
+  // Drop handoff marker from the URL without losing other query params.
+  const url = new URL(window.location.href);
+  url.searchParams.delete("clerk_handoff");
+  url.hash = "";
+  window.history.replaceState(null, "", `${url.pathname}${url.search}`);
   return handoff;
 }
 
@@ -66,8 +76,27 @@ export function getStoredClerkHandoff(): ClerkHandoff | null {
 export function clearStoredClerkHandoff() {
   if (typeof window === "undefined") return;
   sessionStorage.removeItem(STORAGE_KEY);
+  window.dispatchEvent(new CustomEvent(CLERK_HANDOFF_EVENT, { detail: null }));
 }
 
 export function clerkHandoffJwt(): string | null {
   return getStoredClerkHandoff()?.jwt ?? null;
+}
+
+/** Keep Account UI in sync when a deep link lands without a full remount. */
+export function subscribeClerkHandoff(onChange: (handoff: ClerkHandoff | null) => void) {
+  if (typeof window === "undefined") return () => {};
+  const sync = () => onChange(getStoredClerkHandoff());
+  const onEvent = (e: Event) => {
+    const detail = (e as CustomEvent<ClerkHandoff | null>).detail;
+    onChange(detail ?? getStoredClerkHandoff());
+  };
+  window.addEventListener("hashchange", sync);
+  window.addEventListener(CLERK_HANDOFF_EVENT, onEvent as EventListener);
+  // In case the hash arrived with this navigation.
+  sync();
+  return () => {
+    window.removeEventListener("hashchange", sync);
+    window.removeEventListener(CLERK_HANDOFF_EVENT, onEvent as EventListener);
+  };
 }

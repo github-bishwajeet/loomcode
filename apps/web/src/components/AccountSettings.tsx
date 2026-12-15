@@ -19,6 +19,7 @@ import { clerkEnabled, clerkWebHostedSignInUrl } from "../lib/clerk";
 import {
   clearStoredClerkHandoff,
   getStoredClerkHandoff,
+  subscribeClerkHandoff,
   type ClerkHandoffUser,
 } from "../lib/clerk-handoff";
 import { desktop } from "../lib/desktop";
@@ -240,8 +241,9 @@ function AccountSettingsLive() {
   }, [retryKey]);
 
   useEffect(() => {
-    const stored = getStoredClerkHandoff()?.user ?? null;
-    if (stored) setHandoffUser(stored);
+    return subscribeClerkHandoff((handoff) => {
+      setHandoffUser(handoff?.user ?? null);
+    });
   }, []);
 
   useEffect(() => {

@@ -91,6 +91,18 @@ function clerkAllowedRedirectOrigins(): string[] {
   return origins;
 }
 
+function ClerkHandoffListener({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    readClerkHandoffFromHash();
+    const onHash = () => {
+      readClerkHandoffFromHash();
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return children;
+}
+
 export function RigClerkProvider({ children }: { children: ReactNode }) {
   if (!clerkEnabled()) return children;
   // Capture hash handoff as early as possible (before React children mount).
@@ -105,7 +117,9 @@ export function RigClerkProvider({ children }: { children: ReactNode }) {
       allowedRedirectOrigins={clerkAllowedRedirectOrigins()}
       allowedRedirectProtocols={["http", "https", "rigcode"]}
     >
-      <ClerkAuthGates>{children}</ClerkAuthGates>
+      <ClerkHandoffListener>
+        <ClerkAuthGates>{children}</ClerkAuthGates>
+      </ClerkHandoffListener>
     </ClerkProvider>
   );
 }

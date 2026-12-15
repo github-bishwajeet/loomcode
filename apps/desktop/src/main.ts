@@ -111,7 +111,10 @@ function httpUrlForClerkDeepLink(url: string) {
   const incoming = new URL(url);
   const base = new URL(serverUrl ?? (isDev ? DEV_URL : "http://127.0.0.1:4580"));
   base.pathname = "/";
+  // Keep Clerk query params, and bust the URL so Chromium always does a full load.
+  // Hash-only changes on an already-open `/` do not remount React, so Account stays signed out.
   base.search = incoming.search;
+  base.searchParams.set("clerk_handoff", String(Date.now()));
   base.hash = incoming.hash;
   return base.toString();
 }
@@ -124,10 +127,11 @@ function applyClerkDeepLink(url: string) {
     pendingClerkDeepLink = url;
     return;
   }
-  void win.loadURL(target);
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  void win.loadURL(target).then(() => {
+    if (win?.isMinimized()) win.restore();
+    win?.show();
+    win?.focus();
+  });
 }
 const dataDir = process.env.RIG_DATA_DIR ?? defaultDataDir();
 const logFile = join(dataDir, "logs", "desktop.log");
