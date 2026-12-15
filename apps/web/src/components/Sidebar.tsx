@@ -68,12 +68,14 @@ import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
 import { confirmAction } from "./confirm";
 import { IconButton } from "./IconButton";
+import { ProviderIcon } from "./ProviderIcon";
 import { ProjectRenameInput, RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
 import { BetaBadge } from "./BetaBadge";
 import { Wordmark } from "./Wordmark";
 
-const SIDEBAR_COLLAPSED = 48;
+/** Wide enough on macOS that the border toggle clears the traffic lights. */
+const SIDEBAR_COLLAPSED = desktop?.platform === "darwin" ? 80 : 48;
 
 /** Keep enough room for the main pane; otherwise honor the preferred pixel width. */
 function fitSidebarWidth(
@@ -169,13 +171,19 @@ export function SidebarFrame() {
 
         <div
           className={cn(
-            "flex h-full w-12 shrink-0 flex-col items-center gap-1 bg-sidebar py-2",
-            open ? "pointer-events-none absolute inset-y-0 left-0 opacity-0" : "opacity-100",
+            "flex h-full shrink-0 flex-col items-center gap-1 bg-sidebar py-2",
+            open ? "pointer-events-none absolute inset-y-0 left-0 w-12 opacity-0" : "w-full opacity-100",
             !resizing && "transition-opacity duration-200 ease-out",
           )}
           aria-hidden={open}
         >
-          <div className="titlebar titlebar-mac-inset flex h-[52px] w-full items-center justify-center">
+          {/* No mac-inset here: the collapsed rail is narrow; lights sit over the left, icon on the right. */}
+          <div
+            className={cn(
+              "titlebar flex h-[52px] w-full items-center",
+              desktop?.platform === "darwin" ? "justify-end pr-2.5" : "justify-center",
+            )}
+          >
             <img src="/icon.svg" alt="" className="size-5 opacity-80" />
           </div>
           <IconButton
@@ -215,33 +223,34 @@ export function SidebarFrame() {
               e.preventDefault();
               applyPreferred(preferredRef.current + (e.key === "ArrowRight" ? 16 : -16), true);
             }}
-            className="group/resize absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none"
+            // Start below the titlebar so this strip doesn't eat sidebar-toggle clicks.
+            className="group/resize absolute top-[52px] bottom-0 -right-1 z-20 w-2 cursor-col-resize touch-none"
           >
             <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover/resize:bg-blue-500/50 group-focus-visible/resize:bg-blue-500/60 group-active/resize:bg-blue-500/70" />
           </div>
         )}
       </div>
 
-      {/* On the sidebar border. When collapsed on macOS desktop, sit below the traffic lights. */}
+      {/* On the sidebar border, vertically centered in the 52px titlebar. Real 32px hit box
+          (not a ::before) so Electron's titlebar drag region can't steal half the click. */}
       <button
         type="button"
         aria-label={open ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
         title={open ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          // sidebar-toggle: Electron no-drag — this sits over the titlebar drag region.
-          "sidebar-toggle absolute right-0 z-30 flex size-6 translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
-          // Bigger hit target than the 24px face so the whole pill is easy to click.
-          "before:absolute before:-inset-2 before:content-['']",
-          // Collapsed rail is only 48px — the native traffic lights cover that strip at y≈14.
-          !open && desktop?.platform === "darwin" ? "top-[52px]" : "top-[14px]",
+          "sidebar-toggle absolute top-[14px] right-0 z-50 flex size-8 translate-x-1/2 items-center justify-center",
+          "outline-none hover:[&>span]:bg-sidebar-accent hover:[&>span]:text-foreground",
+          "focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-ring/50",
         )}
       >
-        {open ? (
-          <ChevronLeft className="pointer-events-none size-3.5" strokeWidth={1.75} />
-        ) : (
-          <ChevronRight className="pointer-events-none size-3.5" strokeWidth={1.75} />
-        )}
+        <span className="pointer-events-none flex size-6 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-muted-foreground transition-colors">
+          {open ? (
+            <ChevronLeft className="size-3.5" strokeWidth={1.75} />
+          ) : (
+            <ChevronRight className="size-3.5" strokeWidth={1.75} />
+          )}
+        </span>
       </button>
     </div>
   );
@@ -633,72 +642,6 @@ function ProjectHeader({
   );
 }
 
-/** Two letters from the title, for the sidebar avatar. */
-function threadInitials(title: string) {
-  const words = title
-    .trim()
-    .split(/[\s/_-]+/)
-    .filter(Boolean);
-  const a = words[0]?.[0];
-  const b = words[1]?.[0];
-  if (a && b) return (a + b).toUpperCase();
-  return (words[0] ?? "?").slice(0, 2).toUpperCase();
-}
-
-/** Bright letter on a barely-there tint; glow comes from text-shadow on the avatar. */
-const AVATAR_TONES = [
-  "bg-violet-400/10 text-violet-200",
-  "bg-sky-400/10 text-sky-200",
-  "bg-emerald-400/10 text-emerald-200",
-  "bg-amber-400/10 text-amber-100",
-  "bg-rose-400/10 text-rose-200",
-  "bg-cyan-400/10 text-cyan-200",
-  "bg-fuchsia-400/10 text-fuchsia-200",
-  "bg-orange-400/10 text-orange-100",
-  "bg-indigo-400/10 text-indigo-200",
-  "bg-lime-400/10 text-lime-100",
-  "bg-teal-400/10 text-teal-200",
-  "bg-pink-400/10 text-pink-200",
-] as const;
-
-function avatarTone(seed: string) {
-  // FNV-1a so short ids don't clump on the same few slots.
-  let n = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    n ^= seed.charCodeAt(i);
-    n = Math.imul(n, 16777619);
-  }
-  return AVATAR_TONES[Math.abs(n) % AVATAR_TONES.length] ?? AVATAR_TONES[0];
-}
-
-function ThreadAvatar({
-  id,
-  title,
-  running,
-  hint,
-}: {
-  id: string;
-  title: string;
-  running?: boolean;
-  hint?: string;
-}) {
-  return (
-    <span
-      title={hint}
-      className={cn(
-        "relative flex size-5 shrink-0 items-center justify-center rounded-md text-[9px] font-semibold tracking-wide",
-        "[text-shadow:0_0_6px_currentColor,0_0_14px_currentColor]",
-        avatarTone(id),
-      )}
-    >
-      {threadInitials(title)}
-      {running && (
-        <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-emerald-400 ring-2 ring-sidebar" />
-      )}
-    </span>
-  );
-}
-
 function ThreadRow({
   thread: t,
   project,
@@ -761,7 +704,7 @@ function ThreadRow({
     >
       {editing ? (
         <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
-          <ThreadAvatar id={t.id} title={t.title} hint={providerName ?? t.provider} />
+          <ProviderIcon id={t.provider} size={16} title={providerName ?? t.provider} />
           <RenameInput thread={t} onDone={() => setEditing(false)} className="h-6 min-w-0 flex-1" />
         </div>
       ) : (
@@ -771,12 +714,12 @@ function ThreadRow({
           onDoubleClick={() => setEditing(true)}
           className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <ThreadAvatar
-            id={t.id}
-            title={t.title}
-            running={running}
-            hint={providerName ?? t.provider}
-          />
+          <span className="relative shrink-0">
+            <ProviderIcon id={t.provider} size={16} title={providerName ?? t.provider} />
+            {running && (
+              <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-emerald-400 ring-2 ring-sidebar" />
+            )}
+          </span>
           <span className="min-w-0 flex-1 overflow-hidden">
             <span className="block truncate text-sm font-medium leading-tight">{t.title}</span>
             {subtitle && (
