@@ -110,7 +110,9 @@ export function RigClerkProvider({ children }: { children: ReactNode }) {
   return (
     <ClerkProvider
       publishableKey={CLERK_PUBLISHABLE_KEY}
-      afterSignOutUrl="/"
+      // Desktop: don't navigate away on sign-out — a remount can leave Account on the Clerk Retry
+      // screen. Web still returns home after a hosted session ends.
+      afterSignOutUrl={desktop ? undefined : "/"}
       signInFallbackRedirectUrl="/"
       signUpFallbackRedirectUrl="/"
       standardBrowser={!desktop}

@@ -158,6 +158,8 @@ function AccountSettingsLive() {
   );
   const [status, setStatus] = useState<AccountStatus | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
+  /** Once Clerk has loaded, don't treat a later unload (sign-out) as a network failure. */
+  const [clerkReady, setClerkReady] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [sessions, setSessions] = useState<AccountDevice[]>([]);
@@ -235,10 +237,16 @@ function AccountSettingsLive() {
   }, [refresh]);
 
   useEffect(() => {
+    if (isLoaded) setClerkReady(true);
+  }, [isLoaded]);
+
+  // Only for the first Clerk load. Sign-out briefly sets isLoaded=false; that must not show Retry.
+  useEffect(() => {
+    if (clerkReady) return;
     setTimedOut(false);
     const t = window.setTimeout(() => setTimedOut(true), 10_000);
     return () => window.clearTimeout(t);
-  }, [retryKey]);
+  }, [retryKey, clerkReady]);
 
   useEffect(() => {
     return subscribeClerkHandoff((handoff) => {
@@ -305,6 +313,8 @@ function AccountSettingsLive() {
       await request({ type: "account.unlink" });
       clearStoredClerkHandoff();
       setHandoffUser(null);
+      setSessions([]);
+      // Stay in the app — ClerkProvider omits afterSignOutUrl on desktop so this doesn't remount.
       await signOut().catch(() => null);
       await refresh();
       toast("Signed out of Rig account");
@@ -400,6 +410,7 @@ function AccountSettingsLive() {
       await request({ type: "account.delete", clerkJwt: token });
       clearStoredClerkHandoff();
       setHandoffUser(null);
+      setSessions([]);
       await signOut().catch(() => null);
       setDeleteOpen(false);
       await refresh();
@@ -411,7 +422,9 @@ function AccountSettingsLive() {
     }
   };
 
-  if (!isLoaded) {
+  // Initial Clerk bootstrap only. After a successful load, keep showing Account (signed-in or
+  // sign-in buttons) even if Clerk unloads during sign-out.
+  if (!isLoaded && !clerkReady) {
     if (timedOut) {
       return (
         <>
