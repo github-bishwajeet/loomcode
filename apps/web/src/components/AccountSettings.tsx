@@ -499,7 +499,7 @@ function AccountSettingsLive() {
           </Button>
         </div>
 
-        <div className="space-y-3 border-t px-4 py-3">
+        <div className="space-y-3 px-4 py-3">
           <div className="text-[13px] font-medium">Profile</div>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="space-y-1">
@@ -533,7 +533,7 @@ function AccountSettingsLive() {
           </div>
         </div>
 
-        <div className="space-y-3 border-t px-4 py-3">
+        <div className="space-y-3 px-4 py-3">
           <div className="flex items-center gap-2 text-[13px] font-medium">
             <KeyRound className="size-3.5 text-muted-foreground" />
             {passwordEnabled ? "Change password" : "Add password"}
@@ -576,7 +576,7 @@ function AccountSettingsLive() {
           </div>
         </div>
 
-        <div className="space-y-3 border-t px-4 py-3">
+        <div className="space-y-3 px-4 py-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-[13px] font-medium">
               <MonitorSmartphone className="size-3.5 text-muted-foreground" />
@@ -641,7 +641,7 @@ function AccountSettingsLive() {
           )}
         </div>
 
-        <div className="space-y-3 border-t px-4 py-3">
+        <div className="space-y-3 px-4 py-3">
           <div className="flex items-center gap-2 text-[13px] font-medium text-destructive">
             <Trash2 className="size-3.5" />
             Delete account
