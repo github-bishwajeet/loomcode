@@ -645,20 +645,20 @@ function threadInitials(title: string) {
   return (words[0] ?? "?").slice(0, 2).toUpperCase();
 }
 
-/** Bright letter on a soft tint of the same hue (transparent wash, not a solid chip). */
+/** Bright letter on a barely-there tint; glow comes from text-shadow on the avatar. */
 const AVATAR_TONES = [
-  "bg-violet-400/15 text-violet-300",
-  "bg-sky-400/15 text-sky-300",
-  "bg-emerald-400/15 text-emerald-300",
-  "bg-amber-400/15 text-amber-300",
-  "bg-rose-400/15 text-rose-300",
-  "bg-cyan-400/15 text-cyan-300",
-  "bg-fuchsia-400/15 text-fuchsia-300",
-  "bg-orange-400/15 text-orange-300",
-  "bg-indigo-400/15 text-indigo-300",
-  "bg-lime-400/15 text-lime-300",
-  "bg-teal-400/15 text-teal-300",
-  "bg-pink-400/15 text-pink-300",
+  "bg-violet-400/10 text-violet-200",
+  "bg-sky-400/10 text-sky-200",
+  "bg-emerald-400/10 text-emerald-200",
+  "bg-amber-400/10 text-amber-100",
+  "bg-rose-400/10 text-rose-200",
+  "bg-cyan-400/10 text-cyan-200",
+  "bg-fuchsia-400/10 text-fuchsia-200",
+  "bg-orange-400/10 text-orange-100",
+  "bg-indigo-400/10 text-indigo-200",
+  "bg-lime-400/10 text-lime-100",
+  "bg-teal-400/10 text-teal-200",
+  "bg-pink-400/10 text-pink-200",
 ] as const;
 
 function avatarTone(seed: string) {
@@ -687,6 +687,7 @@ function ThreadAvatar({
       title={hint}
       className={cn(
         "relative flex size-5 shrink-0 items-center justify-center rounded-md text-[9px] font-semibold tracking-wide",
+        "[text-shadow:0_0_6px_currentColor,0_0_14px_currentColor]",
         avatarTone(id),
       )}
     >
