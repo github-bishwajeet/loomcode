@@ -8,8 +8,9 @@ import { BetaBadge } from "./BetaBadge";
 import { Wordmark } from "./Wordmark";
 
 const SEEN = "rig.introSeen";
+const SEEN_VERSION = "rig.introVersion";
 
-/** intro: the one-time welcome. install: loops while Claude downloads. outro: fades out after it. */
+/** intro: welcome / post-update. install: loops while Claude downloads. outro: fades out after it. */
 type Mode = "intro" | "install" | "outro";
 
 /** Asks the server to look for Claude again, retrying while it's still connecting. */
@@ -24,19 +25,35 @@ async function refreshProviders() {
   }
 }
 
+/** True on first launch, after an update, or when the URL has #intro. */
+function shouldPlayIntro() {
+  if (location.hash === "#intro") return true;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+  try {
+    return localStorage.getItem(SEEN_VERSION) !== __RIG_VERSION__;
+  } catch {
+    return true;
+  }
+}
+
+function markIntroSeen() {
+  try {
+    localStorage.setItem(SEEN, "1");
+    localStorage.setItem(SEEN_VERSION, __RIG_VERSION__);
+  } catch {
+    // Storage can be blocked; the animation still plays this session.
+  }
+}
+
 /**
- * Plays once, the first time Rig opens: light runs around the window edge while the Rig mark
- * fades in, then it all fades away. Click or press a key to skip. Skipped with reduced motion.
- * When the desktop app is still downloading Claude (first launch, see apps/desktop/src/runtime.ts),
- * the light keeps circling with the progress below the mark until it's done.
- * Add #intro to the URL to see it again.
+ * Plays on first launch and again after each update: light runs around the window edge while the
+ * Rig mark fades in, then it all fades away. Click or press a key to skip. Skipped with reduced
+ * motion. When the desktop app is still downloading Claude (first launch, see
+ * apps/desktop/src/runtime.ts), the light keeps circling with the progress below the mark until
+ * it's done. Add #intro to the URL to see it again.
  */
 export function Intro() {
-  const [firstTime] = useState(() => {
-    if (location.hash === "#intro") return true;
-    if (localStorage.getItem(SEEN)) return false;
-    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  });
+  const [playIntro] = useState(shouldPlayIntro);
   // undefined until the desktop app answers, so the intro doesn't start and then switch.
   const [runtime, setRuntime] = useState<RuntimeState | null | undefined>(
     desktop?.runtime ? undefined : null,
@@ -46,7 +63,7 @@ export function Intro() {
   const wasInstalling = useRef(false);
 
   useEffect(() => {
-    localStorage.setItem(SEEN, "1");
+    markIntroSeen();
     const api = desktop?.runtime;
     if (!api) return;
     void api.state().then(setRuntime);
@@ -69,8 +86,8 @@ export function Intro() {
       else setMode("outro");
       return;
     }
-    setMode((m) => m ?? (firstTime ? "intro" : null));
-  }, [runtime, installing, hidden, firstTime]);
+    setMode((m) => m ?? (playIntro ? "intro" : null));
+  }, [runtime, installing, hidden, playIntro]);
 
   // The welcome and the fade out end by themselves.
   useEffect(() => {

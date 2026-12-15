@@ -28,7 +28,14 @@ function rigServerLocator(): Plugin {
   };
 }
 
+const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8")) as {
+  version: string;
+};
+
 export default defineConfig({
+  define: {
+    __RIG_VERSION__: JSON.stringify(pkg.version),
+  },
   plugins: [react(), tailwindcss(), rigServerLocator()],
   resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   server: { host: "127.0.0.1", port: 5173 },

@@ -645,29 +645,39 @@ function threadInitials(title: string) {
   return (words[0] ?? "?").slice(0, 2).toUpperCase();
 }
 
+/** Saturated chips so nearby threads read as different colors, not the same muted wash. */
 const AVATAR_TONES = [
-  "bg-violet-500/20 text-violet-200",
-  "bg-sky-500/20 text-sky-200",
-  "bg-emerald-500/20 text-emerald-200",
-  "bg-amber-500/20 text-amber-200",
-  "bg-rose-500/20 text-rose-200",
-  "bg-cyan-500/20 text-cyan-200",
-  "bg-fuchsia-500/20 text-fuchsia-200",
-  "bg-orange-500/20 text-orange-200",
+  "bg-violet-500 text-white",
+  "bg-sky-500 text-white",
+  "bg-emerald-600 text-white",
+  "bg-amber-500 text-amber-950",
+  "bg-rose-500 text-white",
+  "bg-cyan-600 text-white",
+  "bg-fuchsia-500 text-white",
+  "bg-orange-500 text-orange-950",
+  "bg-indigo-500 text-white",
+  "bg-lime-500 text-lime-950",
+  "bg-teal-600 text-white",
+  "bg-pink-500 text-white",
 ] as const;
 
 function avatarTone(seed: string) {
-  let n = 0;
-  for (let i = 0; i < seed.length; i++)
-    n = (n + seed.charCodeAt(i) * (i + 1)) % AVATAR_TONES.length;
-  return AVATAR_TONES[n] ?? AVATAR_TONES[0];
+  // FNV-1a so short ids don't clump on the same few slots.
+  let n = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    n ^= seed.charCodeAt(i);
+    n = Math.imul(n, 16777619);
+  }
+  return AVATAR_TONES[Math.abs(n) % AVATAR_TONES.length] ?? AVATAR_TONES[0];
 }
 
 function ThreadAvatar({
+  id,
   title,
   running,
   hint,
 }: {
+  id: string;
   title: string;
   running?: boolean;
   hint?: string;
@@ -677,7 +687,7 @@ function ThreadAvatar({
       title={hint}
       className={cn(
         "relative flex size-5 shrink-0 items-center justify-center rounded-md text-[9px] font-semibold tracking-wide",
-        avatarTone(title),
+        avatarTone(id),
       )}
     >
       {threadInitials(title)}
@@ -750,7 +760,7 @@ function ThreadRow({
     >
       {editing ? (
         <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
-          <ThreadAvatar title={t.title} hint={providerName ?? t.provider} />
+          <ThreadAvatar id={t.id} title={t.title} hint={providerName ?? t.provider} />
           <RenameInput thread={t} onDone={() => setEditing(false)} className="h-6 min-w-0 flex-1" />
         </div>
       ) : (
@@ -760,7 +770,12 @@ function ThreadRow({
           onDoubleClick={() => setEditing(true)}
           className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <ThreadAvatar title={t.title} running={running} hint={providerName ?? t.provider} />
+          <ThreadAvatar
+            id={t.id}
+            title={t.title}
+            running={running}
+            hint={providerName ?? t.provider}
+          />
           <span className="min-w-0 flex-1 overflow-hidden">
             <span className="block truncate text-sm font-medium leading-tight">{t.title}</span>
             {subtitle && (
