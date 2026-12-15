@@ -645,20 +645,20 @@ function threadInitials(title: string) {
   return (words[0] ?? "?").slice(0, 2).toUpperCase();
 }
 
-/** Saturated chips so nearby threads read as different colors, not the same muted wash. */
+/** Bright letter on a soft tint of the same hue (transparent wash, not a solid chip). */
 const AVATAR_TONES = [
-  "bg-violet-500 text-white",
-  "bg-sky-500 text-white",
-  "bg-emerald-600 text-white",
-  "bg-amber-500 text-amber-950",
-  "bg-rose-500 text-white",
-  "bg-cyan-600 text-white",
-  "bg-fuchsia-500 text-white",
-  "bg-orange-500 text-orange-950",
-  "bg-indigo-500 text-white",
-  "bg-lime-500 text-lime-950",
-  "bg-teal-600 text-white",
-  "bg-pink-500 text-white",
+  "bg-violet-400/15 text-violet-300",
+  "bg-sky-400/15 text-sky-300",
+  "bg-emerald-400/15 text-emerald-300",
+  "bg-amber-400/15 text-amber-300",
+  "bg-rose-400/15 text-rose-300",
+  "bg-cyan-400/15 text-cyan-300",
+  "bg-fuchsia-400/15 text-fuchsia-300",
+  "bg-orange-400/15 text-orange-300",
+  "bg-indigo-400/15 text-indigo-300",
+  "bg-lime-400/15 text-lime-300",
+  "bg-teal-400/15 text-teal-300",
+  "bg-pink-400/15 text-pink-300",
 ] as const;
 
 function avatarTone(seed: string) {
