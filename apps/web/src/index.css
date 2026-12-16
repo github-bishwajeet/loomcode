@@ -638,3 +638,15 @@ body,
     color: var(--muted-foreground);
   }
 }
+
+/* Phone app. */
+.mobile body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* No keyboard on a phone: hide shortcut hints. */
+.mobile [data-slot="kbd"],
+.mobile [data-slot="kbd-group"],
+.mobile .kbd-hint {
+  display: none;
+}

@@ -51,6 +51,7 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useNarrow } from "@/lib/narrow";
 import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
@@ -91,7 +92,45 @@ function fitSidebarWidth(
 }
 
 /** Collapsible + drag-resizable shell around the sidebar. */
+/** Phone-width layout (the phone app, or a narrow window): the sidebar slides in over the content. */
+function NarrowSidebar() {
+  const open = useRig((s) => s.drawerOpen);
+  const close = () => set({ drawerOpen: false });
+  useEffect(() => {
+    const onToggle = () => set((s) => ({ drawerOpen: !s.drawerOpen }));
+    window.addEventListener(SIDEBAR_TOGGLE_EVENT, onToggle);
+    return () => window.removeEventListener(SIDEBAR_TOGGLE_EVENT, onToggle);
+  }, []);
+  return (
+    <>
+      <div
+        aria-hidden
+        onClick={close}
+        className={cn(
+          "fixed inset-0 z-40 bg-black/50 transition-opacity duration-200",
+          open ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
+      />
+      <div
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 flex w-[85vw] max-w-[320px] border-r bg-sidebar transition-transform duration-200 ease-out",
+          open ? "translate-x-0 shadow-2xl" : "-translate-x-full",
+        )}
+        aria-hidden={!open}
+      >
+        <Sidebar />
+      </div>
+    </>
+  );
+}
+
 export function SidebarFrame() {
+  const narrow = useNarrow();
+  if (narrow) return <NarrowSidebar />;
+  return <WideSidebarFrame />;
+}
+
+function WideSidebarFrame() {
   const [open, setOpen] = useState(() => readSidebarOpen());
   // Preferred width is what the user chose / default; displayed width may temporarily fit the window.
   const preferredRef = useRef(readSidebarWidth());
@@ -184,7 +223,7 @@ export function SidebarFrame() {
           {/* Drag strip under the traffic lights; mark + actions share the centered column. */}
           <div className="titlebar h-[52px] w-full shrink-0" />
           <div className="flex size-7 items-center justify-center" aria-hidden>
-            <img src="/icon.svg" alt="" className="size-5 opacity-80" />
+            <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="size-5 opacity-80" />
           </div>
           <IconButton
             label="Add project"
@@ -297,7 +336,7 @@ export function Sidebar() {
     <aside className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-sidebar text-sidebar-foreground">
       <div className="titlebar titlebar-mac-inset flex h-[52px] shrink-0 items-center gap-2 px-2 sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2 text-foreground">
-          <img src="/icon.svg" alt="" className="size-5 shrink-0" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="size-5 shrink-0" />
           <span className="flex min-w-0 items-baseline gap-1.5">
             <Wordmark className="h-2.5 min-w-0" />
             <BetaBadge />

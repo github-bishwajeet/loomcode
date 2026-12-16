@@ -14,7 +14,7 @@ export function ProviderIcon({
 }) {
   return (
     <img
-      src={`/providers/${id}.svg`}
+      src={`${import.meta.env.BASE_URL}providers/${id}.svg`}
       alt=""
       title={title}
       width={size}

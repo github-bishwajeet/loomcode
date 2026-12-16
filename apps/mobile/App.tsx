@@ -1,434 +1,77 @@
 import { ClerkProvider, useAuth, useSSO, useUser } from "@clerk/expo";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
 import * as WebBrowser from "expo-web-browser";
-import {
-  Component,
-  type ErrorInfo,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  Text,
-  View,
-} from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import {
-  connect,
-  disconnect,
-  getState,
-  setJwtProvider,
-  subscribe,
-  type RigState,
-} from "./src/connection";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, AppState, BackHandler, Keyboard, Platform, View } from "react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { findDesktopForAccount } from "./src/discover";
-import { AgentsScreen } from "./src/screens/AgentsScreen";
-import { ChatScreen } from "./src/screens/ChatScreen";
 import { ScanScreen } from "./src/screens/ScanScreen";
-import { SettingsScreen } from "./src/screens/SettingsScreen";
-import { ThreadsHome } from "./src/screens/ThreadsHome";
 import { tokenCache } from "./src/tokenCache";
-import type { PairSession } from "./src/types";
 import { checkMobileUpdate, openMobileUpdate } from "./src/updates";
-import { Wordmark } from "./src/Wordmark";
-import { colors, styles } from "./src/theme";
+
+/**
+ * Rig on the phone is the desktop UI itself: apps/web, built into the app (copied to
+ * android_asset/web by scripts/build-android.mjs) and shown full screen. This shell only adds what
+ * a web page can't do: camera QR scanning, Google/GitHub sign-in (Google blocks OAuth inside web
+ * views), finding the Mac on Wi‑Fi, system bars and the back button. See apps/web/src/lib/native.ts.
+ */
 
 WebBrowser.maybeCompleteAuthSession();
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
-const STORAGE_KEY = "rig.pair";
 const CLERK_KEY = (process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "").trim();
 const OAUTH_REDIRECT = "ai.rigcode.mobile://callback";
+const VERSION = Constants.expoConfig?.version ?? "0.0.0";
+const WEB_UI =
+  Platform.OS === "android" ? "file:///android_asset/web/index.html" : "web/index.html";
 
-class ErrorBoundary extends Component<
-  { children: ReactNode },
-  { error: Error | null }
-> {
-  state = { error: null as Error | null };
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("Rig mobile crash", error, info.componentStack);
-  }
-  render() {
-    if (this.state.error) {
-      return (
-        <SafeAreaView style={[styles.root, styles.pad]}>
-          <Wordmark width={88} height={34} />
-          <Text style={[styles.title, { marginTop: 16 }]}>Something broke</Text>
-          <Text style={styles.err}>{this.state.error.message}</Text>
-          <Text style={styles.sub}>
-            Force-quit and reopen. If it keeps happening, reinstall from jeetstack.com/rig.
-          </Text>
-        </SafeAreaView>
-      );
-    }
-    return this.props.children;
-  }
-}
-
-function useRigState(): RigState {
-  const [snap, setSnap] = useState(getState);
-  useEffect(() => {
-    return subscribe(() => setSnap({ ...getState() }));
-  }, []);
-  return snap;
-}
-
-function parsePairUrl(url: string): PairSession | null {
-  try {
-    const parsed = Linking.parse(url);
-    const q = parsed.queryParams ?? {};
-    const host = String(q.host ?? "");
-    const port = Number(q.port ?? 4580);
-    const token = String(q.token ?? "");
-    if (!host || !token || !Number.isFinite(port)) return null;
-    return { host, port, token };
-  } catch {
-    return null;
-  }
-}
-
-async function loadSavedPair(): Promise<PairSession | null> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as PairSession;
-  } catch {
-    return null;
-  }
-}
-
-async function savePair(session: PairSession | null) {
-  if (!session) await AsyncStorage.removeItem(STORAGE_KEY);
-  else await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-}
-
-export default function App() {
-  useEffect(() => {
-    void SplashScreen.hideAsync().catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      const u = await checkMobileUpdate();
-      if (u.available && u.url && u.version) {
-        Alert.alert(
-          "Update available",
-          `Rig ${u.version} is on the same release as Mac. Download now?`,
-          [
-            { text: "Later", style: "cancel" },
-            { text: "Download", onPress: () => void openMobileUpdate(u.url!) },
-          ],
-        );
-      }
-    })();
-  }, []);
-
-  // Same product shell as desktop: no login wall on launch. Clerk is optional (Settings → Account).
-  const body = CLERK_KEY.startsWith("pk_") ? (
-    <ClerkProvider publishableKey={CLERK_KEY} tokenCache={tokenCache}>
-      <MainAppWithClerk />
-    </ClerkProvider>
-  ) : (
-    <MainApp clerk={null} />
-  );
-
-  return (
-    <SafeAreaProvider>
-      <ErrorBoundary>{body}</ErrorBoundary>
-    </SafeAreaProvider>
-  );
-}
-
-function MainAppWithClerk() {
-  return <MainApp clerk={useClerkApi()} />;
-}
-
-/**
- * Desktop parity: always open into Threads / Agents / Settings.
- * Mac pair + Account live in Settings only — never a launch gate.
- */
-function MainApp({ clerk }: { clerk: ClerkApi | null }) {
-  const state = useRigState();
-  const [session, setSession] = useState<PairSession | null>(null);
-  const [threadId, setThreadId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"threads" | "agents" | "settings">("threads");
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState("4580");
-  const [token, setToken] = useState("");
-  const [booting, setBooting] = useState(true);
-  const [finding, setFinding] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const initialUrlHandled = useRef(false);
-
-  const connected = state.status === "connected";
-
-  const applySession = useCallback((next: PairSession) => {
-    void savePair(next);
-    setSession(next);
-    connect(next);
-  }, []);
-
-  // Latest Clerk API for async code. `useClerkApi` returns new functions every render, so it must
-  // never be an effect dependency: that re-ran startup on each render and reconnected in a loop.
-  const clerkRef = useRef(clerk);
-  clerkRef.current = clerk;
-  useEffect(() => {
-    setJwtProvider(async () => {
-      const c = clerkRef.current;
-      return c?.isSignedIn ? c.getToken({ skipCache: true }) : null;
-    });
-    return () => setJwtProvider(null);
-  }, []);
-
-  // Startup, once: reconnect to the saved Mac.
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void (async () => {
-      const saved = await loadSavedPair();
-      if (saved) {
-        setHost(saved.host);
-        setPort(String(saved.port));
-        setToken(saved.token ?? "");
-        const c = clerkRef.current;
-        if (c?.isSignedIn) {
-          try {
-            const jwt = await c.getToken({ skipCache: true });
-            if (jwt) {
-              applySession({ ...saved, clerkJwt: jwt, token: saved.token || "" });
-              setBooting(false);
-              return;
-            }
-          } catch {
-            // fall through to saved token
-          }
-        }
-        applySession(saved);
-      }
-      setBooting(false);
-    })();
-  }, [applySession]);
-
-  // Pairing links (rigcode://pair?…): the one that opened the app, then any while it runs.
-  useEffect(() => {
-    const handle = ({ url }: { url: string }) => {
-      const pair = parsePairUrl(url);
-      if (!pair) return;
-      setHost(pair.host);
-      setPort(String(pair.port));
-      setToken(pair.token);
-      applySession(pair);
-      setTab("threads");
-    };
-    const sub = Linking.addEventListener("url", handle);
-    if (!initialUrlHandled.current) {
-      initialUrlHandled.current = true;
-      void Linking.getInitialURL().then((url) => {
-        if (url) handle({ url });
-      });
-    }
-    return () => sub.remove();
-  }, [applySession]);
-
-  /** A scanned QR: connect if it's a Rig pairing code. */
-  const onScanned = (text: string) => {
-    const pair = parsePairUrl(text);
-    if (!pair) return false;
-    setHost(pair.host);
-    setPort(String(pair.port));
-    setToken(pair.token);
-    applySession(pair);
-    setScanning(false);
-    setTab("threads");
-    return true;
-  };
-
-  const disconnectMac = () => {
-    disconnect();
-    void savePair(null);
-    setSession(null);
-    setThreadId(null);
-  };
-
-  const doConnect = () => {
-    const p = Number(port);
-    if (!host.trim() || !token.trim() || !Number.isFinite(p)) {
-      Alert.alert("Missing fields", "Enter Mac LAN IP and pairing code from Settings → Mobile.");
-      return;
-    }
-    applySession({ host: host.trim(), port: p, token: token.trim() });
-  };
-
-  const findWithAccount = async (silent = false) => {
-    if (!clerk) return;
-    if (!clerk.isSignedIn) {
-      if (silent) return;
-      Alert.alert("Sign in first", "Use Account below, then find your Mac on Wi‑Fi.");
-      return;
-    }
-    setFinding(true);
-    try {
-      const jwt = await clerk.getToken();
-      if (!jwt || !clerk.userId) return;
-      const hit = await findDesktopForAccount(clerk.userId, { onProgress: () => {} });
-      if (!hit) {
-        if (silent) return;
-        Alert.alert(
-          "Mac not found",
-          "Sign into the same Rig account on the Mac and enable Mobile (LAN).",
-        );
-        return;
-      }
-      setHost(hit.host);
-      setPort(String(hit.info.port || 4580));
-      applySession({
-        host: hit.host,
-        port: hit.info.port || 4580,
-        token: "",
-        clerkJwt: jwt,
-      });
-    } finally {
-      setFinding(false);
-    }
-  };
-
-  // Signed in with the same account as the Mac: find it on this Wi‑Fi without asking, at launch
-  // and whenever the saved address stops answering (e.g. the Mac got a new IP).
-  const autoTried = useRef<string | null>(null);
-  useEffect(() => {
-    if (booting || !clerk?.isSignedIn || finding) return;
-    if (state.status === "connected" || state.status === "connecting") return;
-    const key = `${clerk.userId}:${state.status}:${session?.host ?? ""}`;
-    if (autoTried.current === key) return;
-    autoTried.current = key;
-    void findWithAccount(true);
-  });
-
-  if (scanning) {
-    return <ScanScreen onCode={onScanned} onCancel={() => setScanning(false)} />;
-  }
-
-  if (booting) {
-    return (
-      <SafeAreaView style={[styles.root, styles.center]}>
-        <Wordmark width={110} height={42} />
-        <ActivityIndicator color={colors.accentSoft} style={{ marginTop: 20 }} />
-      </SafeAreaView>
-    );
-  }
-
-  if (threadId) {
-    return (
-      <ChatScreen
-        threadId={threadId}
-        state={state}
-        connected={connected}
-        onBack={() => setThreadId(null)}
-        onOpenSettings={() => {
-          setThreadId(null);
-          setTab("settings");
-        }}
-      />
-    );
-  }
-
-  if (tab === "agents") {
-    return (
-      <AgentsScreen
-        state={state}
-        connected={connected}
-        onBack={() => setTab("threads")}
-        onOpenSettings={() => setTab("settings")}
-      />
-    );
-  }
-
-  if (tab === "settings") {
-    return (
-      <SettingsScreen
-        state={state}
-        hostLabel={connected ? session?.host ?? host : "Not connected"}
-        connected={connected}
-        connecting={state.status === "connecting"}
-        email={clerk?.email}
-        host={host}
-        port={port}
-        token={token}
-        pairError={state.error}
-        finding={finding}
-        onChangeHost={setHost}
-        onChangePort={setPort}
-        onChangeToken={setToken}
-        onConnect={doConnect}
-        onFindWithAccount={clerk ? () => void findWithAccount() : undefined}
-        onScan={() => setScanning(true)}
-        onDisconnectMac={disconnectMac}
-        onBack={() => setTab("threads")}
-        onOpenAgents={() => setTab("agents")}
-        accountSlot={clerk ? <AccountInline clerk={clerk} dense /> : null}
-      />
-    );
-  }
-
-  return (
-    <ThreadsHome
-      state={state}
-      hostLabel={connected ? session?.host ?? host : "Not connected"}
-      connected={connected}
-      connecting={state.status === "connecting"}
-      tab="threads"
-      onOpenThread={(id) => setThreadId(id)}
-      onOpenSettings={() => setTab("settings")}
-      onScan={() => setScanning(true)}
-      onOpenAgents={() => setTab("agents")}
-    />
-  );
-}
+type Account = { signedIn: boolean; userId: string | null; email: string | null };
 
 type ClerkApi = {
   isSignedIn: boolean;
-  isLoaded: boolean;
   userId: string | null | undefined;
   email?: string | null;
   getToken: (opts?: { skipCache?: boolean }) => Promise<string | null>;
   signOut: () => Promise<void>;
-  startGoogle: () => Promise<void>;
-  startGithub: () => Promise<void>;
+  start: (which: "google" | "github") => Promise<void>;
 };
 
-function useClerkApi(): ClerkApi {
-  const { isLoaded, isSignedIn, getToken, signOut, userId } = useAuth();
+export default function App() {
+  useEffect(() => {
+    void (async () => {
+      const u = await checkMobileUpdate();
+      if (u.available && u.url && u.version) {
+        Alert.alert("Update available", `Rig ${u.version} is out. Download it now?`, [
+          { text: "Later", style: "cancel" },
+          { text: "Download", onPress: () => void openMobileUpdate(u.url as string) },
+        ]);
+      }
+    })();
+  }, []);
+
+  return (
+    <SafeAreaProvider>
+      {CLERK_KEY.startsWith("pk_") ? (
+        <ClerkProvider publishableKey={CLERK_KEY} tokenCache={tokenCache}>
+          <ShellWithClerk />
+        </ClerkProvider>
+      ) : (
+        <Shell clerk={null} />
+      )}
+    </SafeAreaProvider>
+  );
+}
+
+function ShellWithClerk() {
+  const { isSignedIn, getToken, signOut, userId } = useAuth();
   const { user } = useUser();
   const { startSSOFlow } = useSSO();
-
-  const start = async (which: "google" | "github") => {
-    await WebBrowser.warmUpAsync().catch(() => {});
-    const redirectUrl =
-      Linking.createURL("callback", { scheme: "ai.rigcode.mobile" }) || OAUTH_REDIRECT;
-    const { createdSessionId, setActive, authSessionResult } = await startSSOFlow({
-      strategy: which === "google" ? "oauth_google" : "oauth_github",
-      redirectUrl: redirectUrl.includes("://") ? redirectUrl : OAUTH_REDIRECT,
-    });
-    if (authSessionResult?.type === "cancel" || authSessionResult?.type === "dismiss") {
-      throw new Error("Sign-in was cancelled");
-    }
-    if (createdSessionId && setActive) await setActive({ session: createdSessionId });
-    else throw new Error("Sign-in didn’t finish — try again");
-  };
-
-  return {
-    isLoaded,
+  const clerk: ClerkApi = {
     isSignedIn: Boolean(isSignedIn),
     userId,
     email: user?.primaryEmailAddress?.emailAddress ?? null,
@@ -436,68 +79,238 @@ function useClerkApi(): ClerkApi {
     signOut: async () => {
       await signOut();
     },
-    startGoogle: () => start("google"),
-    startGithub: () => start("github"),
+    start: async (which) => {
+      await WebBrowser.warmUpAsync().catch(() => {});
+      const made = Linking.createURL("callback", { scheme: "ai.rigcode.mobile" });
+      const { createdSessionId, setActive, authSessionResult } = await startSSOFlow({
+        strategy: which === "google" ? "oauth_google" : "oauth_github",
+        redirectUrl: made.includes("://") ? made : OAUTH_REDIRECT,
+      });
+      if (authSessionResult?.type === "cancel" || authSessionResult?.type === "dismiss")
+        throw new Error("Sign-in was cancelled");
+      if (createdSessionId && setActive) await setActive({ session: createdSessionId });
+      else throw new Error("Sign-in didn't finish. Try again.");
+    },
   };
+  return <Shell clerk={clerk} />;
 }
 
-/** Optional Account (Google/GitHub) — Settings only, never a launch gate. */
-function AccountInline({ clerk, dense }: { clerk: ClerkApi; dense?: boolean }) {
-  const [busy, setBusy] = useState<"google" | "github" | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+type Call = { id: string; method: string; args: Record<string, unknown> };
 
-  if (clerk.isSignedIn) {
-    return (
-      <View style={{ marginTop: dense ? 12 : 24 }}>
-        <Text style={styles.label}>Account</Text>
-        <Text style={styles.rowMeta}>{clerk.email ?? "Signed in"}</Text>
-        <Pressable
-          onPress={() => {
-            void clerk.signOut();
-          }}
-          style={{ marginTop: 8 }}
-        >
-          <Text style={styles.link}>Sign out</Text>
-        </Pressable>
-      </View>
+function Shell({ clerk }: { clerk: ClerkApi | null }) {
+  const web = useRef<WebView>(null);
+  const [dark, setDark] = useState(true);
+  const [scan, setScan] = useState<{ id: string } | null>(null);
+  const insets = useSafeAreaInsets();
+  // Edge-to-edge Android doesn't resize the web view for the keyboard; lift the page above it.
+  const [keyboard, setKeyboard] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", (e) =>
+      setKeyboard(e.endCoordinates.height),
     );
-  }
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboard(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  // Clerk's API object is rebuilt every render; async bridge calls read the latest one here.
+  const clerkRef = useRef(clerk);
+  clerkRef.current = clerk;
+
+  const send = useCallback((js: string) => web.current?.injectJavaScript(`${js};true;`), []);
+  const reply = useCallback(
+    (id: string, ok: boolean, value: unknown) =>
+      send(
+        `window.__rigNative&&window.__rigNative.reply(${JSON.stringify(id)},${ok},${JSON.stringify(value ?? null)})`,
+      ),
+    [send],
+  );
+  const emit = useCallback(
+    (name: string, data?: unknown) =>
+      send(
+        `window.__rigNative&&window.__rigNative.event(${JSON.stringify(name)},${JSON.stringify(data ?? null)})`,
+      ),
+    [send],
+  );
+
+  const account = (): Account => {
+    const c = clerkRef.current;
+    return { signedIn: !!c?.isSignedIn, userId: c?.userId ?? null, email: c?.email ?? null };
+  };
+
+  /** Clerk's hooks catch up a render after sign-in/out; wait for them. */
+  const settle = async (signedIn: boolean) => {
+    for (let i = 0; i < 50 && !!clerkRef.current?.isSignedIn !== signedIn; i++)
+      await new Promise((r) => setTimeout(r, 100));
+    return account();
+  };
+
+  const handlers: Record<string, (args: Record<string, unknown>, id: string) => Promise<unknown>> =
+    {
+      scanQr: async (_args, id) => {
+        setScan({ id });
+        return undefined; // answered when the scan screen closes
+      },
+      account: async () => account(),
+      signIn: async (args) => {
+        const c = clerkRef.current;
+        if (!c) throw new Error("Sign-in isn't set up in this build.");
+        if (!c.isSignedIn) await c.start(args.provider === "github" ? "github" : "google");
+        return settle(true);
+      },
+      signOut: async () => {
+        await clerkRef.current?.signOut();
+        return settle(false);
+      },
+      token: async () => {
+        const c = clerkRef.current;
+        return c?.isSignedIn ? c.getToken({ skipCache: true }) : null;
+      },
+      discover: async () => {
+        const c = clerkRef.current;
+        if (!c?.isSignedIn || !c.userId) return null;
+        const hit = await findDesktopForAccount(c.userId);
+        return hit
+          ? {
+              host: hit.host,
+              port: hit.info.port || 4580,
+              name: hit.info.name.replace(/\.local$/, ""),
+            }
+          : null;
+      },
+      openUrl: async (args) => {
+        await Linking.openURL(String(args.url));
+        return true;
+      },
+      setStatusBar: async (args) => {
+        setDark(args.dark !== false);
+        return true;
+      },
+      exitApp: async () => {
+        BackHandler.exitApp();
+        return true;
+      },
+    };
+
+  const onMessage = (e: WebViewMessageEvent) => {
+    let call: Call;
+    try {
+      call = JSON.parse(e.nativeEvent.data) as Call;
+    } catch {
+      return;
+    }
+    const fn = handlers[call.method];
+    if (!fn) return reply(call.id, false, `Unknown call ${call.method}`);
+    fn(call.args ?? {}, call.id).then(
+      (value) => {
+        if (call.method !== "scanQr") reply(call.id, true, value);
+      },
+      (err: unknown) => reply(call.id, false, err instanceof Error ? err.message : String(err)),
+    );
+  };
+
+  // Android back goes to the page first (close drawer, leave a page…); it exits when done.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (scan) {
+        reply(scan.id, true, null);
+        setScan(null);
+      } else emit("back");
+      return true;
+    });
+    return () => sub.remove();
+  }, [scan, emit, reply]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") emit("resume");
+    });
+    return () => sub.remove();
+  }, [emit]);
+
+  // rigcode://pair?… links (from another app's QR reader) pair the same way as scanning here.
+  useEffect(() => {
+    const open = (url: string | null) => {
+      if (!url || !/^(rigcode|ai\.rigcode\.mobile):\/\/pair/.test(url)) return;
+      send(
+        `window.__rigPairLink=${JSON.stringify(url)};window.__rigNative&&window.__rigNative.event("pair",${JSON.stringify(url)})`,
+      );
+    };
+    const sub = Linking.addEventListener("url", ({ url }) => open(url));
+    void Linking.getInitialURL().then(open);
+    return () => sub.remove();
+  }, [send]);
+
+  // Pairing saved by the old native screens (≤ 0.6.53), handed to the web UI once.
+  const [legacyPair, setLegacyPair] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    void AsyncStorage.getItem("rig.pair")
+      .then((v) => setLegacyPair(v))
+      .catch(() => setLegacyPair(null));
+  }, []);
+
+  const bg = dark ? "#0a0a0a" : "#ffffff";
+  if (legacyPair === undefined) return <View style={{ flex: 1, backgroundColor: bg }} />;
 
   return (
-    <View style={{ marginTop: dense ? 12 : 28 }}>
-      <Text style={styles.label}>Account (optional)</Text>
-      <Text style={[styles.rowMeta, { marginBottom: 10 }]}>
-        Same Google/GitHub as on the Mac — for LAN auto-discover and sync.
-      </Text>
-      {err ? <Text style={styles.err}>{err}</Text> : null}
-      <Pressable
-        style={[styles.btn, styles.btnOutline]}
-        disabled={!!busy}
-        onPress={() => {
-          setBusy("google");
-          setErr(null);
-          void clerk
-            .startGoogle()
-            .catch((e) => setErr(e instanceof Error ? e.message : "Sign-in failed"))
-            .finally(() => setBusy(null));
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: bg,
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+        paddingBottom: Math.max(insets.bottom, keyboard),
+      }}
+    >
+      <StatusBar style={dark ? "light" : "dark"} />
+      <WebView
+        ref={web}
+        source={{ uri: WEB_UI }}
+        style={{ flex: 1, backgroundColor: bg }}
+        originWhitelist={["*"]}
+        allowFileAccess
+        allowFileAccessFromFileURLs
+        allowUniversalAccessFromFileURLs
+        mixedContentMode="always"
+        domStorageEnabled
+        javaScriptEnabled
+        setSupportMultipleWindows={false}
+        overScrollMode="never"
+        bounces={false}
+        keyboardDisplayRequiresUserAction={false}
+        injectedJavaScriptBeforeContentLoaded={`window.rigNativeShell=${JSON.stringify({
+          platform: Platform.OS,
+          version: VERSION,
+          legacyPair: legacyPair ?? null,
+        })};true;`}
+        onMessage={onMessage}
+        onLoadEnd={() => void SplashScreen.hideAsync().catch(() => {})}
+        onShouldStartLoadWithRequest={(req) => {
+          // The UI is the local file; links out (GitHub, docs) open in the browser.
+          if (req.url.startsWith("file://") || req.url.startsWith("about:")) return true;
+          void Linking.openURL(req.url);
+          return false;
         }}
-      >
-        <Text style={styles.btnText}>{busy === "google" ? "Opening Google…" : "Google"}</Text>
-      </Pressable>
-      <Pressable
-        style={[styles.btn, styles.btnOutline, { marginTop: 8 }]}
-        disabled={!!busy}
-        onPress={() => {
-          setBusy("github");
-          setErr(null);
-          void clerk
-            .startGithub()
-            .catch((e) => setErr(e instanceof Error ? e.message : "Sign-in failed"))
-            .finally(() => setBusy(null));
-        }}
-      >
-        <Text style={styles.btnText}>{busy === "github" ? "Opening GitHub…" : "GitHub"}</Text>
-      </Pressable>
+        webviewDebuggingEnabled={__DEV__ || process.env.EXPO_PUBLIC_WEBVIEW_DEBUG === "1"}
+      />
+      {scan ? (
+        <View style={{ position: "absolute", inset: 0 }}>
+          <ScanScreen
+            onCode={(text) => {
+              if (!/^(rigcode|ai\.rigcode\.mobile):\/\/pair/.test(text)) return false;
+              reply(scan.id, true, text);
+              setScan(null);
+              return true;
+            }}
+            onCancel={() => {
+              reply(scan.id, true, null);
+              setScan(null);
+            }}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }

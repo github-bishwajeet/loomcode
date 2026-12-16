@@ -16,7 +16,12 @@ import { SyncPanel } from "./components/SyncPanel";
 import { ThreadEmptyState } from "./components/ThreadEmptyState";
 import { UsagePanel } from "./components/UsagePanel";
 import { Wordmark } from "./components/Wordmark";
+import { MenuButton } from "./components/mobile/MenuButton";
+import { PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
+import { useComputers } from "./lib/computers";
 import { desktop } from "./lib/desktop";
+import { mobile } from "./lib/native";
+import { useNarrow } from "./lib/narrow";
 import {
   applyPopOutSelection,
   bootPopOutParams,
@@ -32,7 +37,7 @@ export function App() {
       <SetupGuide />
       <ConfirmHost />
       <CommandPalette />
-      <Toaster position="bottom-right" />
+      <Toaster position={mobile ? "top-center" : "bottom-right"} />
       <Intro />
     </TooltipProvider>
   );
@@ -49,7 +54,9 @@ function Main() {
   const popout = isPopOutWindow();
   // Kept for this page load: once Rig has connected before, a refresh should not cover the app.
   const [returning] = useState(() => hasBooted());
-  const showStatus = useConnectionBanner(status);
+  const showStatus = useConnectionBanner(status) && !mobile;
+  const narrow = useNarrow();
+  const paired = useComputers((s) => s.activeId !== null);
 
   // Detached windows: select ?threadId= / ?groupId= once the snapshot is in, and clear
   // the group's poppedOut flag when this window closes.
@@ -61,7 +68,8 @@ function Main() {
 
   useEffect(() => installPopOutDockOnClose(), []);
 
-  if (!server && !returning)
+  // The phone app never waits for a Mac: it opens straight into the app.
+  if (!server && !returning && !mobile)
     return (
       <div className="titlebar flex h-full items-center justify-center text-muted-foreground">
         <div className="flex flex-col items-center text-center">
@@ -83,6 +91,7 @@ function Main() {
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
+      {mobile && <PhoneStatus />}
       {showStatus && (
         <div className="flex min-w-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
           <WifiOff className="size-3.5 shrink-0" />
@@ -102,11 +111,21 @@ function Main() {
           <span className="min-w-0 truncate">{w}</span>
         </div>
       ))}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!popout && <SidebarFrame />}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
           {(view !== "thread" || !thread) && desktop && (
             <div className="titlebar h-[52px] shrink-0" />
+          )}
+          {narrow && (view !== "thread" || !thread) && (
+            <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+              <MenuButton />
+              {view === "thread" ? (
+                <Wordmark className="h-3 text-foreground" />
+              ) : (
+                <span className="text-sm font-medium capitalize">{view}</span>
+              )}
+            </div>
           )}
           {view === "agents" ? (
             <AgentsPanel />
@@ -118,7 +137,9 @@ function Main() {
             <SettingsPanel />
           ) : thread ? (
             <ThreadView key={thread.id} thread={thread} />
-          ) : !server ? (
+          ) : mobile && !paired && !hasProjects ? (
+            <PairPhone />
+          ) : !server && !mobile ? (
             <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
               <span className="flex items-center gap-2">
                 <Spinner /> Connecting to Rig…

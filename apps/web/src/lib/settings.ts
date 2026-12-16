@@ -1,5 +1,6 @@
 import type { ApprovalMode, ProviderId } from "@rigcode/contracts";
 import { create } from "zustand";
+import { native } from "./native";
 
 export type Theme = "dark" | "light" | "system";
 export type UserMessageSide = "left" | "right";
@@ -63,6 +64,8 @@ function applyTheme() {
   const isDark = theme === "dark" || (theme === "system" && dark.matches);
   document.documentElement.classList.toggle("dark", isDark);
   document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+  // Phone app: status bar icons follow the theme.
+  void native("setStatusBar", { dark: isDark }).catch(() => {});
 }
 
 applyTheme();

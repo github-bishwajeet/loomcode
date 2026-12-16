@@ -109,7 +109,7 @@ export function Intro() {
       <div className="rig-intro-veil titlebar absolute inset-0 flex items-center justify-center bg-background">
         <div className="rig-intro-mark flex flex-col items-center gap-4">
           <img
-            src="/icon.svg"
+            src={`${import.meta.env.BASE_URL}icon.svg`}
             alt=""
             className="size-20 drop-shadow-[0_8px_30px_rgba(34,211,238,0.25)]"
           />

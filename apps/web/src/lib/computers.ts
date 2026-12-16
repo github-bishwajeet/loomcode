@@ -1,0 +1,119 @@
+import { create } from "zustand";
+
+/** A Mac the phone app paired with (QR / pairing code) or found through the same Rig account. */
+export type Computer = {
+  id: string;
+  name: string;
+  hosts: string[];
+  port: number;
+  /** Pairing code from the Mac. Empty when it was found through the account (Clerk JWT instead). */
+  token: string;
+  /** Address that answered last time; tried first. */
+  lastHost?: string;
+  pairedAt: number;
+};
+
+const KEY = "rig.computers";
+const ACTIVE = "rig.computer";
+
+function load(): Computer[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(KEY) ?? "[]") as Computer[];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+type State = {
+  computers: Computer[];
+  activeId: string | null;
+  /** Why the active Mac can't be used right now, for the banner and Settings. */
+  problem: string | null;
+};
+
+export const useComputers = create<State>(() => {
+  const computers = load();
+  const saved = localStorage.getItem(ACTIVE);
+  return {
+    computers,
+    activeId: computers.some((c) => c.id === saved) ? saved : (computers[0]?.id ?? null),
+    problem: null,
+  };
+});
+
+useComputers.subscribe((s) => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(s.computers));
+    if (s.activeId) localStorage.setItem(ACTIVE, s.activeId);
+    else localStorage.removeItem(ACTIVE);
+  } catch {
+    // storage full: pairing still works for this session
+  }
+});
+
+export const activeComputer = () => {
+  const s = useComputers.getState();
+  return s.computers.find((c) => c.id === s.activeId) ?? null;
+};
+
+export type PairCode = Omit<Computer, "id" | "pairedAt">;
+
+/**
+ * Reads the QR / link from desktop Settings → Mobile: `rigcode://pair?host=…&port=…&token=…`.
+ * `host` may list several addresses separated by commas.
+ */
+export function parsePairCode(raw: string): PairCode | null {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (!["rigcode:", "ai.rigcode.mobile:"].includes(url.protocol)) return null;
+  const q = url.searchParams;
+  const hosts = (q.get("host") ?? q.get("h") ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter((h) => /^[\w.:-]+$/.test(h));
+  const port = Number(q.get("port") ?? q.get("p") ?? 4580);
+  const token = q.get("token") ?? q.get("t") ?? "";
+  if (!hosts.length || !Number.isInteger(port) || port <= 0 || port > 65535 || !token) return null;
+  return { hosts, port, token, name: (q.get("name") ?? q.get("n") ?? "").slice(0, 60) || "Mac" };
+}
+
+/** Adds (or refreshes) a Mac and makes it the one the app uses. */
+export function savePaired(p: PairCode): Computer {
+  const s = useComputers.getState();
+  // The same Mac again: an address in common.
+  const same = s.computers.find((c) => c.hosts.some((h) => p.hosts.includes(h)));
+  const computer: Computer = {
+    ...p,
+    name: p.name === "Mac" && same ? same.name : p.name,
+    token: p.token || same?.token || "",
+    id: same?.id ?? crypto.randomUUID(),
+    pairedAt: Date.now(),
+  };
+  useComputers.setState({
+    computers: [computer, ...s.computers.filter((c) => c.id !== computer.id)],
+    activeId: computer.id,
+    problem: null,
+  });
+  return computer;
+}
+
+export function forget(id: string) {
+  const s = useComputers.getState();
+  const computers = s.computers.filter((c) => c.id !== id);
+  useComputers.setState({
+    computers,
+    activeId: s.activeId === id ? (computers[0]?.id ?? null) : s.activeId,
+    problem: null,
+  });
+}
+
+export function updateComputer(id: string, patch: Partial<Computer>) {
+  useComputers.setState((s) => ({
+    computers: s.computers.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+  }));
+}

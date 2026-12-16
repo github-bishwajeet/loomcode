@@ -23,7 +23,7 @@ export function Onboarding() {
     <div className="flex flex-1 items-center justify-center p-8">
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
-          <img src="/icon.svg" alt="" className="mb-5 size-14" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="mb-5 size-14" />
           <h1 className="flex items-baseline justify-center gap-1.5 text-2xl font-semibold tracking-tight">
             Welcome to Rig <BetaBadge />
           </h1>

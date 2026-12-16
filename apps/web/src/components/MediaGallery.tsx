@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import type { MediaItem } from "../lib/media";
 import { mediaBasename } from "../lib/media";
 import { openLocalPath } from "../lib/pathify";
+import { serverUrl } from "../lib/connection";
 
 type GalleryApi = {
   items: MediaItem[];
@@ -123,7 +124,7 @@ function MediaTile({
         onClick={() => onOpen(item.id)}
       >
         <img
-          src={item.url}
+          src={serverUrl(item.url)}
           alt={name}
           className="size-full bg-background object-contain"
           onError={() => {
@@ -223,7 +224,7 @@ function MediaLightbox({
         )}
         <img
           key={item.id}
-          src={item.url}
+          src={serverUrl(item.url)}
           alt=""
           className="max-h-[calc(100vh-10rem)] max-w-[calc(100vw-8rem)] object-contain"
           onError={() => onFailed(item.id)}

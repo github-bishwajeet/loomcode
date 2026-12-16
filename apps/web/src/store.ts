@@ -41,6 +41,8 @@ type State = {
   view: "thread" | "agents" | "sync" | "usage" | "settings";
   /** Message to scroll to once the thread is shown (from a search hit). */
   focus: { threadId: string; seq: number } | null;
+  /** Phone-width layout: the sidebar drawer is open. */
+  drawerOpen: boolean;
 };
 
 type Workspace = Pick<State, "server" | "providers" | "projects" | "threads" | "view">;
@@ -122,10 +124,21 @@ export const useRig = create<State>(() => ({
   selectedThreadId: localStorage.getItem("rig.selectedThread"),
   view: restored?.view ?? "thread",
   focus: null,
+  drawerOpen: false,
 }));
 
 export const set = useRig.setState;
 export const get = useRig.getState;
+
+// Picking a thread or a page from the drawer closes it.
+useRig.subscribe((state, prev) => {
+  if (
+    state.drawerOpen &&
+    prev.drawerOpen &&
+    (state.view !== prev.view || state.selectedThreadId !== prev.selectedThreadId)
+  )
+    set({ drawerOpen: false });
+});
 
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 useRig.subscribe((state, prev) => {
@@ -161,6 +174,7 @@ export function selectThread(id: string | null, focusSeq?: number) {
   set({
     selectedThreadId: id,
     view: "thread",
+    drawerOpen: false,
     focus: id && focusSeq ? { threadId: id, seq: focusSeq } : null,
   });
 }

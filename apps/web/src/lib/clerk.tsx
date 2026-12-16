@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { getStoredClerkHandoff, readClerkHandoffFromHash } from "./clerk-handoff";
 import { desktop } from "./desktop";
+import { mobile } from "./native";
 
 /** One-time tickets burn on use; React StrictMode remounts must not retry the same ticket. */
 const clerkTicketsStarted = new Set<string>();
@@ -35,6 +36,8 @@ export const CLERK_PUBLISHABLE_KEY =
   (import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined)?.trim() ?? "";
 
 export function clerkEnabled() {
+  // The phone app signs in natively (Google blocks OAuth inside web views); see lib/native.ts.
+  if (mobile) return false;
   return CLERK_PUBLISHABLE_KEY.startsWith("pk_");
 }
 

@@ -58,7 +58,7 @@ export function ThreadEmptyState() {
           >
             {busy ? "Starting…" : "New thread"}
           </button>
-          <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          <span className="kbd-hint inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
             or press
             <KbdGroup>
               <Kbd>{mod}</Kbd>

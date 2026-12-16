@@ -24,6 +24,7 @@ import {
   normalizeLocalPath,
   PathChip,
 } from "../lib/pathify";
+import { serverUrl } from "../lib/connection";
 
 const CwdContext = createContext("");
 /** When true, local media is left as text/code — message-level MediaGrid shows previews. */
@@ -94,7 +95,7 @@ function MdImage({ src, alt }: { src?: string; alt?: string }) {
   }
 
   return (
-    <img src={src} alt={alt ?? ""} className="my-2 max-h-96 max-w-full bg-background object-contain" />
+    <img src={serverUrl(src)} alt={alt ?? ""} className="my-2 max-h-96 max-w-full bg-background object-contain" />
   );
 }
 

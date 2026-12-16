@@ -53,6 +53,8 @@ import { revealFindMatch, ThreadFindBar, type FindMatch } from "./ThreadFind";
 import { ThreadIntegrations } from "./ThreadIntegrations";
 import { ThreadRail, type RailMark } from "./ThreadRail";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
+import { useNarrow } from "../lib/narrow";
+import { MenuButton } from "./mobile/MenuButton";
 
 const EMPTY: ThreadEvent[] = [];
 
@@ -73,6 +75,7 @@ function useAgentName(thread: Thread) {
 }
 
 export function ThreadView({ thread }: { thread: Thread }) {
+  const narrow = useNarrow();
   const events = useRig((s) => s.events[thread.id] ?? EMPTY);
   // Only whether text is streaming; the text itself is read by <LiveReply>, so a streaming reply
   // doesn't re-render the whole thread.
@@ -425,7 +428,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
     <div className="flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="titlebar pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-background after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-gradient-to-b after:from-background after:via-background/45 after:to-transparent after:content-['']">
-          <div className="pointer-events-auto flex h-full items-center gap-2 px-5">
+          <div className="pointer-events-auto flex h-full items-center gap-2 px-3 md:px-5">
+            <MenuButton />
             <div className="flex min-w-0 flex-1 items-center gap-1 text-xs">
               {project && (
                 <>
@@ -454,7 +458,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
                 </button>
               )}
             </div>
-            {!isPopOutWindow() && (
+            {!isPopOutWindow() && !narrow && (
               <Hint text={desktop?.popOut ? "Open in a separate window" : "Desktop only"}>
                 <Button
                   variant="ghost"

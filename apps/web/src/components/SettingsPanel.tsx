@@ -30,6 +30,9 @@ import { useRig } from "../store";
 import { AccountSettings } from "./AccountSettings";
 import { IntegrationsSettings } from "./IntegrationsSettings";
 import { MobileSettings } from "./MobileSettings";
+import { ComputersSettings, PhoneAccountSettings } from "./mobile/PhoneSettings";
+import { activeComputer } from "../lib/computers";
+import { mobile, nativeVersion } from "../lib/native";
 import { ProviderIcon } from "./ProviderIcon";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -45,7 +48,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Row(props: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-6 px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
       <div className="min-w-0">
         <div className="text-[13px] font-medium">{props.label}</div>
         {props.hint && <div className="mt-0.5 text-xs text-muted-foreground">{props.hint}</div>}
@@ -147,6 +150,8 @@ const SETTINGS_TABS = [
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 function loadSettingsTab(): SettingsTab {
+  // Phone app before pairing: open on the Mac tab, where the QR scan is.
+  if (mobile && !activeComputer()) return "mobile";
   try {
     const v = localStorage.getItem(SETTINGS_TAB_KEY);
     if (v && (SETTINGS_TABS as readonly string[]).includes(v)) return v as SettingsTab;
@@ -163,11 +168,11 @@ export function SettingsPanel() {
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-2xl px-6 py-8">
+      <div className="mx-auto max-w-2xl px-4 py-6 md:px-6 md:py-8">
         <h1 className="text-lg font-semibold">Settings</h1>
         <p className="mt-1 mb-6 text-[13px] text-muted-foreground">
-          These apply to new threads and to this Mac. Each thread can still change its own agent,
-          model and approval mode.
+          These apply to new threads and to this {mobile ? "phone" : "Mac"}. Each thread can still
+          change its own agent, model and approval mode.
         </p>
 
         <Tabs
@@ -180,13 +185,13 @@ export function SettingsPanel() {
             } catch {}
           }}
         >
-          <TabsList>
+          <TabsList className="max-w-full justify-start overflow-x-auto [scrollbar-width:none]">
             <TabsTrigger value="general">General</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="account">Account</TabsTrigger>
             <TabsTrigger value="integrations">Integrations</TabsTrigger>
-            <TabsTrigger value="mobile">Mobile</TabsTrigger>
-            <TabsTrigger value="shortcuts">Shortcuts</TabsTrigger>
+            <TabsTrigger value="mobile">{mobile ? "Mac" : "Mobile"}</TabsTrigger>
+            {!mobile && <TabsTrigger value="shortcuts">Shortcuts</TabsTrigger>}
             <TabsTrigger value="about">About</TabsTrigger>
           </TabsList>
 
@@ -242,6 +247,7 @@ export function SettingsPanel() {
               </Row>
             </Section>
 
+            {!mobile && (
             <Section title="Notifications">
               <Row
                 label="Notify me"
@@ -264,6 +270,7 @@ export function SettingsPanel() {
                 />
               </Row>
             </Section>
+            )}
           </TabsContent>
 
           <TabsContent value="appearance">
@@ -312,7 +319,7 @@ export function SettingsPanel() {
 
           <TabsContent value="account">
             <Section title="Account">
-              <AccountSettings />
+              {mobile ? <PhoneAccountSettings /> : <AccountSettings />}
             </Section>
           </TabsContent>
 
@@ -321,9 +328,15 @@ export function SettingsPanel() {
           </TabsContent>
 
           <TabsContent value="mobile">
-            <Section title="Phone on Wi‑Fi">
-              <MobileSettings />
-            </Section>
+            {mobile ? (
+              <Section title="Your Mac">
+                <ComputersSettings />
+              </Section>
+            ) : (
+              <Section title="Phone on Wi‑Fi">
+                <MobileSettings />
+              </Section>
+            )}
           </TabsContent>
 
           <TabsContent value="shortcuts">
@@ -343,12 +356,22 @@ export function SettingsPanel() {
           <TabsContent value="about">
             <Section title="About">
               <Row
-                label={`Rig Beta${server?.version ? ` ${server.version}` : ""}`}
-                hint="Beta build — updates download on their own."
+                label={
+                  mobile
+                    ? `Rig for ${nativeVersion ? "Android" : "phones"}${nativeVersion ? ` ${nativeVersion}` : ""}`
+                    : `Rig Beta${server?.version ? ` ${server.version}` : ""}`
+                }
+                hint={
+                  mobile
+                    ? server
+                      ? `Your Mac runs Rig ${server.version}.`
+                      : "Connect to your Mac to see its version."
+                    : "Beta build — updates download on their own."
+                }
               >
                 {desktop?.updates ? <UpdateCheckButton /> : null}
               </Row>
-              {server?.dataDir && (
+              {server?.dataDir && !mobile && (
                 <Row label="Data folder" hint={server.dataDir}>
                   {desktop?.revealData && (
                     <Button variant="outline" size="sm" onClick={() => void desktop?.revealData?.()}>

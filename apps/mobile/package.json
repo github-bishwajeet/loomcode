@@ -1,13 +1,14 @@
 {
   "name": "@rigcode/mobile",
-  "version": "0.6.53",
+  "version": "0.6.54",
   "private": true,
   "main": "expo/AppEntry.js",
   "scripts": {
     "start": "expo start",
     "ios": "expo run:ios",
     "android": "expo run:android",
-    "typecheck": "tsc -p . --noEmit"
+    "typecheck": "tsc -p . --noEmit",
+    "build:android": "node scripts/build-android.mjs"
   },
   "dependencies": {
     "@clerk/expo": "^4.18.8",

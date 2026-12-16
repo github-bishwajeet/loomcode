@@ -228,7 +228,7 @@ export function ChangesPanel({
     });
 
   return (
-    <aside className="flex w-[26rem] max-w-[45%] shrink-0 flex-col border-l bg-sidebar">
+    <aside className="flex shrink-0 flex-col border-l bg-sidebar max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 md:w-[26rem] md:max-w-[45%]">
       <div className="titlebar flex h-[52px] shrink-0 items-center gap-2 border-b px-3">
         <span className="text-sm font-medium">Changes</span>
         {status?.isRepo && (

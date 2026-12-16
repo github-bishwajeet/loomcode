@@ -116,7 +116,7 @@ export function ThreadIntegrations({ projectId }: { projectId: string }) {
     <TooltipProvider delayDuration={400}>
       <aside
         aria-label="Integrations"
-        className="pointer-events-none absolute inset-y-0 right-2 z-20 flex w-11 items-center"
+        className="pointer-events-none absolute inset-y-0 right-2 z-20 flex w-11 items-center max-md:hidden"
       >
         <ul className="pointer-events-auto flex max-h-[min(24rem,70%)] flex-col items-center gap-1.5 overflow-y-auto rounded-2xl border border-border/50 bg-background/70 p-1.5 shadow-sm backdrop-blur-md">
           {items.map((item) => (

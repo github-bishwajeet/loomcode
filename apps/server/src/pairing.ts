@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { networkInterfaces } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { dataDir } from "./config.js";
 
@@ -63,8 +63,10 @@ export function lanHosts(): string[] {
   return out;
 }
 
-export function pairUrl(host: string, port: number, token: string) {
+export function pairUrl(host: string, port: number, token: string, name?: string) {
+  // `host` may list several addresses (comma separated); the phone tries each.
   const q = new URLSearchParams({ host, port: String(port), token });
+  if (name) q.set("name", name);
   return `rigcode://pair?${q}`;
 }
 
@@ -79,7 +81,9 @@ export function pairingStatus(port: number, includeSecret: boolean): PairingStat
     port,
     hosts,
     pairUrl:
-      includeSecret && file.enabled && primary ? pairUrl(primary, port, file.token) : undefined,
+      includeSecret && file.enabled && primary
+        ? pairUrl(hosts.join(","), port, file.token, hostname().replace(/\.local$/, ""))
+        : undefined,
     bind,
   };
 }

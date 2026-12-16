@@ -5,8 +5,11 @@ import type {
   ThreadEvent,
   ThreadGroupsListResult,
 } from "@rigcode/contracts";
-import { applyPopOutSelection, bootPopOutParams } from "./pop-out-params";
 import { get, mergeEvents, selectThread, set, showToast } from "../store";
+import { activeComputer, updateComputer, useComputers } from "./computers";
+import { mobile, native } from "./native";
+import { draftsOf, drainQueue, isDraftId, offlineRequest, syncDrafts } from "./offline";
+import { applyPopOutSelection, bootPopOutParams } from "./pop-out-params";
 import { notify } from "./settings";
 
 export type InstallProgressMsg = Extract<ServerMessage, { type: "providers.installProgress" }>;
@@ -34,6 +37,86 @@ async function locateServer(): Promise<string> {
   const res = await fetch("/__rig/server");
   if (!res.ok) throw new Error("server not running");
   return ((await res.json()) as ServerLocation).wsUrl;
+}
+
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+/** Query string the phone app authenticates with (pairing code or the account's Clerk JWT). */
+let phoneAuth = "";
+let phoneBase = "";
+
+/**
+ * A server URL for `/__rig/…` paths: relative on desktop and web, the paired Mac's address (with
+ * its pairing code) in the phone app.
+ */
+export function serverUrl(path: string): string {
+  if (!mobile || !path.startsWith("/")) return path;
+  const c = activeComputer();
+  const base = phoneBase || (c ? `http://${c.lastHost ?? c.hosts[0]}:${c.port}` : "");
+  const auth = phoneAuth || (c?.token ? `token=${encodeURIComponent(c.token)}` : "");
+  if (!base) return path;
+  return `${base}${path}${auth ? `${path.includes("?") ? "&" : "?"}${auth}` : ""}`;
+}
+
+/** Phone app: opens a socket to every address the Mac had and keeps the first that answers. */
+async function openPaired(): Promise<WebSocket> {
+  const c = activeComputer();
+  if (!c) throw new Error("No Mac paired");
+  let auth = c.token ? `token=${encodeURIComponent(c.token)}` : "";
+  if (!auth) {
+    const jwt = await native("token", {}).catch(() => null);
+    if (!jwt) {
+      useComputers.setState({ problem: "Sign in again in Settings to reach your Mac." });
+      throw new Error("no account token");
+    }
+    auth = `clerkJwt=${encodeURIComponent(jwt)}`;
+  }
+  const hosts = [...new Set([c.lastHost, ...c.hosts].filter((h): h is string => !!h))];
+  const tries = hosts.map((host) => {
+    const socket = new WebSocket(`ws://${host}:${c.port}/ws?${auth}`);
+    return { host, socket };
+  });
+  try {
+    const winner = await new Promise<{ host: string; socket: WebSocket }>((resolve, reject) => {
+      let failed = 0;
+      const timer = setTimeout(() => reject(new Error("timeout")), 5000);
+      for (const t of tries) {
+        t.socket.onopen = () => {
+          clearTimeout(timer);
+          resolve(t);
+        };
+        t.socket.onerror = () => {
+          if (++failed === tries.length) {
+            clearTimeout(timer);
+            reject(new Error("unreachable"));
+          }
+        };
+      }
+    });
+    for (const t of tries) if (t !== winner) t.socket.close();
+    if (winner.host !== c.lastHost) updateComputer(c.id, { lastHost: winner.host });
+    phoneAuth = auth;
+    phoneBase = `http://${winner.host}:${c.port}`;
+    useComputers.setState({ problem: null });
+    return winner.socket;
+  } catch (err) {
+    for (const t of tries) t.socket.close();
+    useComputers.setState({
+      problem: `Can't reach ${c.name}. Check it's on the same Wi‑Fi, Rig is open there, and Wi‑Fi pairing is on in Settings → Mobile.`,
+    });
+    throw err;
+  }
+}
+
+/** Drops the connection and connects again (after pairing or switching Macs). */
+export function reconnect() {
+  clearTimeout(retryTimer);
+  retryMs = 500;
+  const old = ws;
+  ws = null;
+  old?.close();
+  rejectInflight("Disconnected from Rig server");
+  set({ status: "disconnected", streaming: {}, thinking: {} });
+  void connect();
 }
 
 function rejectInflight(message: string) {
@@ -64,20 +147,36 @@ function flushDeferred() {
 }
 
 export async function connect() {
+  clearTimeout(retryTimer);
+  if (mobile && !activeComputer()) {
+    // Nothing to connect to until a Mac is paired; the app stays usable offline.
+    rejectInflight("Not connected to a Mac");
+    set({ status: "disconnected" });
+    return;
+  }
   set({ status: get().status === "connected" ? "connected" : "connecting" });
-  let url: string;
+  let socket: WebSocket;
   try {
-    url = await locateServer();
+    socket = mobile ? await openPaired() : new WebSocket(await locateServer());
   } catch {
     return scheduleReconnect();
   }
-  const socket = new WebSocket(url);
+  if (ws && ws !== socket) {
+    socket.close(); // another attempt won
+    return;
+  }
   ws = socket;
-  socket.onopen = () => {
+  const opened = () => {
     if (ws !== socket) return;
     flushDeferred();
   };
-  socket.onmessage = (e) => onMessage(JSON.parse(e.data) as ServerMessage);
+  socket.onopen = opened;
+  socket.onerror = null;
+  if (socket.readyState === WebSocket.OPEN) opened();
+  socket.onmessage = (e) => {
+    if (ws !== socket) return;
+    onMessage(JSON.parse(e.data) as ServerMessage);
+  };
   socket.onclose = () => {
     if (ws !== socket) return;
     ws = null;
@@ -161,12 +260,20 @@ function notifyAbout(e: ThreadEvent) {
 }
 
 function scheduleReconnect() {
-  if (get().status !== "connecting") set({ status: "disconnected" });
-  setTimeout(connect, retryMs);
-  retryMs = Math.min(retryMs * 2, 5000);
+  if (mobile) {
+    // Offline on a phone: commands waiting for the socket get the offline answer instead.
+    for (const d of deferred.splice(0)) offlineRequest(d.command).then(d.resolve, d.reject);
+    set({ status: "disconnected" });
+  } else if (get().status !== "connecting") set({ status: "disconnected" });
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(connect, retryMs);
+  retryMs = Math.min(retryMs * 2, mobile ? 10_000 : 5000);
 }
 
 export function request<T = unknown>(command: Command): Promise<T> {
+  // Phone app with no Mac reachable: answer from what's saved on the phone.
+  if (mobile && get().status === "disconnected" && (!ws || ws.readyState !== WebSocket.OPEN))
+    return offlineRequest(command) as Promise<T>;
   return new Promise<T>((resolve, reject) => {
     sendCommand(command, resolve as (v: unknown) => void, reject);
   });
@@ -234,14 +341,19 @@ function onMessage(msg: ServerMessage) {
         server: msg.server,
         providers: msg.providers,
         projects: Object.fromEntries(msg.projects.map((p) => [p.id, p])),
-        threads: Object.fromEntries(msg.threads.map((t) => [t.id, t])),
+        threads: {
+          ...(mobile ? draftsOf(get().threads) : {}),
+          ...Object.fromEntries(msg.threads.map((t) => [t.id, t])),
+        },
       });
       // Drop cached events for deleted threads; catch up on the rest.
       const { events, selectedThreadId, threads } = get();
       const kept = Object.fromEntries(Object.entries(events).filter(([id]) => threads[id]));
       set({ events: kept });
-      for (const id of Object.keys(kept)) void loadThread(id);
+      for (const id of Object.keys(kept)) if (!isDraftId(id)) void loadThread(id);
       if (selectedThreadId && !threads[selectedThreadId]) set({ selectedThreadId: null });
+      if (mobile) void syncDrafts();
+      for (const id of Object.keys(get().queued)) drainQueue(id);
       void refreshThreadGroups();
       // Prefer query deep-link over the last locally selected thread in pop-out windows.
       if (bootPopOutParams()?.popout) applyPopOutSelection();
@@ -262,6 +374,7 @@ function onMessage(msg: ServerMessage) {
       return;
     case "thread.upserted":
       set((s) => ({ threads: { ...s.threads, [msg.thread.id]: msg.thread } }));
+      if (msg.thread.status !== "running") drainQueue(msg.thread.id);
       return;
     case "thread.removed":
       set((s) => {

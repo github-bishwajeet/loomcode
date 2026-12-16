@@ -1,0 +1,109 @@
+/**
+ * The phone app: this same UI inside the Rig Android/iOS shell (apps/mobile), which talks to a
+ * paired Mac over Wi‑Fi. The shell injects `window.rigNativeShell` before the page loads and
+ * answers calls through `window.__rigNative`.
+ *
+ * In a browser, `?mobile` (remembered) turns phone mode on for development; native calls then fail
+ * and the UI falls back to pasting a pairing code.
+ */
+
+type Shell = {
+  platform: "android" | "ios";
+  version: string;
+  /** JSON `{ host, port, token }` the old native screens saved (app ≤ 0.6.53). */
+  legacyPair?: string | null;
+};
+
+const shell = (window as unknown as { rigNativeShell?: Shell }).rigNativeShell;
+
+export const mobile: boolean = (() => {
+  if (shell) return true;
+  try {
+    const q = new URLSearchParams(location.search);
+    if (q.has("mobile")) localStorage.setItem("rig.mobile", q.get("mobile") === "0" ? "0" : "1");
+    return localStorage.getItem("rig.mobile") === "1";
+  } catch {
+    return false;
+  }
+})();
+
+/** Version of the installed phone app, or null in a browser. */
+export const nativeVersion = shell?.version ?? null;
+
+/** Pairing from before the phone app showed this UI, if any. */
+export function legacyPair(): { host: string; port: number; token: string } | null {
+  try {
+    const p = shell?.legacyPair ? JSON.parse(shell.legacyPair) : null;
+    return p && typeof p.host === "string" && p.host && typeof p.token === "string" && p.token
+      ? { host: p.host, port: Number(p.port) || 4580, token: p.token }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Signed-in account as the shell's Clerk session reports it. */
+export type NativeAccount = { signedIn: boolean; userId: string | null; email: string | null };
+
+type Calls = {
+  /** Camera QR scan; resolves with the code's text, or null when cancelled. */
+  scanQr: [Record<string, never>, string | null];
+  account: [Record<string, never>, NativeAccount];
+  signIn: [{ provider: "google" | "github" }, NativeAccount];
+  signOut: [Record<string, never>, NativeAccount];
+  /** A fresh Clerk JWT for the Mac (it accepts the linked account instead of a pairing code). */
+  token: [Record<string, never>, string | null];
+  /** Finds a Mac signed into the same account on this Wi‑Fi. */
+  discover: [Record<string, never>, { host: string; port: number; name: string } | null];
+  openUrl: [{ url: string }, boolean];
+  setStatusBar: [{ dark: boolean }, boolean];
+  exitApp: [Record<string, never>, boolean];
+};
+
+type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
+const pending = new Map<string, Pending>();
+let nextId = 0;
+
+type Listener = (event: string, data: unknown) => void;
+const listeners = new Set<Listener>();
+
+type Bridge = {
+  reply: (id: string, ok: boolean, value: unknown) => void;
+  event: (name: string, data: unknown) => void;
+};
+
+(window as unknown as { __rigNative: Bridge }).__rigNative = {
+  reply(id, ok, value) {
+    const p = pending.get(id);
+    if (!p) return;
+    pending.delete(id);
+    if (ok) p.resolve(value);
+    else p.reject(new Error(String(value)));
+  },
+  event(name, data) {
+    for (const fn of listeners) fn(name, data);
+  },
+};
+
+/** Calls the phone shell. Rejects in a browser. */
+export function native<K extends keyof Calls>(method: K, args: Calls[K][0]): Promise<Calls[K][1]> {
+  const post = (window as unknown as { ReactNativeWebView?: { postMessage: (s: string) => void } })
+    .ReactNativeWebView;
+  if (!post) return Promise.reject(new Error("Only in the Rig phone app"));
+  const id = `n${++nextId}`;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    post.postMessage(JSON.stringify({ id, method, args }));
+  });
+}
+
+export const hasNative = () =>
+  !!(window as unknown as { ReactNativeWebView?: unknown }).ReactNativeWebView;
+
+/** Events from the shell: "back" (Android back button), "resume" (app back in front). */
+export function onNative(fn: Listener) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}

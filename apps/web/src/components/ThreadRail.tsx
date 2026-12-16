@@ -104,7 +104,7 @@ export function ThreadRail({
   return (
     <nav
       aria-label="Jump to turn"
-      className="pointer-events-none absolute inset-y-0 left-3 z-20 w-10"
+      className="pointer-events-none absolute inset-y-0 left-3 z-20 w-10 max-md:hidden"
     >
       <div
         role="slider"

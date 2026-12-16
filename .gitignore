@@ -13,3 +13,5 @@ apps/desktop/.cache
 # Expo prebuild (generated)
 apps/mobile/android/
 apps/mobile/ios/
+apps/mobile/.web-dist/
+apps/mobile/release/

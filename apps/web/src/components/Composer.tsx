@@ -15,6 +15,8 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
+import { mobile } from "../lib/native";
+import { isDraftId } from "../lib/offline";
 import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
 import { FOCUS_COMPOSER_EVENT, PREFILL_COMPOSER_EVENT } from "../lib/shortcuts";
@@ -152,7 +154,10 @@ export function Composer(props: {
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
 
-  useEffect(() => input.current?.focus(), []);
+  // Desktop: ready to type. Phone: opening a thread shouldn't pop the keyboard over it.
+  useEffect(() => {
+    if (!mobile) input.current?.focus();
+  }, []);
 
   useEffect(() => {
     const onFocus = () => {
@@ -268,10 +273,11 @@ export function Composer(props: {
 
   const submit = async () => {
     const value = text.trim();
-    if ((!value && !images.length) || !connected) return;
+    if ((!value && !images.length) || (!connected && !mobile)) return;
     const item = { id: crypto.randomUUID(), text: value, images };
     clear();
-    if (running || queue.length) {
+    // Phone app offline (or a thread started offline): kept until the Mac is reachable.
+    if (running || queue.length || !connected || isDraftId(thread.id)) {
       set((s) => ({
         queued: { ...s.queued, [thread.id]: [...(s.queued[thread.id] ?? []), item] },
       }));
@@ -287,6 +293,7 @@ export function Composer(props: {
   const sending = useRef(false);
   useEffect(() => {
     const next = queue[0];
+    if (mobile) return; // the phone app sends its queue from lib/offline.ts
     if (running || !connected || !next || sending.current) return;
     sending.current = true;
     void sendMessage(thread.id, next).then((ok) => {
@@ -327,7 +334,8 @@ export function Composer(props: {
       e.preventDefault();
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // On a phone keyboard Enter is a new line; the send button sends.
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !mobile) {
       e.preventDefault();
       void submit();
     }
@@ -509,7 +517,7 @@ export function Composer(props: {
                   size="icon-sm"
                   aria-label={running ? "Queue" : "Send"}
                   title={running ? "Send when the agent is done" : undefined}
-                  disabled={empty || !connected}
+                  disabled={empty || (!connected && !mobile)}
                   onClick={() => void submit()}
                   className={cn(
                     "ml-1.5 size-7 rounded-full shadow-xs transition-all duration-150 enabled:shadow-primary/24 enabled:hover:scale-105 disabled:bg-foreground/12 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none disabled:hover:scale-100",

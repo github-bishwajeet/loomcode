@@ -1,16 +1,43 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { installAutoConnect, pairWithCode } from "./components/mobile/pair";
 import { connect, request } from "./lib/connection";
+import { savePaired, useComputers } from "./lib/computers";
+import { legacyPair, mobile, native, onNative } from "./lib/native";
+import { installOffline } from "./lib/offline";
 import { desktop } from "./lib/desktop";
 import { RigClerkProvider } from "./lib/clerk";
 import "./lib/settings"; // applies the theme before the first paint
 import { installShortcuts } from "./lib/shortcuts";
-import { get } from "./store";
+import { get, set } from "./store";
 import "./index.css";
 
 if (desktop) document.documentElement.classList.add("desktop", `desktop-${desktop.platform}`);
+if (mobile) {
+  document.documentElement.classList.add("mobile");
+  // Upgrading from the old native screens: keep the Mac they paired with.
+  const legacy = legacyPair();
+  if (legacy && !useComputers.getState().computers.length)
+    savePaired({ hosts: [legacy.host], port: legacy.port, token: legacy.token, name: "Mac" });
+  installOffline();
+  // Android back: close the drawer, leave a page, open the drawer, then leave the app.
+  onNative((event, data) => {
+    if (event === "resume" && get().status !== "connected") void connect();
+    if (event === "pair" && typeof data === "string") pairWithCode(data);
+    if (event !== "back") return;
+    const s = get();
+    if (s.drawerOpen) return set({ drawerOpen: false });
+    if (s.view !== "thread") return set({ view: "thread" });
+    if (s.selectedThreadId) return set({ drawerOpen: true });
+    void native("exitApp", {}).catch(() => {});
+  });
+}
 connect();
+installAutoConnect();
+// A rigcode://pair link that opened the app (set by the shell before this ran).
+const pairLink = (window as unknown as { __rigPairLink?: string }).__rigPairLink;
+if (mobile && pairLink) pairWithCode(pairLink);
 installShortcuts();
 
 /** When Rig comes back to the foreground, re-check agent sign-in without waiting for the poll. */
