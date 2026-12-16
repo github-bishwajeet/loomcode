@@ -8,6 +8,7 @@ import { Component, useCallback, useEffect, useState, type ErrorInfo, type React
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Pressable,
   SafeAreaView,
   Text,
@@ -161,22 +162,45 @@ function ClerkRoot() {
   return <SignedInApp />;
 }
 
+/** Deep-link Clerk returns to after Google/GitHub — must match AndroidManifest schemes. */
+const OAUTH_REDIRECT = "ai.rigcode.mobile://callback";
+
 function WelcomeScreen() {
   const { startSSOFlow } = useSSO();
   const [busy, setBusy] = useState<"google" | "github" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
 
+  useEffect(() => {
+    void WebBrowser.warmUpAsync().catch(() => {});
+    return () => {
+      void WebBrowser.coolDownAsync().catch(() => {});
+    };
+  }, []);
+
   const oauth = async (which: "google" | "github") => {
     setBusy(which);
     setErr(null);
     try {
-      // Exact allowlisted URL (Linking.createURL can emit /// which Clerk rejects).
-      const { createdSessionId, setActive } = await startSSOFlow({
+      // Prefer the exact allowlisted scheme; fall back to Linking if Clerk rejects it.
+      const redirectUrl =
+        Linking.createURL("callback", { scheme: "ai.rigcode.mobile" }) || OAUTH_REDIRECT;
+      const { createdSessionId, setActive, authSessionResult } = await startSSOFlow({
         strategy: which === "google" ? "oauth_google" : "oauth_github",
-        redirectUrl: "ai.rigcode.mobile://callback",
+        redirectUrl: redirectUrl.includes("://") ? redirectUrl : OAUTH_REDIRECT,
       });
-      if (createdSessionId && setActive) await setActive({ session: createdSessionId });
+      if (authSessionResult?.type === "cancel" || authSessionResult?.type === "dismiss") {
+        setErr("Sign-in was cancelled");
+        return;
+      }
+      if (createdSessionId && setActive) {
+        await setActive({ session: createdSessionId });
+        return;
+      }
+      // Some Clerk builds return the session only via the redirect URL params.
+      if (!createdSessionId) {
+        setErr("Sign-in didn’t finish — try again. If the browser stayed open, close it and return to Rig.");
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Sign-in failed");
     } finally {
@@ -196,31 +220,36 @@ function WelcomeScreen() {
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
-      <View style={styles.pad}>
-        <Text style={styles.title}>Rig</Text>
-        <Text style={styles.sub}>
-          Sign in with the same Google or GitHub account as on your Mac. We'll find Rig on this
-          Wi‑Fi and sync threads from the desktop.
+      <View style={[styles.pad, styles.center, { flex: 1 }]}>
+        <Image
+          source={require("./assets/icon.png")}
+          style={{ width: 72, height: 72, borderRadius: 16, marginBottom: 20 }}
+          accessibilityLabel="Rig"
+        />
+        <Text style={[styles.title, { textAlign: "center" }]}>Rig</Text>
+        <Text style={[styles.sub, { textAlign: "center", maxWidth: 320 }]}>
+          Same account as on your Mac. Sign in once — we’ll find the desktop on this Wi‑Fi and open
+          your threads.
         </Text>
-        {err ? <Text style={styles.err}>{err}</Text> : null}
-        <Pressable
-          style={styles.btn}
-          disabled={!!busy}
-          onPress={() => void oauth("google")}
-        >
-          <Text style={styles.btnText}>{busy === "google" ? "Opening Google…" : "Continue with Google"}</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.btn, styles.btnSecondary]}
-          disabled={!!busy}
-          onPress={() => void oauth("github")}
-        >
-          <Text style={styles.btnText}>
-            {busy === "github" ? "Opening GitHub…" : "Continue with GitHub"}
-          </Text>
-        </Pressable>
-        <Pressable onPress={() => setAdvanced(true)} style={{ marginTop: 20 }}>
-          <Text style={styles.link}>Advanced: pair with QR / code</Text>
+        {err ? <Text style={[styles.err, { textAlign: "center" }]}>{err}</Text> : null}
+        <View style={{ width: "100%", maxWidth: 360, marginTop: 8, gap: 10 }}>
+          <Pressable style={styles.btn} disabled={!!busy} onPress={() => void oauth("google")}>
+            <Text style={styles.btnText}>
+              {busy === "google" ? "Opening Google…" : "Continue with Google"}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.btn, styles.btnSecondary]}
+            disabled={!!busy}
+            onPress={() => void oauth("github")}
+          >
+            <Text style={styles.btnText}>
+              {busy === "github" ? "Opening GitHub…" : "Continue with GitHub"}
+            </Text>
+          </Pressable>
+        </View>
+        <Pressable onPress={() => setAdvanced(true)} style={{ marginTop: 28 }}>
+          <Text style={styles.link}>Use pairing code instead</Text>
         </Pressable>
       </View>
     </SafeAreaView>

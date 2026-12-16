@@ -2,7 +2,7 @@
   "expo": {
     "name": "Rig",
     "slug": "rigcode",
-    "version": "0.6.48",
+    "version": "0.6.49",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,6 +11,8 @@
       "rigcode"
     ],
     "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
       "backgroundColor": "#0a0a0a"
     },
     "runtimeVersion": {
@@ -25,21 +27,46 @@
       "bundleIdentifier": "ai.rigcode.mobile",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Rig connects to the Rig desktop app on your Mac over Wi‑Fi.",
-        "NSBonjourServices": []
+        "NSBonjourServices": [],
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "ai.rigcode.mobile",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#0a0a0a"
-      }
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["BROWSABLE", "DEFAULT"],
+          "data": [
+            { "scheme": "ai.rigcode.mobile" },
+            { "scheme": "rigcode" }
+          ]
+        }
+      ]
     },
     "plugins": [
       "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#0a0a0a"
+        }
+      ],
       "expo-updates",
-      "expo-splash-screen",
       "expo-secure-store",
       "expo-web-browser"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "28112b28-cac9-472b-8013-231277a91192"
+      }
+    }
   }
 }
