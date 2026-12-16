@@ -46,6 +46,13 @@ export type RuntimeState =
 
 const MARKER = ".verified";
 
+/** On-disk binary name — `claude.exe` on Windows, `claude` elsewhere. */
+export function claudeBinaryName(spec?: RuntimeSpec | null): string {
+  const fromSpec = spec?.claude.sources[0]?.path?.split(/[/\\]/).pop();
+  if (fromSpec) return fromSpec;
+  return process.platform === "win32" ? "claude.exe" : "claude";
+}
+
 export function readSpec(appDir: string): RuntimeSpec | null {
   try {
     return JSON.parse(readFileSync(join(appDir, "runtime.json"), "utf8")) as RuntimeSpec;
@@ -80,16 +87,17 @@ export class Runtime {
 
   /** Where the server should look for the binary. */
   get claudePath() {
-    return join(Runtime.dir(this.root, this.spec), "claude");
+    return join(Runtime.dir(this.root, this.spec), claudeBinaryName(this.spec));
   }
 
   /** Whether this spec's binary is in place and was verified when it was installed. */
   static installed(root: string, spec: RuntimeSpec) {
     const dir = Runtime.dir(root, spec);
+    const bin = claudeBinaryName(spec);
     try {
       return (
         readFileSync(join(dir, MARKER), "utf8").trim() === spec.claude.sha256 &&
-        statSync(join(dir, "claude")).size === spec.claude.size
+        statSync(join(dir, bin)).size === spec.claude.size
       );
     } catch {
       return false;
@@ -178,12 +186,13 @@ export async function install(
       const bin = join(out, source.path);
       if (statSync(bin).size !== claude.size || (await sha256File(bin)) !== claude.sha256)
         throw new Error("the download didn't match the expected file");
-      chmodSync(bin, 0o755);
+      if (process.platform !== "win32") chmodSync(bin, 0o755);
 
       const dir = Runtime.dir(root, spec);
+      const destName = claudeBinaryName(spec);
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      renameSync(bin, join(dir, "claude"));
+      renameSync(bin, join(dir, destName));
       writeFileSync(join(dir, MARKER), `${claude.sha256}\n`);
       rmSync(work, { recursive: true, force: true });
       log(`Claude ${claude.version} installed`);

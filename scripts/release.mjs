@@ -118,6 +118,14 @@ for (const name of [`Rig-macOS-${arch}.dmg`, `Loom-macOS-${arch}.dmg`]) {
   copyFileSync(dmg, join(upload, name));
   files.push(join(upload, name));
 }
+// Optional Windows zip from a prior `RIG_PLATFORM=win32` package (or attach-windows-release.mjs).
+for (const name of ["Rig-windows-x64.zip", "Rig-windows-arm64.zip"]) {
+  const win = join(release, name);
+  if (!existsSync(win)) continue;
+  copyFileSync(win, join(upload, name));
+  files.push(join(upload, name));
+  console.log(`  windows  including ${name}`);
+}
 writeFileSync(join(upload, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 files.push(join(upload, "latest.json"));
 

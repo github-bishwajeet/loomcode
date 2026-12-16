@@ -1,9 +1,11 @@
-// Builds a standalone desktop app: release/Rig-<platform>-<arch>/Rig.app (+ .dmg on macOS).
+// Builds a standalone desktop app: release/Rig-<platform>-<arch>/…
+//   macOS → Rig.app + .dmg + latest.json packs
+//   Windows → folder + Rig-windows-<arch>.zip (cross-build with RIG_PLATFORM=win32 RIG_ARCH=x64)
 //
 //   stage/
 //     main.cjs, preload.cjs        Electron main process
 //     server/index.mjs             Rig server + Agent SDK, bundled into one file
-//     server/node_modules/node-pty the terminal's native PTY (prebuilt, this platform only)
+//     server/node_modules/node-pty the terminal's native PTY (prebuilt, target platform)
 //     web/                         built UI
 //     runtime.json                 the Claude binary to download on first launch (not shipped:
 //                                  it's half the app's size; see apps/desktop/src/runtime.ts)
@@ -53,7 +55,11 @@ const serverDir = join(root, "apps/server");
 const webDir = join(root, "apps/web");
 const stage = join(desktopDir, "stage");
 const release = join(desktopDir, "release");
-const { platform, arch } = process;
+// Cross-package from Mac: RIG_PLATFORM=win32 RIG_ARCH=x64 bun run package
+const platform = process.env.RIG_PLATFORM || process.platform;
+const arch = process.env.RIG_ARCH || process.arch;
+const cross = platform !== process.platform || arch !== process.arch;
+const claudeBinName = platform === "win32" ? "claude.exe" : "claude";
 
 const pkg = JSON.parse(readFileSync(join(desktopDir, "package.json"), "utf8"));
 const electronVersion = JSON.parse(
@@ -65,6 +71,10 @@ const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: "inherit" 
 
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
+if (!cross) {
+  rmSync(release, { recursive: true, force: true });
+}
+mkdirSync(release, { recursive: true });
 
 step("Building web UI");
 run("bun", ["run", "build"], webDir);
@@ -103,21 +113,19 @@ await build({
 step("Bundling Electron main + preload");
 run("node", ["scripts/build.mjs", stage], desktopDir);
 
-step(`Preparing the Claude binary for ${platform}-${arch}`);
+step(`Preparing the Claude binary for ${platform}-${arch}${cross ? " (cross)" : ""}`);
 const sdkName = `@anthropic-ai/claude-agent-sdk-${platform}-${arch}`;
-const serverRequire = createRequire(
-  join(realpathSync(join(serverDir, "node_modules/@anthropic-ai/claude-agent-sdk")), "sdk.mjs"),
-);
-const binaryPkgDir = realpathSync(dirname(serverRequire.resolve(`${sdkName}/package.json`)));
+const cacheDir = join(desktopDir, ".cache");
+mkdirSync(cacheDir, { recursive: true });
+const binaryPkgDir = resolveClaudeSdkDir(sdkName, cacheDir);
 const claudeVersion = JSON.parse(readFileSync(join(binaryPkgDir, "package.json"), "utf8")).version;
-const claudeBin = join(binaryPkgDir, "claude");
+const claudeBin = join(binaryPkgDir, claudeBinName);
+if (!existsSync(claudeBin)) throw new Error(`Missing ${claudeBin} in ${sdkName}`);
 const claudeSha = createHash("sha256").update(readFileSync(claudeBin)).digest("hex");
 // xz makes it about a third smaller than npm's gzip. Slow (a minute), so it's cached by hash.
 const claudeArchiveName = `rig-claude-${claudeVersion}-${platform}-${arch}.tar.xz`;
-const cacheDir = join(desktopDir, ".cache");
 const cachedArchive = join(cacheDir, `${claudeSha.slice(0, 16)}-${claudeArchiveName}`);
 if (!existsSync(cachedArchive)) {
-  mkdirSync(cacheDir, { recursive: true });
   console.log("  compressing (about a minute)…");
   execFileSync(
     "tar",
@@ -129,7 +137,7 @@ if (!existsSync(cachedArchive)) {
       "xz:compression-level=9,xz:threads=0",
       "-C",
       binaryPkgDir,
-      "claude",
+      claudeBinName,
     ],
     { env: { ...process.env, COPYFILE_DISABLE: "1" } },
   );
@@ -144,13 +152,13 @@ const runtimeSpec = {
       {
         // Published once per Claude version by scripts/release.mjs, in its own release.
         url: `https://github.com/github-bishwajeet/rigcode/releases/download/claude-${claudeVersion}/${claudeArchiveName}`,
-        path: "claude",
+        path: claudeBinName,
         size: readFileSync(cachedArchive).length,
       },
       {
         // Fallback: the same binary from Anthropic's npm package.
         url: `https://registry.npmjs.org/${sdkName}/-/${sdkName.split("/")[1]}-${claudeVersion}.tgz`,
-        path: "package/claude",
+        path: `package/${claudeBinName}`,
       },
     ],
   },
@@ -160,7 +168,16 @@ writeFileSync(join(stage, "runtime.json"), `${JSON.stringify(runtimeSpec, null, 
 writeFileSync(
   join(stage, "package.json"),
   JSON.stringify(
-    { name: "rig", productName: "Rig", version: pkg.version, main: "main.cjs", private: true },
+    {
+      name: "rig",
+      productName: "Rig",
+      version: pkg.version,
+      main: "main.cjs",
+      private: true,
+      // Required by @electron/packager for Windows file version metadata.
+      author: "jeetstack",
+      description: "Rig — coding agents with a window",
+    },
     null,
     2,
   ),
@@ -172,11 +189,12 @@ if (platform === "darwin") {
   icon = makeMacIcon(join(desktopDir, "icon.png"), join(desktopDir, "build"));
 }
 
-step(`Packaging with Electron ${electronVersion}`);
-rmSync(release, { recursive: true, force: true });
+step(`Packaging with Electron ${electronVersion} (${platform}-${arch})`);
+const packOut = join(release, `_pack-${platform}-${arch}`);
+rmSync(packOut, { recursive: true, force: true });
 const [outDir] = await packager({
   dir: stage,
-  out: release,
+  out: packOut,
   name: "Rig",
   executableName: "Rig",
   appBundleId: "dev.rigcode.app",
@@ -194,18 +212,30 @@ const [outDir] = await packager({
   protocols: [{ name: "Rig", schemes: ["rigcode"] }],
 });
 
+const base = `https://github.com/github-bishwajeet/rigcode/releases/download/v${pkg.version}`;
+mkdirSync(join(release, "runtime"), { recursive: true });
+cpSync(cachedArchive, join(release, "runtime", claudeArchiveName));
+writeFileSync(
+  join(release, "runtime", `${platform}-${arch}-runtime.json`),
+  `${JSON.stringify(runtimeSpec, null, 2)}\n`,
+);
+
 if (platform === "darwin") {
   step("Signing (ad-hoc) and creating DMG");
   const appPath = join(outDir, "Rig.app");
+  const stableApp = join(release, `Rig-darwin-${arch}`);
+  rmSync(stableApp, { recursive: true, force: true });
+  mkdirSync(stableApp, { recursive: true });
+  run("ditto", [appPath, join(stableApp, "Rig.app")]);
   // Ad-hoc signature so macOS on Apple Silicon will run it; not notarized.
-  run("codesign", ["--force", "--deep", "--sign", "-", appPath]);
+  run("codesign", ["--force", "--deep", "--sign", "-", join(stableApp, "Rig.app")]);
   const dmg = join(release, `Rig-${pkg.version}-${arch}.dmg`);
   // The disk image window: the app, a shortcut to drag it onto, and first launch help. macOS
   // blocks a browser-downloaded app before it runs, so this note is the only help Rig can give.
   const dmgDir = join(release, "dmg");
   rmSync(dmgDir, { recursive: true, force: true });
   mkdirSync(dmgDir, { recursive: true });
-  run("ditto", [appPath, join(dmgDir, "Rig.app")]);
+  run("ditto", [join(stableApp, "Rig.app"), join(dmgDir, "Rig.app")]);
   symlinkSync("/Applications", join(dmgDir, "Applications"));
   writeFileSync(join(dmgDir, "If Rig won't open.txt"), FIRST_LAUNCH_NOTE);
   run("hdiutil", [
@@ -226,16 +256,13 @@ if (platform === "darwin") {
   // Rig-macOS-<arch>.dmg) is the fallback; normally the updater fetches only the packs that changed.
   step("Building update packs");
   const bytes = readFileSync(dmg);
-  const base = `https://github.com/github-bishwajeet/rigcode/releases/download/v${pkg.version}`;
-  const { files, packs } = buildPacks(appPath, join(release, "packs"));
+  const { files, packs } = buildPacks(join(stableApp, "Rig.app"), join(release, "packs"));
   for (const p of packs)
     console.log(`  ${p.name.padEnd(9)} ${(p.size / 1e6).toFixed(1).padStart(6)} MB  ${p.file}`);
-  // Mobile remote console (same release channel as Mac). Attach APK/IPA via
-  // `node scripts/attach-mobile-release.mjs` after EAS build; placeholders keep the feed shape stable.
-  const mobileBase = {
-    ios: { version: pkg.version, url: `${base}/Rig-ios.ipa` },
-    android: { version: pkg.version, url: `${base}/Rig-android.apk` },
-  };
+  // Mobile + Windows sit on the same channel. Attach APK/IPA/zip after packaging when needed.
+  const previous = existsSync(join(release, "latest.json"))
+    ? JSON.parse(readFileSync(join(release, "latest.json"), "utf8"))
+    : {};
   const manifest = {
     version: pkg.version,
     url: `${base}/Rig-macOS-${arch}.dmg`,
@@ -243,19 +270,77 @@ if (platform === "darwin") {
     size: bytes.length,
     packs: packs.map((p) => ({ ...p, url: `${base}/${p.file}` })),
     files,
-    mobile: mobileBase,
+    mobile: previous.mobile ?? {
+      ios: { version: pkg.version, url: `${base}/Rig-ios.ipa` },
+      android: { version: pkg.version, url: `${base}/Rig-android.apk` },
+    },
+    windows: previous.windows,
   };
   writeFileSync(join(release, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  // The Claude archive, uploaded by scripts/release.mjs if its release doesn't exist yet.
-  mkdirSync(join(release, "runtime"), { recursive: true });
-  cpSync(cachedArchive, join(release, "runtime", claudeArchiveName));
   writeFileSync(
     join(release, "runtime", "runtime.json"),
     `${JSON.stringify(runtimeSpec, null, 2)}\n`,
   );
-  console.log(`\n✔ App: ${appPath}\n✔ DMG: ${dmg}\n✔ Feed: ${join(release, "latest.json")}`);
+  rmSync(packOut, { recursive: true, force: true });
+  console.log(`\n✔ App: ${join(stableApp, "Rig.app")}\n✔ DMG: ${dmg}\n✔ Feed: ${join(release, "latest.json")}`);
+} else if (platform === "win32") {
+  step("Creating Windows zip");
+  const folderName = `Rig-win32-${arch}`;
+  const stableDir = join(release, folderName);
+  rmSync(stableDir, { recursive: true, force: true });
+  run("ditto", [outDir, stableDir]);
+  const zipName = `Rig-windows-${arch}.zip`;
+  const zipPath = join(release, zipName);
+  rmSync(zipPath, { force: true });
+  // ditto zip keeps a single top-level folder Windows users can extract.
+  run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", stableDir, zipPath]);
+  const bytes = readFileSync(zipPath);
+  const win = {
+    version: pkg.version,
+    url: `${base}/${zipName}`,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    size: bytes.length,
+    arch,
+  };
+  const manifestPath = join(release, "latest.json");
+  const manifest = existsSync(manifestPath)
+    ? JSON.parse(readFileSync(manifestPath, "utf8"))
+    : { version: pkg.version };
+  manifest.windows = win;
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  rmSync(packOut, { recursive: true, force: true });
+  console.log(`\n✔ App: ${stableDir}\n✔ Zip: ${zipPath}\n✔ Feed: ${manifestPath}`);
 } else {
   console.log(`\n✔ App: ${outDir}`);
+}
+
+/** Resolve Claude SDK binary package locally, or npm-pack it into cache for cross-builds. */
+function resolveClaudeSdkDir(sdkName, cacheDir) {
+  try {
+    const serverRequire = createRequire(
+      join(realpathSync(join(serverDir, "node_modules/@anthropic-ai/claude-agent-sdk")), "sdk.mjs"),
+    );
+    return realpathSync(dirname(serverRequire.resolve(`${sdkName}/package.json`)));
+  } catch {
+    // Cross-build: host machine doesn't have the target OS optional dependency.
+  }
+  const safe = sdkName.replace(/[/@]/g, "_");
+  const dest = join(cacheDir, "sdk", safe);
+  if (existsSync(join(dest, "package.json"))) return dest;
+  step(`Fetching ${sdkName}`);
+  const tmp = join(cacheDir, `sdk-pack-${safe}`);
+  rmSync(tmp, { recursive: true, force: true });
+  mkdirSync(tmp, { recursive: true });
+  execFileSync("npm", ["pack", sdkName, "--pack-destination", tmp], {
+    cwd: tmp,
+    stdio: "inherit",
+  });
+  const tgz = execFileSync("sh", ["-c", "ls *.tgz"], { cwd: tmp, encoding: "utf8" }).trim().split("\n")[0];
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dest, { recursive: true });
+  execFileSync("tar", ["-xzf", join(tmp, tgz), "-C", dest, "--strip-components", "1"]);
+  rmSync(tmp, { recursive: true, force: true });
+  return dest;
 }
 
 // icon.png is icon-mac.svg rendered at 1024px by a browser. Quick Look draws its gradients too

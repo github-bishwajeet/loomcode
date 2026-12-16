@@ -19,6 +19,7 @@
     "build": "turbo run build",
     "start": "node scripts/check-node.mjs && turbo run build --filter=@rigcode/web && bun run --cwd apps/server start",
     "package:desktop": "node scripts/check-node.mjs && bun run --cwd apps/desktop package",
+    "package:desktop:windows": "node scripts/check-node.mjs && RIG_PLATFORM=win32 RIG_ARCH=x64 bun run --cwd apps/desktop package",
     "doctor": "node scripts/check-node.mjs && bun run --cwd apps/server doctor",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
