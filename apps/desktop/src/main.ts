@@ -219,9 +219,9 @@ function shortCrashDetail(lines: string[]) {
 
 // The app icon's stamped R, small enough to inline.
 const LOADING_MARK = `<svg width="48" height="48" viewBox="0 0 1024 1024" style="display:block">
-<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c1f"/><stop offset="1" stop-color="#000"/></linearGradient></defs>
-<rect width="1024" height="1024" rx="228" fill="url(#t)" stroke="#333" stroke-width="8"/>
-<path fill="#f2f2f3" fill-rule="evenodd" d="M300 300H724V724H300Z M456 384H580V472H456Z M456 724V590L590 724Z M724 520L640 590L724 660Z"/></svg>`;
+<defs><linearGradient id="mk" gradientUnits="userSpaceOnUse" x1="724" y1="300" x2="300" y2="724"><stop offset="0" stop-color="#0071e3"/><stop offset="0.5" stop-color="#0071e3"/><stop offset="0.5" stop-color="#fff"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>
+<rect width="1024" height="1024" rx="228" fill="#000" stroke="#333" stroke-width="8"/>
+<path fill="url(#mk)" fill-rule="evenodd" d="M300 300H724V724H300Z M456 384H580V472H456Z M456 724V590L590 724Z M724 520L640 590L724 660Z"/></svg>`;
 
 const LOADING_HTML = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
 <html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;

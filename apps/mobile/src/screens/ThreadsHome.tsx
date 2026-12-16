@@ -1,17 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   Text,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { request, type RigState } from "../connection";
+import {
+  createLocalDraft,
+  loadLocalDrafts,
+  removeLocalDraft,
+  type LocalDraft,
+} from "../localDrafts";
 import type { Project, ProviderStatus, Thread } from "../types";
 import { Wordmark } from "../Wordmark";
 import { colors, styles } from "../theme";
@@ -21,20 +27,35 @@ type Tab = "threads" | "agents" | "settings";
 export function ThreadsHome({
   state,
   hostLabel,
+  connected,
+  connecting,
   onOpenThread,
   onOpenSettings,
+  onScan,
   onOpenAgents,
   tab,
 }: {
   state: RigState;
   hostLabel: string;
+  connected: boolean;
+  connecting?: boolean;
   onOpenThread: (id: string) => void;
   onOpenSettings: () => void;
+  onScan?: () => void;
   onOpenAgents: () => void;
   tab: Tab;
 }) {
   const [creating, setCreating] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [drafts, setDrafts] = useState<LocalDraft[]>([]);
+
+  const refreshDrafts = useCallback(async () => {
+    setDrafts(await loadLocalDrafts());
+  }, []);
+
+  useEffect(() => {
+    void refreshDrafts();
+  }, [refreshDrafts]);
 
   const threads = useMemo(() => {
     return Object.values(state.threads)
@@ -73,6 +94,27 @@ export function ThreadsHome({
     }
   };
 
+  const onNew = async () => {
+    if (!connected) {
+      setCreating(true);
+      try {
+        const draft = await createLocalDraft();
+        await refreshDrafts();
+        onOpenThread(draft.id);
+      } finally {
+        setCreating(false);
+      }
+      return;
+    }
+    if (Object.keys(state.projects).length === 0) {
+      Alert.alert("No projects", "Open a project on the Mac first, then pull to refresh.");
+      return;
+    }
+    setPickerOpen(true);
+  };
+
+  const empty = byProject.length === 0 && drafts.length === 0;
+
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
@@ -81,14 +123,17 @@ export function ThreadsHome({
           <Wordmark width={72} height={28} />
           <Text style={[styles.title, { fontSize: 18 }]}>Threads</Text>
           <Text style={[styles.sub, { marginBottom: 0 }]}>
-            {state.server?.version ? `Rig ${state.server.version} · ` : ""}
-            {hostLabel}
+            {connecting
+              ? "Connecting…"
+              : connected
+                ? `${state.server?.version ? `Rig ${state.server.version} · ` : ""}${hostLabel}`
+                : "Offline · connect in Settings"}
           </Text>
         </View>
         <Pressable
           style={[styles.btn, { marginTop: 0, paddingVertical: 8, paddingHorizontal: 12 }]}
-          onPress={() => setPickerOpen(true)}
-          disabled={creating || Object.keys(state.projects).length === 0}
+          onPress={() => void onNew()}
+          disabled={creating}
         >
           {creating ? (
             <ActivityIndicator color="#fff" />
@@ -98,35 +143,87 @@ export function ThreadsHome({
         </Pressable>
       </View>
 
-      <FlatList
-        data={byProject}
-        keyExtractor={(g) => g.projectId}
-        contentContainerStyle={styles.list}
-        ListEmptyComponent={
-          <Text style={styles.sub}>
-            No threads yet. Tap New to start one in a project on this Mac.
+      {empty ? (
+        <View style={[styles.center, { flex: 1, paddingHorizontal: 32 }]}>
+          <Wordmark width={120} height={46} />
+          <Text style={[styles.sub, { textAlign: "center", marginTop: 16, marginBottom: 8 }]}>
+            {connected
+              ? "No threads yet. Tap New to start one in a project on this Mac."
+              : "Explore freely. Tap New to start a draft, or connect to your Mac in Settings to run agents."}
           </Text>
-        }
-        renderItem={({ item }) => (
-          <View>
-            <Text style={styles.section}>{item.project?.name ?? "Project"}</Text>
-            {item.threads.map((t) => (
-              <Pressable key={t.id} style={styles.row} onPress={() => onOpenThread(t.id)}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>
-                    {t.title}
-                  </Text>
-                  <Text style={styles.rowMeta} numberOfLines={1}>
-                    {t.provider}
-                    {t.mode ? ` · ${t.mode}` : ""}
-                    {t.status === "running" ? " · running" : ""}
-                  </Text>
-                </View>
+          {!connected ? (
+            <>
+              {onScan ? (
+                <Pressable style={[styles.btn, { paddingHorizontal: 20 }]} onPress={onScan}>
+                  <Text style={styles.btnText}>Scan QR to connect</Text>
+                </Pressable>
+              ) : null}
+              <Pressable onPress={onOpenSettings} style={{ marginTop: 14 }}>
+                <Text style={styles.link}>Other ways to connect</Text>
               </Pressable>
-            ))}
-          </View>
-        )}
-      />
+            </>
+          ) : null}
+        </View>
+      ) : (
+        <FlatList
+          data={byProject}
+          keyExtractor={(g) => g.projectId}
+          contentContainerStyle={styles.list}
+          ListHeaderComponent={
+            drafts.length > 0 ? (
+              <View>
+                <Text style={styles.section}>On this phone</Text>
+                {drafts.map((d) => (
+                  <Pressable
+                    key={d.id}
+                    style={styles.row}
+                    onPress={() => onOpenThread(d.id)}
+                    onLongPress={() => {
+                      Alert.alert("Delete draft?", d.title, [
+                        { text: "Cancel", style: "cancel" },
+                        {
+                          text: "Delete",
+                          style: "destructive",
+                          onPress: () => {
+                            void removeLocalDraft(d.id).then(refreshDrafts);
+                          },
+                        },
+                      ]);
+                    }}
+                  >
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {d.title}
+                    </Text>
+                    <Text style={styles.rowMeta}>Draft · connect Mac to run</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <View />
+            )
+          }
+          ListEmptyComponent={<Text style={styles.sub}>No Mac threads yet.</Text>}
+          renderItem={({ item }) => (
+            <View>
+              <Text style={styles.section}>{item.project?.name ?? "Project"}</Text>
+              {item.threads.map((t) => (
+                <Pressable key={t.id} style={styles.row} onPress={() => onOpenThread(t.id)}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {t.title}
+                    </Text>
+                    <Text style={styles.rowMeta} numberOfLines={1}>
+                      {t.provider}
+                      {t.mode ? ` · ${t.mode}` : ""}
+                      {t.status === "running" ? " · running" : ""}
+                    </Text>
+                  </View>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        />
+      )}
 
       <View style={styles.tabBar}>
         <TabBtn label="Threads" on={tab === "threads"} onPress={() => {}} />
@@ -222,7 +319,10 @@ function NewThreadModal({
             ))}
           </ScrollView>
           <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-            <Pressable style={[styles.btn, styles.btnSecondary, { flex: 1, marginTop: 0 }]} onPress={onClose}>
+            <Pressable
+              style={[styles.btn, styles.btnSecondary, { flex: 1, marginTop: 0 }]}
+              onPress={onClose}
+            >
               <Text style={styles.btnText}>Cancel</Text>
             </Pressable>
             <Pressable

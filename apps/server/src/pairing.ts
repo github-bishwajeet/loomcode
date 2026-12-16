@@ -33,7 +33,11 @@ function newToken() {
 export function loadPairing(): PairingFile {
   try {
     const raw = JSON.parse(readFileSync(pairingPath(), "utf8")) as Partial<PairingFile>;
-    if (typeof raw.enabled === "boolean" && typeof raw.token === "string" && raw.token.length >= 8) {
+    if (
+      typeof raw.enabled === "boolean" &&
+      typeof raw.token === "string" &&
+      raw.token.length >= 8
+    ) {
       return { enabled: raw.enabled, token: raw.token };
     }
   } catch {}
@@ -47,8 +51,10 @@ export function savePairing(next: PairingFile) {
 /** IPv4 addresses on non-internal interfaces (Wi‑Fi / Ethernet). */
 export function lanHosts(): string[] {
   const out: string[] = [];
-  for (const list of Object.values(networkInterfaces())) {
+  for (const [name, list] of Object.entries(networkInterfaces())) {
     if (!list) continue;
+    // VPN, Docker and VM adapters aren't reachable from a phone; the QR would point at them.
+    if (/^(utun|awdl|llw|bridge|docker|veth|vmnet|vboxnet|tun|tap|lo)/.test(name)) continue;
     for (const info of list) {
       if (info.internal || info.family !== "IPv4") continue;
       out.push(info.address);
@@ -73,9 +79,7 @@ export function pairingStatus(port: number, includeSecret: boolean): PairingStat
     port,
     hosts,
     pairUrl:
-      includeSecret && file.enabled && primary
-        ? pairUrl(primary, port, file.token)
-        : undefined,
+      includeSecret && file.enabled && primary ? pairUrl(primary, port, file.token) : undefined,
     bind,
   };
 }

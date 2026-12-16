@@ -6,11 +6,11 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { loadThread, request, type RigState } from "../connection";
 import {
   APPROVAL_MODES,
@@ -28,12 +28,17 @@ type Line =
 export function ChatScreen({
   threadId,
   state,
+  connected,
   onBack,
+  onOpenSettings,
 }: {
   threadId: string;
   state: RigState;
+  connected: boolean;
   onBack: () => void;
+  onOpenSettings?: () => void;
 }) {
+  const isLocal = threadId.startsWith("local:");
   const thread = state.threads[threadId];
   const [draft, setDraft] = useState("");
   const [busyMode, setBusyMode] = useState(false);
@@ -42,6 +47,7 @@ export function ChatScreen({
   const events = state.events[threadId] ?? [];
   const streaming = state.streaming[threadId] ?? "";
   const running = thread?.status === "running";
+  const canSend = connected && !isLocal;
 
   const resolved = useMemo(() => {
     const map = new Map<string, { decision: "allow" | "deny" }>();
@@ -56,8 +62,9 @@ export function ChatScreen({
   }, [events]);
 
   useEffect(() => {
+    if (isLocal || !connected) return;
     void loadThread(threadId).catch(() => {});
-  }, [threadId]);
+  }, [threadId, isLocal, connected]);
 
   const lines = useMemo(() => {
     const out: Line[] = [];
@@ -92,6 +99,19 @@ export function ChatScreen({
   const send = async () => {
     const text = draft.trim();
     if (!text) return;
+    if (!canSend) {
+      Alert.alert(
+        "Connect to Mac",
+        "Agents run on your Mac. Open Settings to pair, then send from a Mac thread.",
+        onOpenSettings
+          ? [
+              { text: "Cancel", style: "cancel" },
+              { text: "Settings", onPress: onOpenSettings },
+            ]
+          : [{ text: "OK" }],
+      );
+      return;
+    }
     setDraft("");
     try {
       await request({ type: "turn.send", threadId, text });
@@ -135,7 +155,7 @@ export function ChatScreen({
             <Text style={styles.link}>← Threads</Text>
           </Pressable>
           <Text style={styles.headerTitle} numberOfLines={1}>
-            {thread?.title ?? "Thread"}
+            {thread?.title ?? (isLocal ? "New thread" : "Thread")}
           </Text>
           {running ? (
             <Pressable onPress={() => void stop()} disabled={stopping}>
@@ -150,25 +170,35 @@ export function ChatScreen({
 
         <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 }}>
           <Text style={styles.rowMeta}>
-            {thread?.provider ?? "agent"}
-            {thread?.model ? ` · ${thread.model}` : ""}
-            {running ? " · running" : ""}
+            {!canSend
+              ? isLocal
+                ? "Draft on phone · connect Mac to run"
+                : `Offline · ${thread?.provider ?? "agent"} · reconnects when your Mac is reachable`
+              : `${thread?.provider ?? "agent"}${thread?.model ? ` · ${thread.model}` : ""}${
+                  running ? " · running" : ""
+                }`}
           </Text>
-          <View style={styles.chipRow}>
-            {APPROVAL_MODES.map((m) => {
-              const on = (thread?.mode ?? "ask") === m.id;
-              return (
-                <Pressable
-                  key={m.id}
-                  style={[styles.chip, on && styles.chipOn]}
-                  disabled={busyMode}
-                  onPress={() => void setMode(m.id)}
-                >
-                  <Text style={[styles.chipText, on && styles.chipTextOn]}>{m.label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          {canSend ? (
+            <View style={styles.chipRow}>
+              {APPROVAL_MODES.map((m) => {
+                const on = (thread?.mode ?? "ask") === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    style={[styles.chip, on && styles.chipOn]}
+                    disabled={busyMode}
+                    onPress={() => void setMode(m.id)}
+                  >
+                    <Text style={[styles.chipText, on && styles.chipTextOn]}>{m.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : onOpenSettings ? (
+            <Pressable onPress={onOpenSettings} style={{ marginTop: 8 }}>
+              <Text style={styles.link}>Connect to Mac in Settings →</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         <FlatList

@@ -3,19 +3,23 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import * as WebBrowser from "expo-web-browser";
-import { StatusBar } from "expo-status-bar";
-import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import {
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
-  Image,
   Pressable,
-  SafeAreaView,
   Text,
-  TextInput,
   View,
 } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import {
   connect,
   disconnect,
@@ -26,6 +30,7 @@ import {
 import { findDesktopForAccount } from "./src/discover";
 import { AgentsScreen } from "./src/screens/AgentsScreen";
 import { ChatScreen } from "./src/screens/ChatScreen";
+import { ScanScreen } from "./src/screens/ScanScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
 import { ThreadsHome } from "./src/screens/ThreadsHome";
 import { tokenCache } from "./src/tokenCache";
@@ -148,8 +153,8 @@ function MainAppWithClerk() {
 }
 
 /**
- * Desktop-parity entry: reconnect saved Mac pair → Threads / Agents / Settings.
- * Pairing (host + code) when disconnected. Optional Google/GitHub lives in Settings only.
+ * Desktop parity: always open into Threads / Agents / Settings.
+ * Mac pair + Account live in Settings only — never a launch gate.
  */
 function MainApp({ clerk }: { clerk: ClerkApi | null }) {
   const state = useRigState();
@@ -160,6 +165,11 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
   const [port, setPort] = useState("4580");
   const [token, setToken] = useState("");
   const [booting, setBooting] = useState(true);
+  const [finding, setFinding] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const initialUrlHandled = useRef(false);
+
+  const connected = state.status === "connected";
 
   const applySession = useCallback((next: PairSession) => {
     void savePair(next);
@@ -174,7 +184,6 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
         setHost(saved.host);
         setPort(String(saved.port));
         setToken(saved.token ?? "");
-        // Prefer a fresh Clerk JWT when signed in; otherwise pair token.
         if (clerk?.isSignedIn) {
           try {
             const jwt = await clerk.getToken({ skipCache: true });
@@ -199,20 +208,96 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
       setPort(String(pair.port));
       setToken(pair.token);
       applySession(pair);
+      setTab("threads");
     };
     const sub = Linking.addEventListener("url", handle);
-    void Linking.getInitialURL().then((url) => {
-      if (url) handle({ url });
-    });
+    // The link that opened the app is handled once, not again each time this effect re-runs.
+    if (!initialUrlHandled.current) {
+      initialUrlHandled.current = true;
+      void Linking.getInitialURL().then((url) => {
+        if (url) handle({ url });
+      });
+    }
     return () => sub.remove();
   }, [applySession, clerk?.isSignedIn, clerk?.getToken]);
 
-  const disconnectAll = () => {
+  /** A scanned QR: connect if it's a Rig pairing code. */
+  const onScanned = (text: string) => {
+    const pair = parsePairUrl(text);
+    if (!pair) return false;
+    setHost(pair.host);
+    setPort(String(pair.port));
+    setToken(pair.token);
+    applySession(pair);
+    setScanning(false);
+    setTab("threads");
+    return true;
+  };
+
+  const disconnectMac = () => {
     disconnect();
     void savePair(null);
     setSession(null);
     setThreadId(null);
   };
+
+  const doConnect = () => {
+    const p = Number(port);
+    if (!host.trim() || !token.trim() || !Number.isFinite(p)) {
+      Alert.alert("Missing fields", "Enter Mac LAN IP and pairing code from Settings → Mobile.");
+      return;
+    }
+    applySession({ host: host.trim(), port: p, token: token.trim() });
+  };
+
+  const findWithAccount = async (silent = false) => {
+    if (!clerk) return;
+    if (!clerk.isSignedIn) {
+      if (silent) return;
+      Alert.alert("Sign in first", "Use Account below, then find your Mac on Wi‑Fi.");
+      return;
+    }
+    setFinding(true);
+    try {
+      const jwt = await clerk.getToken();
+      if (!jwt || !clerk.userId) return;
+      const hit = await findDesktopForAccount(clerk.userId, { onProgress: () => {} });
+      if (!hit) {
+        if (silent) return;
+        Alert.alert(
+          "Mac not found",
+          "Sign into the same Rig account on the Mac and enable Mobile (LAN).",
+        );
+        return;
+      }
+      setHost(hit.host);
+      setPort(String(hit.info.port || 4580));
+      applySession({
+        host: hit.host,
+        port: hit.info.port || 4580,
+        token: "",
+        clerkJwt: jwt,
+      });
+    } finally {
+      setFinding(false);
+    }
+  };
+
+  // Signed in with the same account as the Mac: find it on this Wi‑Fi without asking, at launch
+  // and whenever the saved address stops answering (e.g. the Mac got a new IP).
+  const autoTried = useRef<string | null>(null);
+  useEffect(() => {
+    if (booting || !clerk?.isSignedIn || finding) return;
+    if (state.status === "connected" || state.status === "connecting") return;
+    const key = `${clerk.userId}:${state.status}:${session?.host ?? ""}`;
+    if (autoTried.current === key) return;
+    autoTried.current = key;
+    void findWithAccount(true);
+  });
+
+  if (scanning) {
+    return <ScanScreen onCode={onScanned} onCancel={() => setScanning(false)} />;
+  }
 
   if (booting) {
     return (
@@ -223,75 +308,26 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
     );
   }
 
-  if (state.status === "connecting" || (session && state.status === "error")) {
+  if (threadId) {
     return (
-      <SafeAreaView style={[styles.root, styles.center]}>
-        <Wordmark width={96} height={36} />
-        <ActivityIndicator color={colors.accentSoft} style={{ marginTop: 16 }} />
-        <Text style={styles.sub}>{state.error ?? `Connecting to ${session?.host ?? host}…`}</Text>
-      </SafeAreaView>
-    );
-  }
-
-  if (!session || state.status === "idle" || state.status === "error") {
-    return (
-      <ConnectScreen
-        host={host}
-        port={port}
-        token={token}
-        error={state.error}
-        onChangeHost={setHost}
-        onChangePort={setPort}
-        onChangeToken={setToken}
-        onConnect={() => {
-          const p = Number(port);
-          if (!host.trim() || !token.trim() || !Number.isFinite(p)) return;
-          applySession({ host: host.trim(), port: p, token: token.trim() });
+      <ChatScreen
+        threadId={threadId}
+        state={state}
+        connected={connected}
+        onBack={() => setThreadId(null)}
+        onOpenSettings={() => {
+          setThreadId(null);
+          setTab("settings");
         }}
-        onFindWithAccount={
-          clerk
-            ? async () => {
-                if (!clerk.isSignedIn) {
-                  Alert.alert(
-                    "Sign in first",
-                    "Open Settings → Account after you connect, or sign in below to find your Mac on Wi‑Fi.",
-                  );
-                  return;
-                }
-                const jwt = await clerk.getToken();
-                if (!jwt || !clerk.userId) return;
-                const hit = await findDesktopForAccount(clerk.userId, {
-                  onProgress: () => {},
-                });
-                if (!hit) {
-                  Alert.alert(
-                    "Mac not found",
-                    "Sign into the same Rig account on the Mac and enable Mobile (LAN).",
-                  );
-                  return;
-                }
-                applySession({
-                  host: hit.host,
-                  port: hit.info.port || 4580,
-                  token: "",
-                  clerkJwt: jwt,
-                });
-              }
-            : undefined
-        }
-        accountSlot={clerk ? <AccountInline clerk={clerk} /> : null}
       />
     );
-  }
-
-  if (threadId) {
-    return <ChatScreen threadId={threadId} state={state} onBack={() => setThreadId(null)} />;
   }
 
   if (tab === "agents") {
     return (
       <AgentsScreen
         state={state}
+        connected={connected}
         onBack={() => setTab("threads")}
         onOpenSettings={() => setTab("settings")}
       />
@@ -302,14 +338,24 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
     return (
       <SettingsScreen
         state={state}
-        hostLabel={session.host}
+        hostLabel={connected ? session?.host ?? host : "Not connected"}
+        connected={connected}
+        connecting={state.status === "connecting"}
         email={clerk?.email}
+        host={host}
+        port={port}
+        token={token}
+        pairError={state.error}
+        finding={finding}
+        onChangeHost={setHost}
+        onChangePort={setPort}
+        onChangeToken={setToken}
+        onConnect={doConnect}
+        onFindWithAccount={clerk ? () => void findWithAccount() : undefined}
+        onScan={() => setScanning(true)}
+        onDisconnectMac={disconnectMac}
         onBack={() => setTab("threads")}
         onOpenAgents={() => setTab("agents")}
-        onSignOut={() => {
-          disconnectAll();
-          void clerk?.signOut();
-        }}
         accountSlot={clerk ? <AccountInline clerk={clerk} dense /> : null}
       />
     );
@@ -318,10 +364,13 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
   return (
     <ThreadsHome
       state={state}
-      hostLabel={session.host}
+      hostLabel={connected ? session?.host ?? host : "Not connected"}
+      connected={connected}
+      connecting={state.status === "connecting"}
       tab="threads"
       onOpenThread={(id) => setThreadId(id)}
       onOpenSettings={() => setTab("settings")}
+      onScan={() => setScanning(true)}
       onOpenAgents={() => setTab("agents")}
     />
   );
@@ -372,61 +421,7 @@ function useClerkApi(): ClerkApi {
   };
 }
 
-function ConnectScreen(props: {
-  host: string;
-  port: string;
-  token: string;
-  error?: string | null;
-  onChangeHost: (t: string) => void;
-  onChangePort: (t: string) => void;
-  onChangeToken: (t: string) => void;
-  onConnect: () => void;
-  onFindWithAccount?: () => Promise<void>;
-  accountSlot?: ReactNode;
-}) {
-  return (
-    <SafeAreaView style={styles.root}>
-      <StatusBar style="light" />
-      <View style={styles.pad}>
-        <View style={{ alignItems: "center", marginBottom: 8 }}>
-          <Image
-            source={require("./assets/icon.png")}
-            style={{ width: 56, height: 56, borderRadius: 12, marginBottom: 14 }}
-            accessibilityLabel="Rig"
-          />
-          <Wordmark width={120} height={46} />
-        </View>
-        <Text style={[styles.sub, { textAlign: "center" }]}>
-          Same Wi‑Fi as your Mac. Pair from Settings → Mobile (QR or code) — no account required to
-          start.
-        </Text>
-        <Field label="Host (Mac LAN IP)" value={props.host} onChangeText={props.onChangeHost} autoCapitalize="none" />
-        <Field label="Port" value={props.port} onChangeText={props.onChangePort} keyboardType="number-pad" />
-        <Field
-          label="Pairing code"
-          value={props.token}
-          onChangeText={props.onChangeToken}
-          autoCapitalize="none"
-        />
-        {props.error ? <Text style={styles.err}>{props.error}</Text> : null}
-        <Pressable style={styles.btn} onPress={props.onConnect}>
-          <Text style={styles.btnText}>Connect</Text>
-        </Pressable>
-        {props.onFindWithAccount ? (
-          <Pressable
-            style={[styles.btn, styles.btnSecondary, { marginTop: 10 }]}
-            onPress={() => void props.onFindWithAccount?.()}
-          >
-            <Text style={styles.btnText}>Find Mac with same account</Text>
-          </Pressable>
-        ) : null}
-        {props.accountSlot}
-      </View>
-    </SafeAreaView>
-  );
-}
-
-/** Optional Account (Google/GitHub) — mirrors desktop Settings → Account, never a launch gate. */
+/** Optional Account (Google/GitHub) — Settings only, never a launch gate. */
 function AccountInline({ clerk, dense }: { clerk: ClerkApi; dense?: boolean }) {
   const [busy, setBusy] = useState<"google" | "github" | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -452,7 +447,7 @@ function AccountInline({ clerk, dense }: { clerk: ClerkApi; dense?: boolean }) {
     <View style={{ marginTop: dense ? 12 : 28 }}>
       <Text style={styles.label}>Account (optional)</Text>
       <Text style={[styles.rowMeta, { marginBottom: 10 }]}>
-        Same Google/GitHub as on the Mac — only if you want LAN auto-discover.
+        Same Google/GitHub as on the Mac — for LAN auto-discover and sync.
       </Text>
       {err ? <Text style={styles.err}>{err}</Text> : null}
       <Pressable
@@ -483,29 +478,6 @@ function AccountInline({ clerk, dense }: { clerk: ClerkApi; dense?: boolean }) {
       >
         <Text style={styles.btnText}>{busy === "github" ? "Opening GitHub…" : "GitHub"}</Text>
       </Pressable>
-    </View>
-  );
-}
-
-function Field(props: {
-  label: string;
-  value: string;
-  onChangeText: (t: string) => void;
-  autoCapitalize?: "none" | "sentences";
-  keyboardType?: "default" | "number-pad";
-}) {
-  return (
-    <View style={{ marginBottom: 12 }}>
-      <Text style={styles.label}>{props.label}</Text>
-      <TextInput
-        style={styles.field}
-        value={props.value}
-        onChangeText={props.onChangeText}
-        autoCapitalize={props.autoCapitalize}
-        autoCorrect={false}
-        keyboardType={props.keyboardType}
-        placeholderTextColor="#71717a"
-      />
     </View>
   );
 }

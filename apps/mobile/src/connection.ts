@@ -112,6 +112,8 @@ export function connect(session: PairSession, opts?: { fromRetry?: boolean }) {
   };
 
   socket.onmessage = (e) => {
+    // A socket being replaced can still deliver a few messages; only the current one counts.
+    if (ws !== socket) return;
     const msg = JSON.parse(String(e.data)) as ServerMessage;
     onMessage(msg);
   };
@@ -212,9 +214,12 @@ function onMessage(msg: ServerMessage) {
   }
   if (msg.type === "event") {
     const list = state.events[msg.event.threadId] ?? [];
-    // Replace prior pending approval for same id if resolved arrives later as separate event.
+    // Same seq twice (history load racing a live event): keep one.
+    const next = list.some((e) => e.seq === msg.event.seq)
+      ? list.map((e) => (e.seq === msg.event.seq ? msg.event : e))
+      : [...list, msg.event].sort((a, b) => a.seq - b.seq);
     setState({
-      events: { ...state.events, [msg.event.threadId]: [...list, msg.event] },
+      events: { ...state.events, [msg.event.threadId]: next },
       streaming: { ...state.streaming, [msg.event.threadId]: "" },
     });
     return;
