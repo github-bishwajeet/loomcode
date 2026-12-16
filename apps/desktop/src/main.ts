@@ -35,7 +35,12 @@ function hostEndsWith(host: string, suffix: string) {
 
 function isOauthProviderHost(host: string) {
   const h = host.toLowerCase();
-  if (h === "clerk.jeetstack.com" || hostEndsWith(h, "clerk.com") || hostEndsWith(h, "accounts.dev")) {
+  if (
+    h === "clerk.jeetstack.com" ||
+    h === "accounts.jeetstack.com" ||
+    hostEndsWith(h, "clerk.com") ||
+    hostEndsWith(h, "accounts.dev")
+  ) {
     return true;
   }
   if (hostEndsWith(h, "github.com") || hostEndsWith(h, "githubusercontent.com")) return true;
@@ -583,6 +588,12 @@ if (!app.requestSingleInstanceLock()) {
 
   // Only Rig's own data folder, never a path the page picks.
   ipcMain.handle("rig:reveal-data", () => shell.openPath(dataDir).then((err) => !err));
+
+  ipcMain.handle("rig:open-external", (_e, url: unknown) => {
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return false;
+    void shell.openExternal(url);
+    return true;
+  });
 
   ipcMain.handle("rig:pop-out", (_e, raw: unknown) => {
     const opts =

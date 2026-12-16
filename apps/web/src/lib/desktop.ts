@@ -23,6 +23,8 @@ type RigDesktop = {
   runInTerminal?: (command: string) => Promise<boolean>;
   /** Opens Rig's data folder in Finder; missing before 0.6.2. */
   revealData?: () => Promise<boolean>;
+  /** Open https URLs in the system browser (Clerk sign-in); missing before 0.6.50. */
+  openExternal?: (url: string) => Promise<boolean>;
   /** Open a thread / group in a detached BrowserWindow; missing before Wave 4 pop-out. */
   popOut?: (opts: {
     threadId?: string;

@@ -248,9 +248,20 @@ function AccountSettingsLive() {
   useEffect(() => {
     if (clerkReady) return;
     setTimedOut(false);
-    const t = window.setTimeout(() => setTimedOut(true), 10_000);
+    const t = window.setTimeout(() => setTimedOut(true), 12_000);
     return () => window.clearTimeout(t);
   }, [retryKey, clerkReady]);
+
+  // If the SDK never loads, still let people sign in via the hosted portal in the system browser.
+  const openHostedSignIn = useCallback(async () => {
+    const url = clerkWebHostedSignInUrl({ toApp: Boolean(desktop) });
+    if (desktop?.openExternal) {
+      const ok = await desktop.openExternal(url);
+      if (!ok) window.open(url, "_blank", "noopener,noreferrer");
+    } else {
+      window.location.assign(url);
+    }
+  }, []);
 
   useEffect(() => {
     return subscribeClerkHandoff((handoff) => {
@@ -298,10 +309,17 @@ function AccountSettingsLive() {
       // Live Clerk: never start OAuth from the Electron/native client or 127.0.0.1 —
       // that yields authorization_invalid on /v1/oauth_callback. Use Account Portal;
       // desktop returns via rigcode:// after jeetstack mints a handoff.
-      window.location.assign(clerkWebHostedSignInUrl({ toApp: Boolean(desktop) }));
+      const url = clerkWebHostedSignInUrl({ toApp: Boolean(desktop) });
+      if (desktop?.openExternal) {
+        const ok = await desktop.openExternal(url);
+        if (!ok) window.location.assign(url);
+      } else {
+        window.location.assign(url);
+      }
       if (desktop) {
         toast("Finish in your browser", {
-          description: "Saved passwords and passkeys work in Safari or Chrome. Rig signs you in when you come back.",
+          description:
+            "Saved passwords and passkeys work in Safari or Chrome. Rig signs you in when you come back.",
         });
       }
     } catch (err) {
@@ -430,19 +448,46 @@ function AccountSettingsLive() {
         <>
           <Row
             label="Account"
-            hint="Couldn't reach Clerk. Check that clerk.jeetstack.com loads, Google/GitHub are enabled in the Clerk dashboard, and this Mac is online."
+            hint="Clerk’s in-app session is slow or blocked (often a network blip, or Cloudflare on accounts.jeetstack.com). Sign in with Google/GitHub in your browser — same flow as usual."
           >
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setTimedOut(false);
-                setRetryKey((k) => k + 1);
-                window.location.reload();
-              }}
-            >
-              Retry
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void openHostedSignIn();
+                  toast("Finish in your browser", {
+                    description: "Rig signs you in when you come back.",
+                  });
+                }}
+              >
+                <GoogleMark className="size-3.5" />
+                Google
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void openHostedSignIn();
+                  toast("Finish in your browser", {
+                    description: "Rig signs you in when you come back.",
+                  });
+                }}
+              >
+                <GitHubMark className="size-3.5" />
+                GitHub
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setTimedOut(false);
+                  setRetryKey((k) => k + 1);
+                }}
+              >
+                Retry
+              </Button>
+            </div>
           </Row>
           <SecuredByClerk />
         </>
