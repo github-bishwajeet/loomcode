@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentsPanel } from "./components/AgentsPanel";
+import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmHost } from "./components/confirm";
 import { Intro } from "./components/Intro";
 import { Onboarding } from "./components/Onboarding";
@@ -12,8 +13,16 @@ import { SidebarFrame } from "./components/Sidebar";
 import { SetupGuide } from "./components/setup/SetupGuide";
 import { ThreadView } from "./components/ThreadView";
 import { SyncPanel } from "./components/SyncPanel";
+import { ThreadEmptyState } from "./components/ThreadEmptyState";
 import { UsagePanel } from "./components/UsagePanel";
+import { Wordmark } from "./components/Wordmark";
 import { desktop } from "./lib/desktop";
+import {
+  applyPopOutSelection,
+  bootPopOutParams,
+  installPopOutDockOnClose,
+  isPopOutWindow,
+} from "./lib/pop-out";
 import { type ConnStatus, hasBooted, useRig } from "./store";
 
 export function App() {
@@ -22,6 +31,7 @@ export function App() {
       <Main />
       <SetupGuide />
       <ConfirmHost />
+      <CommandPalette />
       <Toaster position="bottom-right" />
       <Intro />
     </TooltipProvider>
@@ -33,17 +43,30 @@ function Main() {
   const server = useRig((s) => s.server);
   const hasProjects = useRig((s) => Object.keys(s.projects).length > 0);
   const thread = useRig((s) => (s.selectedThreadId ? s.threads[s.selectedThreadId] : undefined));
+  const threads = useRig((s) => s.threads);
+  const threadGroups = useRig((s) => s.threadGroups);
   const view = useRig((s) => s.view);
+  const popout = isPopOutWindow();
   // Kept for this page load: once Rig has connected before, a refresh should not cover the app.
   const [returning] = useState(() => hasBooted());
   const showStatus = useConnectionBanner(status);
+
+  // Detached windows: select ?threadId= / ?groupId= once the snapshot is in, and clear
+  // the group's poppedOut flag when this window closes.
+  useEffect(() => {
+    if (!bootPopOutParams()?.popout) return;
+    if (status !== "connected") return;
+    applyPopOutSelection();
+  }, [status, threads, threadGroups]);
+
+  useEffect(() => installPopOutDockOnClose(), []);
 
   if (!server && !returning)
     return (
       <div className="titlebar flex h-full items-center justify-center text-muted-foreground">
         <div className="flex flex-col items-center text-center">
-          <img src="/icon.svg" alt="" className="mb-4 size-12 opacity-80" />
-          <p className="flex items-center gap-2">
+          <Wordmark className="mb-4 h-5 text-foreground" />
+          <p className="flex items-center gap-2 text-[13px]">
             <Spinner />
             {status === "connecting"
               ? "Connecting to Rig…"
@@ -80,7 +103,7 @@ function Main() {
         </div>
       ))}
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <SidebarFrame />
+        {!popout && <SidebarFrame />}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
           {(view !== "thread" || !thread) && desktop && (
             <div className="titlebar h-[52px] shrink-0" />
@@ -102,21 +125,7 @@ function Main() {
               </span>
             </div>
           ) : hasProjects ? (
-            <div className="flex flex-1 flex-col items-center justify-center text-[13px] text-muted-foreground">
-              <svg
-                viewBox="0 0 1024 1024"
-                className="mb-4 size-12"
-                aria-hidden
-              >
-                <rect width="1024" height="1024" rx="228" fill="#000" />
-                <path
-                  fill="#fff"
-                  fillRule="evenodd"
-                  d="M300 300H724V724H300Z M456 384H580V472H456Z M456 724V590L590 724Z M724 520L640 590L724 660Z"
-                />
-              </svg>
-              Pick a thread, or start a new one from the sidebar.
-            </div>
+            <ThreadEmptyState />
           ) : (
             <Onboarding />
           )}

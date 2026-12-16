@@ -35,6 +35,12 @@ const SETUP_GUIDES: Record<ProviderId, string> = {
   gemini: "https://github.com/google-gemini/gemini-cli#quick-install",
   opencode: "https://opencode.ai/docs",
   cursor: "https://cursor.com/cli",
+  pi: "https://pi.dev",
+  kiro: "https://kiro.dev/docs/cli/setup/",
+  fx: "https://fx.sh/docs/getting-started/installation",
+  grok: "https://docs.x.ai/build/overview",
+  muse: "https://dev.meta.ai/docs/muse-code",
+  agy: "https://antigravity.google/docs/cli/overview",
 };
 
 /** Plain note under each agent when there’s no live status detail. */
@@ -44,6 +50,12 @@ const AGENT_BLURBS: Record<ProviderId, string> = {
   codex: "OpenAI’s agent for everyday coding",
   gemini: "Google’s agent with room for long context",
   opencode: "Open source so you pick the model",
+  pi: "Minimal harness you extend with packages",
+  kiro: "AWS’s agent with specs and steering",
+  fx: "Vercel Labs’ tiny native coding agent",
+  grok: "xAI’s Grok Build coding agent",
+  muse: "Meta’s Muse Code via ACP bridge",
+  agy: "Google Antigravity’s terminal agent",
 };
 
 type AgentKind = "ready" | "attention" | "soon";
@@ -57,7 +69,7 @@ function agentKind(p: ProviderStatus): AgentKind {
 /** Shell one-liners Rig can open in Terminal (install / sign-in). */
 function isRunnableFix(fix: string | null | undefined): fix is string {
   if (!fix) return false;
-  return /^(npm|npx|bun|pnpm|yarn|brew|curl|xcode-select|claude|codex|gemini|opencode|cursor-agent|'\/)\b/i.test(
+  return /^(npm|npx|bun|pnpm|yarn|brew|curl|xcode-select|claude|codex|gemini|opencode|cursor-agent|pi|muse|agy|kiro-cli|fx|grok|'\/)\b/i.test(
     fix.trim(),
   );
 }
@@ -67,7 +79,22 @@ function isInAppInstall(fix: string | null | undefined): fix is string {
   if (!fix) return false;
   return (
     /^npm install -g (@openai\/codex|@google\/gemini-cli|opencode-ai)(@latest)?$/.test(fix.trim()) ||
+    /^npm install -g @earendil-works\/pi-coding-agent(@latest)?( pi-acp(@latest)?)?$/.test(
+      fix.trim(),
+    ) ||
+    /^npm install -g pi-acp(@latest)?$/.test(fix.trim()) ||
     /^curl https:\/\/cursor\.com\/install -fsS \| bash$/.test(fix.trim()) ||
+    /^curl -fsSL https:\/\/cli\.kiro\.dev\/install \| bash$/.test(fix.trim()) ||
+    /^curl -fsSL https:\/\/fx\.sh\/setup\.sh \| bash$/.test(fix.trim()) ||
+    /^fx upgrade$/.test(fix.trim()) ||
+    /^curl -fsSL https:\/\/x\.ai\/cli\/install\.sh \| bash$/.test(fix.trim()) ||
+    /^grok update$/.test(fix.trim()) ||
+    /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh$/.test(fix.trim()) ||
+    /^npm install -g @brokkai\/muse-acp(@latest)?$/.test(fix.trim()) ||
+    /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh && npm install -g @brokkai\/muse-acp(@latest)?$/.test(
+      fix.trim(),
+    ) ||
+    /^curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash$/.test(fix.trim()) ||
     /^cursor-agent update$/.test(fix.trim())
   );
 }
@@ -80,7 +107,10 @@ function isInAppSignIn(fix: string | null | undefined): fix is string {
     /^claude auth login$/.test(fix.trim()) ||
     /^'\/[^']+\/claude' auth login$/.test(fix.trim()) ||
     /^codex login$/.test(fix.trim()) ||
-    /^opencode auth login$/.test(fix.trim())
+    /^opencode auth login$/.test(fix.trim()) ||
+    /^kiro-cli login$/.test(fix.trim()) ||
+    /^fx login$/.test(fix.trim()) ||
+    /^grok login$/.test(fix.trim())
   );
 }
 

@@ -90,11 +90,14 @@ describe.each(CASES)("provider contract: $name", ({ id, make, prompts, approvals
     cleanups.push(() => orch.shutdown());
     const ready = (async () => {
       const p = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
-      return (
+      const t = (
         (await orch.handle({ type: "thread.create", projectId: p.id, provider: id })) as {
           id: string;
         }
       ).id;
+      // New threads default to auto; approval contract cases need ask.
+      await orch.handle({ type: "thread.setMode", threadId: t, mode: "ask" });
+      return t;
     })();
     const evs = (t: string) => store.eventsAfter(t, 0);
     const send = async (t: string, text: string) => {

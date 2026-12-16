@@ -157,6 +157,8 @@ function defaultDataDir(): string {
 }
 
 let win: BrowserWindow | null = null;
+/** Detached thread / group windows keyed by `thread:…` or `group:…`. */
+const popOutWindows = new Map<string, BrowserWindow>();
 const runtimeDir = join(dataDir, "runtime");
 /** The Claude binary, downloaded on first launch. Null in dev, where the SDK's own copy is used. */
 const runtimeSpec = isDev ? null : readSpec(app.getAppPath());
@@ -247,6 +249,81 @@ function createWindow() {
   });
 
   void win.loadURL(LOADING_HTML);
+}
+
+function appBaseUrl(): string {
+  return serverUrl ?? (isDev ? DEV_URL : "http://127.0.0.1:4580");
+}
+
+function popOutKey(opts: { threadId?: string; groupId?: string }): string | null {
+  const groupId = typeof opts.groupId === "string" ? opts.groupId.trim() : "";
+  const threadId = typeof opts.threadId === "string" ? opts.threadId.trim() : "";
+  if (groupId) return `group:${groupId}`;
+  if (threadId) return `thread:${threadId}`;
+  return null;
+}
+
+function buildPopOutUrl(opts: { threadId?: string; groupId?: string }): string {
+  const url = new URL(appBaseUrl());
+  url.pathname = "/";
+  url.search = "";
+  url.hash = "";
+  url.searchParams.set("popout", "1");
+  const threadId = typeof opts.threadId === "string" ? opts.threadId.trim() : "";
+  const groupId = typeof opts.groupId === "string" ? opts.groupId.trim() : "";
+  if (threadId) url.searchParams.set("threadId", threadId);
+  if (groupId) url.searchParams.set("groupId", groupId);
+  return url.toString();
+}
+
+/**
+ * Open (or focus) a detached BrowserWindow for a thread and/or group.
+ * Loads the same app with `?popout=1&threadId=&groupId=` so the UI can focus that thread.
+ */
+function openPopOutWindow(opts: {
+  threadId?: string;
+  groupId?: string;
+}): { ok: boolean; reused?: boolean; error?: string } {
+  const key = popOutKey(opts);
+  if (!key) return { ok: false, error: "threadId or groupId is required" };
+
+  const existing = popOutWindows.get(key);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+    return { ok: true, reused: true };
+  }
+
+  const child = new BrowserWindow({
+    width: 960,
+    height: 720,
+    minWidth: 480,
+    minHeight: 360,
+    title: "Rig",
+    backgroundColor: "#0a0a0a",
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    trafficLightPosition: { x: 14, y: 14 },
+    show: false,
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      partition: "persist:rig",
+    },
+  });
+  popOutWindows.set(key, child);
+  child.once("ready-to-show", () => child.show());
+  child.on("closed", () => {
+    if (popOutWindows.get(key) === child) popOutWindows.delete(key);
+  });
+  const target = buildPopOutUrl(opts);
+  log(`pop-out → ${target}`);
+  void child.loadURL(target).catch((err) => {
+    log(`pop-out load failed: ${(err as Error).message}`);
+  });
+  return { ok: true, reused: false };
 }
 
 /** Loads a URL, retrying while the dev server is still starting. */
@@ -379,11 +456,26 @@ const SETUP_COMMANDS = [
   /^codex login$/,
   /^codex logout$/,
   /^gemini$/,
+  /^pi$/,
+  /^muse$/,
+  /^agy$/,
   /^opencode auth login$/,
   /^opencode auth logout$/,
+  /^kiro-cli (login|logout)$/,
+  /^fx (login|logout|upgrade)$/,
+  /^grok (login|logout|update)$/,
   /^cursor-agent (login|logout|update)$/,
   /^npm install -g (@openai\/codex|@google\/gemini-cli|opencode-ai)(@latest)?$/,
+  /^npm install -g @earendil-works\/pi-coding-agent(@latest)?( pi-acp(@latest)?)?$/,
+  /^npm install -g pi-acp(@latest)?$/,
+  /^npm install -g @brokkai\/muse-acp(@latest)?$/,
   /^curl https:\/\/cursor\.com\/install -fsS \| bash$/,
+  /^curl -fsSL https:\/\/cli\.kiro\.dev\/install \| bash$/,
+  /^curl -fsSL https:\/\/fx\.sh\/setup\.sh \| bash$/,
+  /^curl -fsSL https:\/\/x\.ai\/cli\/install\.sh \| bash$/,
+  /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh$/,
+  /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh && npm install -g @brokkai\/muse-acp(@latest)?$/,
+  /^curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash$/,
 ];
 
 const isSetupCommand = (command: string) => SETUP_COMMANDS.some((re) => re.test(command));
@@ -491,6 +583,16 @@ if (!app.requestSingleInstanceLock()) {
 
   // Only Rig's own data folder, never a path the page picks.
   ipcMain.handle("rig:reveal-data", () => shell.openPath(dataDir).then((err) => !err));
+
+  ipcMain.handle("rig:pop-out", (_e, raw: unknown) => {
+    const opts =
+      raw && typeof raw === "object"
+        ? (raw as { threadId?: unknown; groupId?: unknown })
+        : {};
+    const threadId = typeof opts.threadId === "string" ? opts.threadId : undefined;
+    const groupId = typeof opts.groupId === "string" ? opts.groupId : undefined;
+    return openPopOutWindow({ threadId, groupId });
+  });
 
   ipcMain.handle("rig:runtime-state", () => runtime?.state ?? { status: "ready" });
   ipcMain.handle("rig:runtime-retry", () => runtime?.ensure());

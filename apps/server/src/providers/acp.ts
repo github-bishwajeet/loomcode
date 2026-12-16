@@ -1,11 +1,16 @@
 /**
  * Generic adapter for agents speaking the Agent Client Protocol (ACP v1) over stdio:
- * Gemini CLI (`gemini --acp`) and OpenCode (`opencode acp`).
+ * Gemini CLI (`gemini --acp`), OpenCode (`opencode acp`), Pi (`pi-acp` bridge),
+ * Kiro (`kiro-cli acp`), fx (`fx acp`), Grok (`grok agent stdio`), Muse (`muse-acp` bridge),
+ * and Antigravity (`agy acp`).
  * One agent process per provider serves every Rig thread; sessions are routed by session id.
+ *
+ * Wave 2 registry agents: see REGISTRY.md in this folder for how to add a new ACP binary
+ * (`AcpSpec.id`, `binaries`, `args`, display `name`) without redesign.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   ApprovalKind,
   ApprovalOption,
@@ -14,7 +19,7 @@ import type {
   ProviderCapabilities,
   ProviderId,
 } from "@rigcode/contracts";
-import { findBinary, runQuick } from "../agents/detect.js";
+import { compareVersions, findBinary, parseVersion, runQuick } from "../agents/detect.js";
 import { JsonRpcPeer, RpcError } from "../agents/json-rpc.js";
 import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
@@ -383,6 +388,13 @@ export type AcpSpec = {
   friendlyError?: (message: string) => string;
   listModels?: (bin: string) => Promise<ModelOption[]>;
   capabilities?: ProviderCapabilities;
+  /**
+   * Replaces the default findBinary + `--version` detection.
+   * Use when the ACP binary doesn't support `--version` (e.g. `pi-acp`).
+   */
+  detect?: () => Promise<Detection>;
+  /** Overrides `findBinary(binaries)` when spawning / listing models (e.g. `KIRO_CLI_PATH`). */
+  resolveBinary?: () => string | null;
 };
 
 export type AcpOptions = {
@@ -421,7 +433,9 @@ class AcpServer {
   }
 
   private async start(): Promise<JsonRpcPeer> {
-    const command = (this.opts.command ?? (() => findBinary(this.spec.binaries)))();
+    const command = (
+      this.opts.command ?? (() => this.spec.resolveBinary?.() ?? findBinary(this.spec.binaries))
+    )();
     if (!command)
       throw new Error(`${this.spec.name} is not installed. Install it with: ${this.spec.install}`);
     let peer!: JsonRpcPeer;
@@ -566,14 +580,16 @@ const currentModel = (session: Json): string | null => {
 
 export function createAcpProvider(spec: AcpSpec, opts: AcpOptions = {}): ProviderAdapter {
   const server = new AcpServer(spec, opts);
-  const baseDetect = cliDetector({
-    names: spec.binaries,
-    minVersion: spec.minVersion,
-    install: spec.install,
-    upgrade: spec.upgrade,
-    signedIn: spec.signedIn ? () => spec.signedIn?.() ?? Promise.resolve(null) : undefined,
-    signInFix: spec.signInFix,
-  });
+  const baseDetect =
+    spec.detect ??
+    cliDetector({
+      names: spec.binaries,
+      minVersion: spec.minVersion,
+      install: spec.install,
+      upgrade: spec.upgrade,
+      signedIn: spec.signedIn ? () => spec.signedIn?.() ?? Promise.resolve(null) : undefined,
+      signInFix: spec.signInFix,
+    });
   const friendly = (m: string) => spec.friendlyError?.(m) ?? m;
 
   return {
@@ -595,7 +611,7 @@ export function createAcpProvider(spec: AcpSpec, opts: AcpOptions = {}): Provide
     },
 
     async listModels() {
-      const bin = opts.command ? null : findBinary(spec.binaries);
+      const bin = opts.command ? null : (spec.resolveBinary?.() ?? findBinary(spec.binaries));
       if (!bin || !spec.listModels) return [];
       return spec.listModels(bin).catch(() => []);
     },
@@ -776,3 +792,744 @@ export const opencodeSpec: AcpSpec = {
 
 export const geminiProvider = createAcpProvider(geminiSpec);
 export const opencodeProvider = createAcpProvider(opencodeSpec);
+
+// ---------- Pi (via pi-acp bridge) ----------
+//
+// Pi (`@earendil-works/pi-coding-agent`, binary `pi`) speaks RPC, not ACP.
+// `pi-acp` (https://github.com/svkozak/pi-acp) is the ACP↔RPC bridge Zed and the
+// ACP registry use. Rig spawns `pi-acp` (empty argv); it then launches `pi --mode rpc`.
+// Assumptions (document in REGISTRY.md if they drift):
+// - Install both packages; `pi-acp` alone is not enough.
+// - `pi-acp` has no `--version`; we read version from its nearby package.json.
+// - Auth is `~/.pi/agent/auth.json` and/or provider API-key env vars; sign-in is interactive `pi` + `/login`.
+// - Min `pi-acp` 0.0.36; upstream asks for `pi` ≥ 0.99.0 (current line is 1.x).
+
+const PI_INSTALL = "npm install -g @earendil-works/pi-coding-agent pi-acp";
+const PI_UPGRADE = "npm install -g @earendil-works/pi-coding-agent@latest pi-acp@latest";
+
+/** Walks from an installed binary up to a package.json and returns its semver. */
+function packageVersionNear(bin: string): string | null {
+  try {
+    let dir = dirname(realpathSync(bin));
+    for (let i = 0; i < 8; i++) {
+      const pkgPath = join(dir, "package.json");
+      if (existsSync(pkgPath)) {
+        const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+          name?: string;
+          version?: string;
+        };
+        if (typeof pkg.version === "string") {
+          const v = parseVersion(pkg.version);
+          if (v) return v;
+        }
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function piSignedIn(): Promise<boolean | null> {
+  const env = process.env;
+  if (
+    env.ANTHROPIC_API_KEY ||
+    env.OPENAI_API_KEY ||
+    env.GEMINI_API_KEY ||
+    env.GOOGLE_API_KEY ||
+    env.OPENROUTER_API_KEY ||
+    env.DEEPSEEK_API_KEY ||
+    env.XAI_API_KEY ||
+    env.MISTRAL_API_KEY ||
+    env.GROQ_API_KEY
+  )
+    return Promise.resolve(true);
+  const authPath = join(
+    process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent"),
+    "auth.json",
+  );
+  if (!existsSync(authPath)) return Promise.resolve(false);
+  try {
+    const raw = JSON.parse(readFileSync(authPath, "utf8")) as unknown;
+    if (raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length > 0)
+      return Promise.resolve(true);
+    return Promise.resolve(false);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
+/** Detection shared by `piSpec` and `upcomingProviders` (pi-acp + pi on PATH). */
+export async function detectPi(): Promise<Detection> {
+  const acpBin = findBinary(["pi-acp"]);
+  if (!acpBin)
+    return {
+      ok: false,
+      installed: false,
+      version: null,
+      signedIn: null,
+      detail: "Not installed",
+      fix: PI_INSTALL,
+    };
+  const version = packageVersionNear(acpBin);
+  if (!version)
+    return {
+      ok: false,
+      installed: true,
+      version: null,
+      signedIn: null,
+      detail: "Could not read its version",
+      fix: PI_UPGRADE,
+    };
+  if (compareVersions(version, "0.0.36") < 0)
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: `Version ${version} is older than 0.0.36, the oldest Rig supports`,
+      fix: PI_UPGRADE,
+    };
+  if (!findBinary(["pi"]))
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: "Pi CLI is not installed — pi-acp needs `pi` on PATH",
+      fix: "npm install -g @earendil-works/pi-coding-agent",
+    };
+  const signedIn = await piSignedIn();
+  return {
+    ok: signedIn !== false,
+    installed: true,
+    version,
+    signedIn,
+    detail: signedIn === false ? "Not signed in" : null,
+    fix: signedIn === false ? "pi" : null,
+  };
+}
+
+export const piSpec: AcpSpec = {
+  id: "pi",
+  name: "Pi",
+  binaries: ["pi-acp"],
+  args: [],
+  minVersion: "0.0.36",
+  install: PI_INSTALL,
+  upgrade: PI_UPGRADE,
+  signedIn: piSignedIn,
+  signInFix: "pi",
+  detect: detectPi,
+  friendlyError: (m) =>
+    /api key|auth|credential|login|unauthori[sz]ed|401/i.test(m)
+      ? `Pi is not signed in. Run \`pi\` in Terminal and use \`/login\`, or set a provider API key (e.g. ANTHROPIC_API_KEY).\n\n${m}`
+      : m,
+};
+
+export const piProvider = createAcpProvider(piSpec);
+
+// ---------- Kiro (native `kiro-cli acp`) ----------
+//
+// AWS Kiro CLI speaks ACP over stdio (`kiro-cli acp`). Rig talks to it directly —
+// same shape as Gemini/OpenCode. The community `kiro-acp-bridge` package exists for
+// Zed (translates `session/set_config_option` ↔ Kiro's older `session/set_model`);
+// Rig's `applyModel` already supports both, so the bridge is unnecessary here.
+// Assumptions (document in REGISTRY.md if they drift):
+// - Install via https://cli.kiro.dev/install → binary `kiro-cli` (often ~/.local/bin
+//   or `/Applications/Kiro CLI.app/Contents/MacOS` on macOS).
+// - ACP argv: `["acp"]`. Optional engine: `kiro-cli acp --agent-engine v2|v3` (v2 default).
+// - Min version 2.28.0 (verified ACP surface; earlier 2.21+ had ACP but less complete).
+// - Auth: `kiro-cli login` (Builder ID / Google / GitHub / IdC). Tokens live in the
+//   kiro-cli SQLite DB and/or `~/.aws/sso/cache/kiro-auth-token.json`.
+// - Logout: `kiro-cli logout`.
+
+const KIRO_INSTALL = "curl -fsSL https://cli.kiro.dev/install | bash";
+const KIRO_UPGRADE = KIRO_INSTALL;
+const KIRO_MIN_VERSION = "2.28.0";
+
+/** Path to kiro-cli's credential SQLite DB (platform-specific). */
+function kiroCliDbPath(): string {
+  const home = homedir();
+  if (process.platform === "darwin")
+    return join(home, "Library", "Application Support", "kiro-cli", "data.sqlite3");
+  if (process.platform === "win32")
+    return join(process.env.APPDATA || join(home, "AppData", "Roaming"), "kiro-cli", "data.sqlite3");
+  return join(home, ".local", "share", "kiro-cli", "data.sqlite3");
+}
+
+function kiroSignedIn(): Promise<boolean | null> {
+  if (existsSync(kiroCliDbPath())) return Promise.resolve(true);
+  if (existsSync(join(homedir(), ".aws", "sso", "cache", "kiro-auth-token.json")))
+    return Promise.resolve(true);
+  return Promise.resolve(false);
+}
+
+/** Resolves `kiro-cli`, honouring `KIRO_CLI_PATH` like the Zed bridge. */
+function findKiroCli(): string | null {
+  const override = process.env.KIRO_CLI_PATH?.trim();
+  if (override) {
+    try {
+      if (existsSync(override)) return override;
+    } catch {
+      /* fall through */
+    }
+  }
+  return findBinary(["kiro-cli"]);
+}
+
+/** Detection shared by `kiroSpec` and `upcomingProviders`. */
+export async function detectKiro(): Promise<Detection> {
+  const bin = findKiroCli();
+  if (!bin)
+    return {
+      ok: false,
+      installed: false,
+      version: null,
+      signedIn: null,
+      detail: "Not installed",
+      fix: KIRO_INSTALL,
+    };
+  const v = await runQuick(bin, ["--version"]);
+  const version = parseVersion(`${v.stdout}\n${v.stderr}`);
+  if (!v.ok || !version)
+    return {
+      ok: false,
+      installed: true,
+      version: null,
+      signedIn: null,
+      detail: v.timedOut ? "Did not respond to --version" : "Could not read its version",
+      fix: KIRO_UPGRADE,
+    };
+  if (compareVersions(version, KIRO_MIN_VERSION) < 0)
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: `Version ${version} is older than ${KIRO_MIN_VERSION}, the oldest Rig supports`,
+      fix: KIRO_UPGRADE,
+    };
+  const signedIn = await kiroSignedIn();
+  return {
+    ok: signedIn !== false,
+    installed: true,
+    version,
+    signedIn,
+    detail: signedIn === false ? "Not signed in" : null,
+    fix: signedIn === false ? "kiro-cli login" : null,
+  };
+}
+
+export const kiroSpec: AcpSpec = {
+  id: "kiro",
+  name: "Kiro",
+  binaries: ["kiro-cli"],
+  args: ["acp"],
+  minVersion: KIRO_MIN_VERSION,
+  install: KIRO_INSTALL,
+  upgrade: KIRO_UPGRADE,
+  signedIn: kiroSignedIn,
+  signInFix: "kiro-cli login",
+  detect: detectKiro,
+  resolveBinary: findKiroCli,
+  friendlyError: (m) =>
+    /api key|auth|credential|login|expiredtoken|tokenexpired|invalidgrant|accessdenied|unauthori[sz]ed|not logged in|no valid credentials|authentication required|please log ?in|re-?authenticate|401/i.test(
+      m,
+    )
+      ? `Kiro is not signed in. Run \`kiro-cli login\` in Terminal, then try again.\n\n${m}`
+      : m,
+};
+
+export const kiroProvider = createAcpProvider(kiroSpec);
+
+// ---------- fx (native `fx acp`, Vercel Labs) ----------
+//
+// Vercel’s fx coding agent (https://fx.sh, `vercel-labs/fx`) speaks ACP natively over stdio:
+// `fx acp`. Same shape as Kiro/OpenCode — no bridge. Not to be confused with Factory Droid
+// (`droid exec --output-format acp-daemon` in the ACP registry) or Anton Medvedev’s JSON `fx`.
+//
+// - Install: `curl -fsSL https://fx.sh/setup.sh | bash` → binary `fx` in `~/.local/bin`.
+// - ACP argv: `["acp"]`. Optional `--permission-mode`, `--provider`, `--model`, etc.
+// - Auth: `fx login` (vercel / google / codex / grok) or env keys (AI_GATEWAY_API_KEY, …).
+//   Linux files under `~/.fx/` (or `$FX_HOME`); macOS often uses Keychain.
+// - Logout: `fx logout`. Upgrade: `fx upgrade`.
+// - Spawn with `FX_AUTO_UPGRADE=0` so Rig sessions never self-update mid-turn.
+
+const FX_INSTALL = "curl -fsSL https://fx.sh/setup.sh | bash";
+const FX_UPGRADE = "fx upgrade";
+const FX_MIN_VERSION = "0.0.6";
+
+/** fx home: `$FX_HOME` or `~/.fx`. */
+function fxHome(): string {
+  return process.env.FX_HOME?.trim() || join(homedir(), ".fx");
+}
+
+/**
+ * Credential heuristic for fx. Env keys and Linux/file fallbacks are definitive;
+ * on macOS Keychain may hold Vercel/Google creds with no files — then return null (unknown)
+ * rather than false, so Manage does not nag Sign in incorrectly.
+ */
+function fxSignedIn(): Promise<boolean | null> {
+  const env = process.env;
+  if (
+    env.AI_GATEWAY_API_KEY?.trim() ||
+    env.VERCEL_OIDC_TOKEN?.trim() ||
+    env.GEMINI_API_KEY?.trim()
+  )
+    return Promise.resolve(true);
+  const home = fxHome();
+  const files = [
+    "auth.json",
+    "api-key",
+    "google-auth.json",
+    "gemini-api-key",
+    "chatgpt-auth.json",
+    "grok-auth.json",
+  ];
+  for (const f of files) {
+    if (existsSync(join(home, f))) return Promise.resolve(true);
+  }
+  if (process.platform === "darwin") return Promise.resolve(null);
+  return Promise.resolve(false);
+}
+
+/** Resolves `fx`, honouring `FX_CLI_PATH` when Dock PATH hides `~/.local/bin`. */
+function findFxCli(): string | null {
+  const override = process.env.FX_CLI_PATH?.trim();
+  if (override) {
+    try {
+      if (existsSync(override)) return override;
+    } catch {
+      /* fall through */
+    }
+  }
+  return findBinary(["fx"]);
+}
+
+/** Detection shared by `fxSpec` and `upcomingProviders`. */
+export async function detectFx(): Promise<Detection> {
+  const bin = findFxCli();
+  if (!bin)
+    return {
+      ok: false,
+      installed: false,
+      version: null,
+      signedIn: null,
+      detail: "Not installed",
+      fix: FX_INSTALL,
+    };
+  const v = await runQuick(bin, ["--version"]);
+  const version = parseVersion(`${v.stdout}\n${v.stderr}`);
+  if (!v.ok || !version)
+    return {
+      ok: false,
+      installed: true,
+      version: null,
+      signedIn: null,
+      detail: v.timedOut
+        ? "Did not respond to --version"
+        : "Could not read its version (is another `fx` on PATH?)",
+      fix: FX_UPGRADE,
+    };
+  if (compareVersions(version, FX_MIN_VERSION) < 0)
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: `Version ${version} is older than ${FX_MIN_VERSION}, the oldest Rig supports`,
+      fix: FX_UPGRADE,
+    };
+  const signedIn = await fxSignedIn();
+  return {
+    ok: signedIn !== false,
+    installed: true,
+    version,
+    signedIn,
+    detail: signedIn === false ? "Not signed in" : null,
+    fix: signedIn === false ? "fx login" : null,
+  };
+}
+
+export const fxSpec: AcpSpec = {
+  id: "fx",
+  name: "fx",
+  binaries: ["fx"],
+  args: ["acp"],
+  // Prevent background self-updates while Rig holds the ACP process open.
+  env: () => ({ FX_AUTO_UPGRADE: "0" }),
+  minVersion: FX_MIN_VERSION,
+  install: FX_INSTALL,
+  upgrade: FX_UPGRADE,
+  signedIn: fxSignedIn,
+  signInFix: "fx login",
+  detect: detectFx,
+  resolveBinary: findFxCli,
+  friendlyError: (m) =>
+    /api key|auth|credential|login|unauthori[sz]ed|not (?:signed|logged) in|no valid credentials|authentication required|please (?:log ?in|sign[- ]?in)|re-?authenticate|401|gateway|vercel/i.test(
+      m,
+    )
+      ? `fx is not signed in. Run \`fx login\` in Terminal (or set AI_GATEWAY_API_KEY), then try again.\n\n${m}`
+      : m,
+};
+
+export const fxProvider = createAcpProvider(fxSpec);
+
+// ---------- Grok (native `grok agent stdio`, xAI Grok Build) ----------
+//
+// Official Grok Build CLI (https://x.ai/cli, `xai-org/grok-build`) speaks ACP natively:
+// `grok agent stdio`. Same shape as Kiro/fx — no bridge. Not the chat API-only Grok surface.
+//
+// - Install: `curl -fsSL https://x.ai/cli/install.sh | bash` → binary `grok`.
+// - ACP argv: `["agent", "stdio"]`. Also supports `grok agent serve` (WebSocket; unused here).
+// - Auth: `grok login` → `~/.grok/auth.json` (or `$GROK_HOME`); or `XAI_API_KEY`.
+// - Logout: `grok logout`. Upgrade: `grok update`.
+// - Min version 1.0.0 (ACP is a first-class mode; community adapters verify ≥ 1.0.100).
+
+const GROK_INSTALL = "curl -fsSL https://x.ai/cli/install.sh | bash";
+const GROK_UPGRADE = "grok update";
+const GROK_MIN_VERSION = "1.0.0";
+
+/** Grok home: `$GROK_HOME` or `~/.grok`. */
+function grokHome(): string {
+  return process.env.GROK_HOME?.trim() || join(homedir(), ".grok");
+}
+
+function grokSignedIn(): Promise<boolean | null> {
+  if (process.env.XAI_API_KEY?.trim()) return Promise.resolve(true);
+  if (existsSync(join(grokHome(), "auth.json"))) return Promise.resolve(true);
+  return Promise.resolve(false);
+}
+
+/** Resolves `grok`, honouring `GROK_CLI_PATH` / `GROK_BUILD_PATH`. */
+function findGrokCli(): string | null {
+  for (const key of ["GROK_CLI_PATH", "GROK_BUILD_PATH"] as const) {
+    const override = process.env[key]?.trim();
+    if (override) {
+      try {
+        if (existsSync(override)) return override;
+      } catch {
+        /* fall through */
+      }
+    }
+  }
+  return findBinary(["grok"]);
+}
+
+/** Detection shared by `grokSpec` and `upcomingProviders`. */
+export async function detectGrok(): Promise<Detection> {
+  const bin = findGrokCli();
+  if (!bin)
+    return {
+      ok: false,
+      installed: false,
+      version: null,
+      signedIn: null,
+      detail: "Not installed",
+      fix: GROK_INSTALL,
+    };
+  const v = await runQuick(bin, ["--version"]);
+  const version = parseVersion(`${v.stdout}\n${v.stderr}`);
+  if (!v.ok || !version)
+    return {
+      ok: false,
+      installed: true,
+      version: null,
+      signedIn: null,
+      detail: v.timedOut ? "Did not respond to --version" : "Could not read its version",
+      fix: GROK_UPGRADE,
+    };
+  if (compareVersions(version, GROK_MIN_VERSION) < 0)
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: `Version ${version} is older than ${GROK_MIN_VERSION}, the oldest Rig supports`,
+      fix: GROK_UPGRADE,
+    };
+  const signedIn = await grokSignedIn();
+  return {
+    ok: signedIn !== false,
+    installed: true,
+    version,
+    signedIn,
+    detail: signedIn === false ? "Not signed in" : null,
+    fix: signedIn === false ? "grok login" : null,
+  };
+}
+
+export const grokSpec: AcpSpec = {
+  id: "grok",
+  name: "Grok",
+  binaries: ["grok"],
+  args: ["agent", "stdio"],
+  minVersion: GROK_MIN_VERSION,
+  install: GROK_INSTALL,
+  upgrade: GROK_UPGRADE,
+  signedIn: grokSignedIn,
+  signInFix: "grok login",
+  detect: detectGrok,
+  resolveBinary: findGrokCli,
+  friendlyError: (m) =>
+    /api key|auth|credential|login|unauthori[sz]ed|not (?:signed|logged) in|no valid credentials|authentication required|please (?:log ?in|sign[- ]?in)|re-?authenticate|401|xai|supergrok/i.test(
+      m,
+    )
+      ? `Grok is not signed in. Run \`grok login\` in Terminal (or set XAI_API_KEY), then try again.\n\n${m}`
+      : m,
+};
+
+export const grokProvider = createAcpProvider(grokSpec);
+
+// ---------- Muse (via @brokkai/muse-acp bridge) ----------
+//
+// Meta Muse Code (`muse`) speaks Muse Session Protocol (`muse serve`), not ACP.
+// `@brokkai/muse-acp` bridges ACP↔MSP (Zed / JetBrains path). Same pattern as Pi/`pi-acp`.
+// Prefer this community bridge over inventing an API-only provider.
+//
+// - Install Muse: `curl -fsSL https://dev.meta.ai/install.sh | sh` → binary `muse`.
+// - Install bridge: `npm install -g @brokkai/muse-acp` → binary `muse-acp` (empty argv).
+// - Auth: `~/.config/muse/auth.json` (heuristic); sign-in is interactive `muse`.
+// - Min muse-acp 0.29.0. No shell logout one-liner.
+
+const MUSE_INSTALL =
+  "curl -fsSL https://dev.meta.ai/install.sh | sh && npm install -g @brokkai/muse-acp";
+const MUSE_UPGRADE = "npm install -g @brokkai/muse-acp@latest";
+const MUSE_ACP_MIN_VERSION = "0.29.0";
+
+function museSignedIn(): Promise<boolean | null> {
+  const authPath = join(homedir(), ".config", "muse", "auth.json");
+  if (existsSync(authPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(authPath, "utf8")) as unknown;
+      if (raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length > 0)
+        return Promise.resolve(true);
+      return Promise.resolve(false);
+    } catch {
+      return Promise.resolve(null);
+    }
+  }
+  return Promise.resolve(false);
+}
+
+function findMuseAcp(): string | null {
+  const override = process.env.MUSE_ACP_PATH?.trim();
+  if (override) {
+    try {
+      if (existsSync(override)) return override;
+    } catch {
+      /* fall through */
+    }
+  }
+  return findBinary(["muse-acp"]);
+}
+
+function findMuseCli(): string | null {
+  const override = process.env.MUSE_BIN?.trim();
+  if (override) {
+    try {
+      if (existsSync(override)) return override;
+    } catch {
+      /* fall through */
+    }
+  }
+  return findBinary(["muse"]);
+}
+
+/** Detection shared by `museSpec` and `upcomingProviders` (muse-acp + muse on PATH). */
+export async function detectMuse(): Promise<Detection> {
+  const acpBin = findMuseAcp();
+  if (!acpBin)
+    return {
+      ok: false,
+      installed: false,
+      version: null,
+      signedIn: null,
+      detail: "Not installed",
+      fix: MUSE_INSTALL,
+    };
+  // Prefer --version when the binary supports it; fall back to nearby package.json (npm SEA wrapper).
+  const v = await runQuick(acpBin, ["--version"]);
+  const version = parseVersion(`${v.stdout}\n${v.stderr}`) || packageVersionNear(acpBin);
+  if (!version)
+    return {
+      ok: false,
+      installed: true,
+      version: null,
+      signedIn: null,
+      detail: "Could not read its version",
+      fix: MUSE_UPGRADE,
+    };
+  if (compareVersions(version, MUSE_ACP_MIN_VERSION) < 0)
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: `Version ${version} is older than ${MUSE_ACP_MIN_VERSION}, the oldest Rig supports`,
+      fix: MUSE_UPGRADE,
+    };
+  if (!findMuseCli())
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: "Muse CLI is not installed — muse-acp needs `muse` on PATH",
+      fix: "curl -fsSL https://dev.meta.ai/install.sh | sh",
+    };
+  const signedIn = await museSignedIn();
+  return {
+    ok: signedIn !== false,
+    installed: true,
+    version,
+    signedIn,
+    detail: signedIn === false ? "Not signed in" : null,
+    fix: signedIn === false ? "muse" : null,
+  };
+}
+
+export const museSpec: AcpSpec = {
+  id: "muse",
+  name: "Muse",
+  binaries: ["muse-acp"],
+  args: [],
+  minVersion: MUSE_ACP_MIN_VERSION,
+  install: MUSE_INSTALL,
+  upgrade: MUSE_UPGRADE,
+  signedIn: museSignedIn,
+  signInFix: "muse",
+  detect: detectMuse,
+  resolveBinary: findMuseAcp,
+  friendlyError: (m) =>
+    /api key|auth|credential|login|unauthori[sz]ed|not (?:signed|logged) in|no valid credentials|authentication required|please (?:log ?in|sign[- ]?in)|re-?authenticate|401|muse/i.test(
+      m,
+    )
+      ? `Muse is not signed in. Run \`muse\` in Terminal and sign in, then try again.\n\n${m}`
+      : m,
+};
+
+export const museProvider = createAcpProvider(museSpec);
+
+// ---------- Antigravity (native `agy acp`, Google) ----------
+//
+// Google Antigravity CLI (`agy`, https://antigravity.google) speaks ACP natively: `agy acp`.
+// Rig drives that process directly — same as Kiro/fx. Prefer native ACP over community
+// `antigravity-acp` / `agy-acp` bridges.
+//
+// Honest ToS note: Google’s Antigravity terms warn about third-party products accessing the
+// service with a personal Antigravity OAuth login. Rig only spawns the official `agy` binary;
+// auth stays inside agy. Users who want to avoid that risk should use API-key / Vertex ADC
+// auth instead of Antigravity OAuth (see REGISTRY.md).
+//
+// - Install: `curl -fsSL https://antigravity.google/cli/install.sh | bash` → binary `agy`.
+// - ACP argv: `["acp"]`. Min version 1.5.10 (ACP surface used by OpenCode’s agy plugin).
+// - Auth: system keyring / Google Sign-In on first `agy` launch; or GEMINI_API_KEY /
+//   GOOGLE_APPLICATION_CREDENTIALS. Logout is interactive `/logout` (no shell one-liner).
+
+const AGY_INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+const AGY_UPGRADE = AGY_INSTALL;
+const AGY_MIN_VERSION = "1.5.10";
+
+/**
+ * Credential heuristic for agy. Env keys are definitive; Google OAuth often lives only in the
+ * OS keyring — return null (unknown) rather than false so Manage does not nag incorrectly.
+ */
+function agySignedIn(): Promise<boolean | null> {
+  const env = process.env;
+  if (
+    env.GEMINI_API_KEY?.trim() ||
+    env.GOOGLE_API_KEY?.trim() ||
+    env.GOOGLE_APPLICATION_CREDENTIALS?.trim()
+  )
+    return Promise.resolve(true);
+  // Weak file signals under ~/.gemini (Antigravity CLI shares Gemini config trees).
+  const gemini = join(homedir(), ".gemini");
+  if (existsSync(join(gemini, "antigravity-cli")) || existsSync(join(gemini, "oauth_creds.json")))
+    return Promise.resolve(true);
+  return Promise.resolve(null);
+}
+
+/** Resolves `agy`, honouring `AGY_CLI_PATH` / `AGY_BIN`. */
+function findAgyCli(): string | null {
+  for (const key of ["AGY_CLI_PATH", "AGY_BIN"] as const) {
+    const override = process.env[key]?.trim();
+    if (override) {
+      try {
+        if (existsSync(override)) return override;
+      } catch {
+        /* fall through */
+      }
+    }
+  }
+  return findBinary(["agy"]);
+}
+
+/** Detection shared by `agySpec` and `upcomingProviders`. */
+export async function detectAgy(): Promise<Detection> {
+  const bin = findAgyCli();
+  if (!bin)
+    return {
+      ok: false,
+      installed: false,
+      version: null,
+      signedIn: null,
+      detail: "Not installed",
+      fix: AGY_INSTALL,
+    };
+  const v = await runQuick(bin, ["--version"]);
+  const version = parseVersion(`${v.stdout}\n${v.stderr}`);
+  if (!v.ok || !version)
+    return {
+      ok: false,
+      installed: true,
+      version: null,
+      signedIn: null,
+      detail: v.timedOut ? "Did not respond to --version" : "Could not read its version",
+      fix: AGY_UPGRADE,
+    };
+  if (compareVersions(version, AGY_MIN_VERSION) < 0)
+    return {
+      ok: false,
+      installed: true,
+      version,
+      signedIn: null,
+      detail: `Version ${version} is older than ${AGY_MIN_VERSION}, the oldest Rig supports`,
+      fix: AGY_UPGRADE,
+    };
+  const signedIn = await agySignedIn();
+  return {
+    ok: signedIn !== false,
+    installed: true,
+    version,
+    signedIn,
+    detail: signedIn === false ? "Not signed in" : null,
+    fix: signedIn === false ? "agy" : null,
+  };
+}
+
+export const agySpec: AcpSpec = {
+  id: "agy",
+  name: "Antigravity",
+  binaries: ["agy"],
+  args: ["acp"],
+  minVersion: AGY_MIN_VERSION,
+  install: AGY_INSTALL,
+  upgrade: AGY_UPGRADE,
+  signedIn: agySignedIn,
+  signInFix: "agy",
+  detect: detectAgy,
+  resolveBinary: findAgyCli,
+  friendlyError: (m) =>
+    /api key|auth|credential|login|unauthori[sz]ed|not (?:signed|logged) in|no valid credentials|authentication required|please (?:log ?in|sign[- ]?in)|re-?authenticate|401|antigravity|agy/i.test(
+      m,
+    )
+      ? `Antigravity is not signed in. Run \`agy\` in Terminal to sign in (or set GEMINI_API_KEY), then try again.\n\n${m}`
+      : m,
+};
+
+export const agyProvider = createAcpProvider(agySpec);

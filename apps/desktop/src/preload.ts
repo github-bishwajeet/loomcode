@@ -8,6 +8,12 @@ contextBridge.exposeInMainWorld("rigDesktop", {
   runInTerminal: (command: string): Promise<boolean> =>
     ipcRenderer.invoke("rig:run-in-terminal", command),
   revealData: (): Promise<boolean> => ipcRenderer.invoke("rig:reveal-data"),
+  /** Open a thread / group in a detached BrowserWindow (`?threadId=` / `?groupId=`). */
+  popOut: (opts: {
+    threadId?: string;
+    groupId?: string;
+  }): Promise<{ ok: boolean; reused?: boolean; error?: string }> =>
+    ipcRenderer.invoke("rig:pop-out", opts),
   runtime: {
     state: (): Promise<unknown> => ipcRenderer.invoke("rig:runtime-state"),
     retry: (): Promise<void> => ipcRenderer.invoke("rig:runtime-retry"),

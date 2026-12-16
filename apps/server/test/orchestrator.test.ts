@@ -36,6 +36,13 @@ async function newThread(o: ReturnType<typeof setup>, extra: Record<string, unkn
   })) as Thread;
 }
 
+/** New threads default to auto-approve; ask first when the test needs a pending approval. */
+async function askThread(o: ReturnType<typeof setup>, extra: Record<string, unknown> = {}) {
+  const t = await newThread(o, extra);
+  await o.orch.handle({ type: "thread.setMode", threadId: t.id, mode: "ask" });
+  return t;
+}
+
 const waitFor = async (cond: () => boolean) => {
   for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
 };
@@ -86,7 +93,7 @@ describe("orchestrator", () => {
 
   it("waits for approval and records the decision", async () => {
     const o = setup();
-    const t = await newThread(o);
+    const t = await askThread(o);
     await o.orch.handle({ type: "turn.send", threadId: t.id, text: "use a tool" });
     await new Promise((r) => setTimeout(r, 10));
     const req = o.store.eventsAfter(t.id, 0).find((e) => e.type === "approval.requested");
@@ -111,6 +118,30 @@ describe("orchestrator", () => {
     await o.orch.handle({ type: "turn.send", threadId: t.id, text: "use a tool" });
     await waitIdle(o.orch, t.id);
     expect(types(o.store.eventsAfter(t.id, 0))).not.toContain("approval.requested");
+  });
+
+  it("full mode skips approvals like auto", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "thread.setMode", threadId: t.id, mode: "full" });
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "use a tool" });
+    await waitIdle(o.orch, t.id);
+    expect(types(o.store.eventsAfter(t.id, 0))).not.toContain("approval.requested");
+  });
+
+  it("auto_edits auto-approves file tools but asks for commands", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "thread.setMode", threadId: t.id, mode: "auto_edits" });
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "use a tool" });
+    await waitIdle(o.orch, t.id);
+    expect(types(o.store.eventsAfter(t.id, 0))).not.toContain("approval.requested");
+
+    const t2 = await newThread(o);
+    await o.orch.handle({ type: "thread.setMode", threadId: t2.id, mode: "auto_edits" });
+    await o.orch.handle({ type: "turn.send", threadId: t2.id, text: "run cmd" });
+    await waitIdle(o.orch, t2.id);
+    expect(types(o.store.eventsAfter(t2.id, 0))).toContain("approval.requested");
   });
 
   it("interrupts a running turn", async () => {
@@ -328,7 +359,7 @@ describe("providers", () => {
 describe("approvals with agent-provided options", () => {
   it("records the picked option and passes it to the agent", async () => {
     const o = setup();
-    const t = await newThread(o);
+    const t = await askThread(o);
     await o.orch.handle({ type: "turn.send", threadId: t.id, text: "choose" });
     const req = await pendingApproval(o, t.id);
     expect(req).toMatchObject({ kind: "command", title: "Run ls" });
@@ -353,7 +384,7 @@ describe("approvals with agent-provided options", () => {
 
   it("rejects unknown options and decisions that don't match the option", async () => {
     const o = setup();
-    const t = await newThread(o);
+    const t = await askThread(o);
     await o.orch.handle({ type: "turn.send", threadId: t.id, text: "choose" });
     const req = await pendingApproval(o, t.id);
     const respond = (decision: "allow" | "deny", optionId?: string) =>
@@ -388,7 +419,7 @@ describe("approvals with agent-provided options", () => {
 
   it("stopping a turn denies the pending approval", async () => {
     const o = setup();
-    const t = await newThread(o);
+    const t = await askThread(o);
     await o.orch.handle({ type: "turn.send", threadId: t.id, text: "choose" });
     await pendingApproval(o, t.id);
     await o.orch.handle({ type: "turn.interrupt", threadId: t.id });
@@ -429,7 +460,7 @@ describe("limits", () => {
 
   it("does not time out while waiting on the user", async () => {
     const o = setup({ idleTimeoutMs: 30 });
-    const t = await newThread(o);
+    const t = await askThread(o);
     await o.orch.handle({ type: "turn.send", threadId: t.id, text: "use a tool" });
     const req = await pendingApproval(o, t.id);
     await new Promise((r) => setTimeout(r, 120));
@@ -562,5 +593,550 @@ describe("rename, archive, search", () => {
     expect(s).toMatch(/^….*NEEDLE.*…$/);
     expect(s.length).toBeLessThanOrEqual(92);
     expect(snippet("short\n text", "text")).toBe("short text");
+  });
+});
+
+describe("Wave 3 remote foundations", () => {
+  it("host.service reports this process as running with localhost endpoint", async () => {
+    const o = setup();
+    o.orch.port = 4242;
+    o.orch.bindHost = "127.0.0.1";
+
+    const host = await o.orch.handle({ type: "host.service" });
+    expect(host).toEqual({
+      implemented: true,
+      status: {
+        state: "running",
+        detail: expect.stringMatching(/localhost:4242/),
+        updatedAt: expect.any(Number),
+        endpoints: [{ label: "Localhost", url: "http://127.0.0.1:4242" }],
+      },
+    });
+  });
+
+  it("environment.list returns local and may include Tailscale without failing", async () => {
+    const o = setup();
+    o.orch.port = 4242;
+    o.orch.bindHost = "127.0.0.1";
+
+    const envs = (await o.orch.handle({ type: "environment.list" })) as {
+      implemented: boolean;
+      environments: Array<{ id: string; kind: string; port: number; isCurrent?: boolean }>;
+    };
+    expect(envs.implemented).toBe(true);
+    expect(envs.environments[0]).toEqual(
+      expect.objectContaining({ id: "local", kind: "local", port: 4242, isCurrent: true }),
+    );
+    const ts = envs.environments.find((e) => e.id === "tailscale");
+    if (ts) {
+      expect(ts).toEqual(expect.objectContaining({ kind: "tailscale", port: 4242 }));
+    }
+  });
+
+  it("relay.status / relay.register stay unavailable without config or Funnel; host.daemon is implemented", async () => {
+    const o = setup();
+
+    // Under Vitest, default discovery skips ~/.rigcode/relay.json and Tailscale CLI.
+    expect(await o.orch.handle({ type: "relay.status" })).toEqual({
+      implemented: false,
+      status: {
+        availability: "unavailable",
+        detail: expect.stringMatching(/relay\.json|Funnel|Connect/i),
+        endpoints: [],
+        updatedAt: null,
+      },
+    });
+    expect(await o.orch.handle({ type: "relay.register", label: "mobile" })).toEqual({
+      implemented: false,
+      status: expect.objectContaining({ availability: "unavailable", endpoints: [] }),
+    });
+    const daemon = (await o.orch.handle({ type: "host.daemon" })) as {
+      implemented: boolean;
+      status: { state: string; unit: string | null; detail: string | null };
+    };
+    expect(daemon.implemented).toBe(true);
+    // On the CI/dev Mac this probes a real LaunchAgent path; elsewhere soft-fails.
+    expect(["not_installed", "stopped", "running", "error", "unavailable"]).toContain(
+      daemon.status.state,
+    );
+    expect(daemon.status.detail).toBeTruthy();
+
+    const gen = (await o.orch.handle({ type: "host.daemon.generate" })) as {
+      implemented: boolean;
+      kind: string;
+      content: string | null;
+    };
+    expect(gen.implemented).toBe(true);
+    if (process.platform === "darwin") {
+      expect(gen.kind).toBe("launchd");
+      expect(gen.content).toContain("com.rigcode.host");
+    }
+
+    // Safety: install without confirm must not claim written/loaded.
+    const refused = (await o.orch.handle({
+      type: "host.daemon.install",
+      confirm: false,
+    })) as { written: boolean; loaded: boolean; detail: string | null };
+    expect(refused.written).toBe(false);
+    expect(refused.loaded).toBe(false);
+    expect(refused.detail).toMatch(/confirm/i);
+  });
+
+  it("first host.service / environment.list push updated events; identical refresh does not", async () => {
+    const o = setup();
+    o.orch.port = 4242;
+    o.orch.bindHost = "127.0.0.1";
+
+    await o.orch.handle({ type: "host.service" });
+    await o.orch.handle({ type: "environment.list" });
+    expect(o.sent.filter((m) => m.type === "host.service.updated")).toHaveLength(1);
+    expect(o.sent.filter((m) => m.type === "environment.updated")).toHaveLength(1);
+
+    const before = o.sent.length;
+    await o.orch.handle({ type: "host.service", refresh: true });
+    await o.orch.handle({ type: "environment.list", refresh: true });
+    expect(o.sent.slice(before)).toEqual([]);
+  });
+
+  it("host.service refresh pushes when status meaningfully changes", async () => {
+    const o = setup();
+    o.orch.port = 0;
+    o.orch.bindHost = "127.0.0.1";
+
+    await o.orch.handle({ type: "host.service" });
+    expect(o.sent.filter((m) => m.type === "host.service.updated")).toHaveLength(1);
+    expect(o.sent.find((m) => m.type === "host.service.updated")).toMatchObject({
+      status: { state: "stopped" },
+    });
+
+    o.orch.port = 4242;
+    await o.orch.handle({ type: "host.service", refresh: true });
+    const pushes = o.sent.filter((m) => m.type === "host.service.updated");
+    expect(pushes).toHaveLength(2);
+    expect(pushes[1]).toMatchObject({
+      type: "host.service.updated",
+      status: {
+        state: "running",
+        endpoints: [{ label: "Localhost", url: "http://127.0.0.1:4242" }],
+      },
+    });
+  });
+
+  it("push.status / register / unregister / test — local registry only, no APNs/FCM", async () => {
+    const o = setup();
+
+    expect(await o.orch.handle({ type: "push.status" })).toEqual({
+      devices: [],
+      implemented: true,
+      delivery: "local_registry",
+      detail: expect.stringMatching(/APNs|FCM/i),
+    });
+
+    const reg = (await o.orch.handle({
+      type: "push.register",
+      platform: "ios",
+      token: "device-token-1",
+    })) as { device: { id: string; token: string }; created: boolean; implemented: true };
+    expect(reg.created).toBe(true);
+    expect(reg.device.token).toBe("device-token-1");
+
+    const listed = (await o.orch.handle({ type: "push.status" })) as {
+      devices: Array<{ id: string }>;
+    };
+    expect(listed.devices).toHaveLength(1);
+
+    const test = (await o.orch.handle({
+      type: "push.test",
+      title: "Ping",
+      body: "Local only",
+    })) as { wouldSend: unknown[]; sent: boolean; implemented: boolean };
+    expect(test.sent).toBe(false);
+    expect(test.implemented).toBe(true);
+    expect(test.wouldSend).toEqual([
+      {
+        deviceId: reg.device.id,
+        platform: "ios",
+        title: "Ping",
+        body: "Local only",
+      },
+    ]);
+
+    expect(
+      await o.orch.handle({ type: "push.unregister", deviceId: reg.device.id }),
+    ).toEqual({
+      deviceId: reg.device.id,
+      deleted: true,
+      implemented: true,
+    });
+    expect(await o.orch.handle({ type: "push.status" })).toMatchObject({ devices: [] });
+
+    await expect(
+      o.orch.handle({ type: "push.unregister", deviceId: "missing" }),
+    ).rejects.toThrow(/not found/i);
+  });
+});
+
+describe("Wave 4 thread groups", () => {
+  it("create / list / update / delete persist groups and skip unknown threadIds", async () => {
+    const o = setup();
+    const t1 = await newThread(o);
+    const t2 = await newThread(o);
+
+    expect(await o.orch.handle({ type: "threadGroups.list" })).toEqual({
+      implemented: true,
+      groups: [],
+    });
+
+    const created = (await o.orch.handle({
+      type: "threadGroups.create",
+      name: "  Board A  ",
+      threadIds: [t1.id, "missing-thread", t2.id, t1.id],
+    })) as {
+      group: { id: string; name: string; threadIds: string[]; poppedOut: boolean };
+      skippedThreadIds: string[];
+    };
+    expect(created.group.name).toBe("Board A");
+    expect(created.group.threadIds).toEqual([t1.id, t2.id]);
+    expect(created.skippedThreadIds).toEqual(["missing-thread"]);
+    expect(created.group.poppedOut).toBe(false);
+
+    const listed = (await o.orch.handle({ type: "threadGroups.list" })) as {
+      implemented: true;
+      groups: typeof created.group[];
+    };
+    expect(listed.implemented).toBe(true);
+    expect(listed.groups).toHaveLength(1);
+    expect(listed.groups[0]).toMatchObject({
+      id: created.group.id,
+      name: "Board A",
+      threadIds: [t1.id, t2.id],
+    });
+
+    expect(o.sent.some((m) => m.type === "threadGroups.updated")).toBe(true);
+
+    const updated = (await o.orch.handle({
+      type: "threadGroups.update",
+      id: created.group.id,
+      name: "Board B",
+      threadIds: [t2.id, "still-missing"],
+    })) as typeof created;
+    expect(updated.group.name).toBe("Board B");
+    expect(updated.group.threadIds).toEqual([t2.id]);
+    expect(updated.skippedThreadIds).toEqual(["still-missing"]);
+
+    // Name-only update leaves membership alone.
+    const renamed = (await o.orch.handle({
+      type: "threadGroups.update",
+      id: created.group.id,
+      name: "Board C",
+    })) as typeof created;
+    expect(renamed.group.name).toBe("Board C");
+    expect(renamed.group.threadIds).toEqual([t2.id]);
+    expect(renamed.skippedThreadIds).toEqual([]);
+
+    // Pop-out flag persists via update + thread.popOut.
+    const flagged = (await o.orch.handle({
+      type: "threadGroups.update",
+      id: created.group.id,
+      poppedOut: true,
+    })) as typeof created;
+    expect(flagged.group.poppedOut).toBe(true);
+    expect(flagged.group.threadIds).toEqual([t2.id]);
+
+    const popped = (await o.orch.handle({
+      type: "thread.popOut",
+      threadId: t1.id,
+      groupId: created.group.id,
+    })) as {
+      threadId: string;
+      groupId: string;
+      poppedOut: true;
+      implemented: true;
+      group: { id: string; poppedOut: boolean };
+    };
+    expect(popped).toMatchObject({
+      threadId: t1.id,
+      groupId: created.group.id,
+      poppedOut: true,
+      implemented: true,
+    });
+    expect(popped.group.poppedOut).toBe(true);
+
+    const docked = (await o.orch.handle({
+      type: "threadGroups.update",
+      id: created.group.id,
+      poppedOut: false,
+    })) as typeof created;
+    expect(docked.group.poppedOut).toBe(false);
+
+    const threadOnly = (await o.orch.handle({
+      type: "thread.popOut",
+      threadId: t1.id,
+    })) as { threadId: string; groupId: null; poppedOut: true; implemented: true };
+    expect(threadOnly).toEqual({
+      threadId: t1.id,
+      groupId: null,
+      poppedOut: true,
+      implemented: true,
+    });
+
+    await expect(
+      o.orch.handle({ type: "thread.popOut", threadId: "missing-thread" }),
+    ).rejects.toThrow(/not found/i);
+
+    // Deleting a member thread drops it from the group via FK cascade.
+    await o.orch.handle({ type: "thread.delete", threadId: t2.id });
+    expect(o.store.getThreadGroup(created.group.id)?.threadIds).toEqual([]);
+
+    const deleted = await o.orch.handle({
+      type: "threadGroups.delete",
+      id: created.group.id,
+    });
+    expect(deleted).toEqual({ id: created.group.id, deleted: true });
+    expect(await o.orch.handle({ type: "threadGroups.list" })).toEqual({
+      implemented: true,
+      groups: [],
+    });
+  });
+
+  it("update / delete missing groups fail as UserError", async () => {
+    const o = setup();
+    await expect(
+      o.orch.handle({ type: "threadGroups.update", id: "nope", name: "x" }),
+    ).rejects.toThrow(/not found/i);
+    await expect(o.orch.handle({ type: "threadGroups.delete", id: "nope" })).rejects.toThrow(
+      /not found/i,
+    );
+  });
+});
+
+describe("Wave 4 workspace OS", () => {
+  it("browser.preview + devices.list + workflows.list + dictation.status are live", async () => {
+    const {
+      BUILTIN_WORKFLOWS,
+      setBrowserPreviewOpenerForTests,
+      resetBrowserPreviewForTests,
+      setDeviceExecForTests,
+      setDevicePlatformForTests,
+      setDictationCapabilityForTests,
+      setWorkflowsFileForTests,
+    } = await import("../src/wave-workspace.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    resetBrowserPreviewForTests();
+    setBrowserPreviewOpenerForTests(async () => true);
+    setDevicePlatformForTests("darwin");
+    setDictationCapabilityForTests("unavailable");
+    // Force built-ins (no accidental workflows.json from the test data dir).
+    setWorkflowsFileForTests(join(mkdtempSync(join(tmpdir(), "rig-orch-wf-")), "missing.json"));
+    setDeviceExecForTests(async (bin, args) => {
+      if (bin === "xcrun" && args.includes("simctl")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            devices: {
+              "com.apple.CoreSimulator.SimRuntime.iOS-18-0": [
+                {
+                  udid: "AAAA-BBBB",
+                  name: "iPhone 16",
+                  state: "Booted",
+                  isAvailable: true,
+                },
+              ],
+            },
+          }),
+          stderr: "",
+        };
+      }
+      if (bin === "adb") {
+        return {
+          code: 0,
+          stdout:
+            "List of devices attached\nemulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64\n",
+          stderr: "",
+        };
+      }
+      return { code: 127, stdout: "", stderr: "not found" };
+    });
+    const o = setup();
+
+    const preview = (await o.orch.handle({
+      type: "browser.preview",
+      url: "http://localhost:3000/",
+      threadId: "t1",
+    })) as {
+      implemented: true;
+      opened: boolean;
+      url: string;
+      sessions: { url: string; threadId: string | null }[];
+    };
+    expect(preview).toMatchObject({
+      implemented: true,
+      opened: true,
+      url: "http://localhost:3000/",
+    });
+    expect(preview.sessions).toHaveLength(1);
+    expect(preview.sessions[0]).toMatchObject({
+      url: "http://localhost:3000/",
+      threadId: "t1",
+    });
+    expect(o.sent.some((m) => m.type === "browser.preview.updated")).toBe(true);
+
+    expect(await o.orch.handle({ type: "devices.list" })).toEqual({
+      implemented: true,
+      devices: [
+        {
+          id: "AAAA-BBBB",
+          label: "iPhone 16",
+          kind: "simulator",
+          platform: "ios",
+          online: true,
+        },
+        {
+          id: "emulator-5554",
+          label: "sdk gphone64 arm64",
+          kind: "emulator",
+          platform: "android",
+          online: true,
+        },
+      ],
+    });
+    expect(await o.orch.handle({ type: "workflows.list" })).toEqual({
+      implemented: true,
+      workflows: BUILTIN_WORKFLOWS,
+    });
+    expect(await o.orch.handle({ type: "dictation.status" })).toEqual({
+      implemented: true,
+      state: {
+        status: "unavailable",
+        detail: expect.stringMatching(/desktop|microphone|mic/i),
+        transcript: null,
+      },
+    });
+
+    resetBrowserPreviewForTests();
+    setBrowserPreviewOpenerForTests(null);
+    setDeviceExecForTests(null);
+    setDictationCapabilityForTests(null);
+    setWorkflowsFileForTests(null);
+    setDevicePlatformForTests(null);
+  });
+});
+
+describe("Wave 5 git universe", () => {
+  it("forge.list detects remotes; issues/prStack soft-fail without gh; repos from Store projects", async () => {
+    const o = setup();
+    const { execFileSync } = await import("node:child_process");
+    const { basename } = await import("node:path");
+    const sh = (...args: string[]) =>
+      execFileSync("git", args, { cwd: o.dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    sh("init", "-q");
+    sh("remote", "add", "origin", "https://github.com/acme/app.git");
+    sh("remote", "add", "gitlab", "git@gitlab.com:acme/app.git");
+    sh("remote", "add", "bb", "https://bitbucket.org/acme/app.git");
+
+    // No projects yet → empty workspaces, still implemented.
+    expect(await o.orch.handle({ type: "repos.list" })).toEqual({
+      implemented: true,
+      workspaces: [],
+    });
+
+    const project = (await o.orch.handle({ type: "project.add", path: o.dir })) as {
+      id: string;
+      name: string;
+      path: string;
+    };
+
+    expect(await o.orch.handle({ type: "forge.list", projectId: project.id })).toEqual({
+      implemented: true,
+      forges: [
+        {
+          id: "origin",
+          kind: "github",
+          label: "GitHub",
+          host: "github.com",
+          owner: "acme",
+          repo: "app",
+          url: "https://github.com/acme/app.git",
+          isOrigin: true,
+        },
+        {
+          id: "bb",
+          kind: "bitbucket",
+          label: "Bitbucket",
+          host: "bitbucket.org",
+          owner: "acme",
+          repo: "app",
+          url: "https://bitbucket.org/acme/app.git",
+          isOrigin: false,
+        },
+        {
+          id: "gitlab",
+          kind: "gitlab",
+          label: "GitLab",
+          host: "gitlab.com",
+          owner: "acme",
+          repo: "app",
+          url: "git@gitlab.com:acme/app.git",
+          isOrigin: false,
+        },
+      ],
+    });
+
+    // No projectId → implemented with empty list (nothing to inspect).
+    expect(await o.orch.handle({ type: "forge.list" })).toEqual({
+      implemented: true,
+      forges: [],
+    });
+
+    // No projectId → nothing to inspect (tracker none, still implemented).
+    expect(await o.orch.handle({ type: "issues.list", query: "ENG" })).toEqual({
+      implemented: true,
+      issues: [],
+      tracker: "none",
+    });
+    // GitHub origin without injectable gh: prefer github when gh works, else Linear/Jira/none.
+    // Never stub implemented:false.
+    const issues = (await o.orch.handle({
+      type: "issues.list",
+      projectId: project.id,
+      query: "bug",
+    })) as { implemented: boolean; tracker?: string; issues: unknown[] };
+    expect(issues.implemented).toBe(true);
+    expect(["github", "linear", "jira", "none"]).toContain(issues.tracker);
+    expect(Array.isArray(issues.issues)).toBe(true);
+
+    // No projectId → empty stacks, still implemented.
+    expect(await o.orch.handle({ type: "prStack.list" })).toEqual({
+      implemented: true,
+      stacks: [],
+    });
+    // GitHub origin without injectable gh: soft-fail empty or real stacks — never stub.
+    const stacks = (await o.orch.handle({
+      type: "prStack.list",
+      projectId: project.id,
+    })) as { implemented: boolean; stacks: unknown[] };
+    expect(stacks.implemented).toBe(true);
+    expect(Array.isArray(stacks.stacks)).toBe(true);
+
+    expect(await o.orch.handle({ type: "repos.list" })).toEqual({
+      implemented: true,
+      workspaces: [
+        {
+          id: "rig-projects",
+          label: "Rig projects",
+          roots: [
+            {
+              id: project.id,
+              path: project.path,
+              label: project.name || basename(o.dir),
+              projectId: project.id,
+              online: null,
+            },
+          ],
+        },
+      ],
+    });
   });
 });

@@ -1,0 +1,472 @@
+"use client";
+
+import type { IssueTrackersStatus } from "@rigcode/contracts";
+import { Check, ExternalLink, KeyRound, X } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { cn } from "@/lib/utils";
+import { request } from "../lib/connection";
+
+type Busy = "load" | "save-linear" | "save-jira" | "clear-linear" | "clear-jira" | null;
+type Editor = "linear" | "jira" | null;
+
+/** Settings → Integrations — connection cards in the Agents style. */
+export function IntegrationsSettings() {
+  const [status, setStatus] = useState<IssueTrackersStatus | null>(null);
+  const [busy, setBusy] = useState<Busy>("load");
+  const [editor, setEditor] = useState<Editor>(null);
+  const [linearKey, setLinearKey] = useState("");
+  const [jiraBaseUrl, setJiraBaseUrl] = useState("");
+  const [jiraEmail, setJiraEmail] = useState("");
+  const [jiraToken, setJiraToken] = useState("");
+
+  const refresh = useCallback(async () => {
+    const next = await request<IssueTrackersStatus>({ type: "issues.status" });
+    setStatus(next);
+    return next;
+  }, []);
+
+  useEffect(() => {
+    void (async () => {
+      setBusy("load");
+      try {
+        await refresh();
+      } catch (e) {
+        toast.error((e as Error).message || "Couldn't load issue trackers");
+      } finally {
+        setBusy(null);
+      }
+    })();
+  }, [refresh]);
+
+  const openLinear = () => {
+    setLinearKey("");
+    setEditor("linear");
+  };
+
+  const openJira = () => {
+    setJiraBaseUrl(status?.jiraBaseUrl ?? "");
+    setJiraEmail(status?.jiraEmail ?? "");
+    setJiraToken("");
+    setEditor("jira");
+  };
+
+  const closeEditor = () => setEditor(null);
+
+  const saveLinear = async () => {
+    if (!linearKey.trim()) {
+      toast.error("Paste a Linear API key first");
+      return;
+    }
+    setBusy("save-linear");
+    try {
+      const next = await request<IssueTrackersStatus>({
+        type: "issues.configure",
+        linearApiKey: linearKey.trim(),
+      });
+      setStatus(next);
+      setLinearKey("");
+      setEditor(null);
+      toast.success("Linear connected");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const clearLinear = async () => {
+    setBusy("clear-linear");
+    try {
+      const next = await request<IssueTrackersStatus>({
+        type: "issues.configure",
+        linearApiKey: null,
+      });
+      setStatus(next);
+      setEditor(null);
+      toast.success("Linear disconnected");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveJira = async () => {
+    const url = jiraBaseUrl.trim();
+    const email = jiraEmail.trim();
+    const token = jiraToken.trim();
+    if (!url || !email || (!token && !status?.jiraApiTokenPreview)) {
+      toast.error("Add site URL, email, and API token");
+      return;
+    }
+    setBusy("save-jira");
+    try {
+      const next = await request<IssueTrackersStatus>({
+        type: "issues.configure",
+        jiraBaseUrl: url,
+        jiraEmail: email,
+        ...(token ? { jiraApiToken: token } : {}),
+      });
+      setStatus(next);
+      setJiraToken("");
+      setEditor(null);
+      toast.success("Jira connected");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const clearJira = async () => {
+    setBusy("clear-jira");
+    try {
+      const next = await request<IssueTrackersStatus>({
+        type: "issues.configure",
+        jiraBaseUrl: null,
+        jiraEmail: null,
+        jiraApiToken: null,
+      });
+      setStatus(next);
+      setJiraBaseUrl("");
+      setJiraEmail("");
+      setJiraToken("");
+      setEditor(null);
+      toast.success("Jira disconnected");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (busy === "load" && !status) {
+    return (
+      <div className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
+        <Spinner /> Looking for saved credentials…
+      </div>
+    );
+  }
+
+  const linearOn = Boolean(status?.linear.configured);
+  const jiraOn = Boolean(status?.jira.configured);
+
+  return (
+    <div className="space-y-8">
+      <p className="max-w-md text-[13px] leading-relaxed text-muted-foreground">
+        Pull issues into Rig from your tracker. GitHub remotes still go through{" "}
+        <span className="font-medium text-foreground/80">gh</span> first; Linear and Jira cover
+        everything else.
+      </p>
+
+      <section>
+        <h2 className="mb-2.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          Trackers
+        </h2>
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card/60">
+          <li className="list-none">
+            <TrackerHeader
+              mark={<LinearMark />}
+              markClass="bg-[#5E6AD2]/12 text-[#5E6AD2] dark:bg-[#5E6AD2]/20 dark:text-[#8B93E8]"
+              name="Linear"
+              href="https://linear.app/settings/api"
+              blurb={
+                linearOn && status?.linearApiKeyPreview
+                  ? `Key ${status.linearApiKeyPreview}${status.linear.source === "env" ? " · env" : ""}`
+                  : "Roadmap and issues when the repo isn’t on GitHub"
+              }
+              ready={linearOn}
+              busy={busy !== null}
+              editing={editor === "linear"}
+              onConnect={openLinear}
+              onReplace={openLinear}
+              onDisconnect={() => void clearLinear()}
+              disconnectBusy={busy === "clear-linear"}
+            />
+            {editor === "linear" ? (
+              <EditorPanel onCancel={closeEditor}>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="relative min-w-0 flex-1">
+                    <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
+                    <Input
+                      type="password"
+                      autoFocus
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="lin_api_…"
+                      value={linearKey}
+                      onChange={(e) => setLinearKey(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void saveLinear();
+                        if (e.key === "Escape") closeEditor();
+                      }}
+                      className="pl-8 font-mono text-xs"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={busy !== null || !linearKey.trim()}
+                    onClick={() => void saveLinear()}
+                  >
+                    {busy === "save-linear" ? <Spinner className="size-3.5" /> : <Check className="size-3.5" />}
+                    Connect
+                  </Button>
+                </div>
+                <p className="mt-2 text-2xs text-muted-foreground">
+                  Create a personal API key in Linear → Settings → API. Stored only on this Mac.
+                </p>
+              </EditorPanel>
+            ) : null}
+          </li>
+
+          <li className="list-none">
+            <TrackerHeader
+              mark={<JiraMark />}
+              markClass="bg-[#2684FF]/12 text-[#2684FF] dark:bg-[#2684FF]/20 dark:text-[#7EB6FF]"
+              name="Jira"
+              href="https://id.atlassian.com/manage-profile/security/api-tokens"
+              blurb={
+                jiraOn
+                  ? [
+                      status?.jiraBaseUrl?.replace(/^https?:\/\//, ""),
+                      status?.jiraEmail,
+                      status?.jira.source === "env" ? "env" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "Atlassian Cloud — credentials ready; issue fetch still thin"
+              }
+              ready={jiraOn}
+              busy={busy !== null}
+              editing={editor === "jira"}
+              onConnect={openJira}
+              onReplace={openJira}
+              onDisconnect={() => void clearJira()}
+              disconnectBusy={busy === "clear-jira"}
+            />
+            {editor === "jira" ? (
+              <EditorPanel onCancel={closeEditor}>
+                <div className="grid gap-2">
+                  <Input
+                    type="url"
+                    autoFocus
+                    autoComplete="off"
+                    placeholder="https://your-site.atlassian.net"
+                    value={jiraBaseUrl}
+                    onChange={(e) => setJiraBaseUrl(e.target.value)}
+                    className="text-xs"
+                  />
+                  <Input
+                    type="email"
+                    autoComplete="off"
+                    placeholder="you@company.com"
+                    value={jiraEmail}
+                    onChange={(e) => setJiraEmail(e.target.value)}
+                    className="text-xs"
+                  />
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="relative min-w-0 flex-1">
+                      <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          status?.jiraApiTokenPreview ? "Replace API token…" : "API token"
+                        }
+                        value={jiraToken}
+                        onChange={(e) => setJiraToken(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void saveJira();
+                          if (e.key === "Escape") closeEditor();
+                        }}
+                        className="pl-8 font-mono text-xs"
+                      />
+                    </div>
+                    <Button size="sm" disabled={busy !== null} onClick={() => void saveJira()}>
+                      {busy === "save-jira" ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <Check className="size-3.5" />
+                      )}
+                      Connect
+                    </Button>
+                  </div>
+                </div>
+                <p className="mt-2 text-2xs text-muted-foreground">
+                  Use an Atlassian API token for your account. Listing issues from Jira is still a
+                  stub.
+                </p>
+              </EditorPanel>
+            ) : null}
+          </li>
+        </ul>
+      </section>
+
+      <PriorityStrip linear={linearOn} jira={jiraOn} />
+    </div>
+  );
+}
+
+function TrackerHeader(props: {
+  mark: ReactNode;
+  markClass: string;
+  name: string;
+  href: string;
+  blurb: string;
+  ready: boolean;
+  busy: boolean;
+  editing: boolean;
+  onConnect: () => void;
+  onReplace: () => void;
+  onDisconnect: () => void;
+  disconnectBusy: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-3.5 px-4 py-3.5">
+      <a
+        href={props.href}
+        target="_blank"
+        rel="noreferrer"
+        className={cn(
+          "flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors",
+          props.markClass,
+        )}
+        aria-label={`${props.name} API settings`}
+      >
+        {props.mark}
+      </a>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <a
+            href={props.href}
+            target="_blank"
+            rel="noreferrer"
+            className="truncate text-[13px] font-medium text-foreground underline-offset-2 hover:underline"
+          >
+            {props.name}
+          </a>
+          <ExternalLink className="size-3 shrink-0 text-muted-foreground/40" aria-hidden />
+        </div>
+        <p className="mt-0.5 truncate text-xs leading-snug text-muted-foreground" title={props.blurb}>
+          {props.blurb}
+        </p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {props.editing ? null : props.ready ? (
+          <>
+            <StatusPill>Connected</StatusPill>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={props.busy}
+              className="text-muted-foreground"
+              onClick={props.onReplace}
+            >
+              Replace
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={props.busy}
+              onClick={props.onDisconnect}
+            >
+              {props.disconnectBusy ? <Spinner className="size-3.5" /> : null}
+              Remove
+            </Button>
+          </>
+        ) : (
+          <Button variant="outline" size="sm" disabled={props.busy} onClick={props.onConnect}>
+            Connect
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EditorPanel({ children, onCancel }: { children: ReactNode; onCancel: () => void }) {
+  return (
+    <div className="border-t bg-muted/25 px-4 py-3.5">
+      <div className="mb-2.5 flex items-center justify-between gap-3">
+        <span className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+          Credentials
+        </span>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label="Cancel"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function PriorityStrip({ linear, jira }: { linear: boolean; jira: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-2xs text-muted-foreground">
+      <span className="font-medium tracking-wide uppercase">Lookup order</span>
+      <span className="text-muted-foreground/40">·</span>
+      <Chip on>GitHub</Chip>
+      <Arrow />
+      <Chip on={linear}>Linear</Chip>
+      <Arrow />
+      <Chip on={jira}>Jira</Chip>
+    </div>
+  );
+}
+
+function Chip({ children, on }: { children: ReactNode; on?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "rounded-md px-1.5 py-0.5 font-medium",
+        on
+          ? "bg-foreground/6 text-foreground/80"
+          : "bg-transparent text-muted-foreground/55 line-through decoration-muted-foreground/30",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+function Arrow() {
+  return <span className="text-muted-foreground/35">→</span>;
+}
+
+function StatusPill({ children }: { tone?: "ready"; children: ReactNode }) {
+  return (
+    <span className="text-2xs font-medium tracking-wide text-emerald-600 dark:text-emerald-300 dark:[text-shadow:0_0_10px_rgb(52_211_153/70%),0_0_22px_rgb(52_211_153/35%)]">
+      {children}
+    </span>
+  );
+}
+
+/** Simplified Linear mark (geometric). */
+function LinearMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden fill="currentColor">
+      <path d="M2.25 12a9.75 9.75 0 0 0 9.75 9.75A9.75 9.75 0 0 0 21.75 12 9.75 9.75 0 0 0 12 2.25 9.75 9.75 0 0 0 2.25 12Zm3.86 4.64A7.24 7.24 0 0 1 12 4.76v7.24L6.11 16.64Z" />
+    </svg>
+  );
+}
+
+/** Simplified Jira mark. */
+function JiraMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden fill="currentColor">
+      <path d="M11.53 2H3.47a.47.47 0 0 0-.33.8l8.06 8.06c.18.18.47.05.47-.2V2.47A.47.47 0 0 0 11.53 2Zm9.33 9.13-8.06-8.06a.47.47 0 0 0-.8.33v8.06c0 .26.13.39.2.47l8.06 8.06c.27.27.73.08.73-.33v-8.06a.47.47 0 0 0-.13-.47ZM12.47 22h8.06a.47.47 0 0 0 .33-.8l-8.06-8.06a.47.47 0 0 0-.47.2v8.19c0 .26.21.47.47.47Z" />
+    </svg>
+  );
+}

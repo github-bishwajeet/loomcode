@@ -127,9 +127,100 @@ export const upcomingProviders: ProviderSpec[] = [
       signInFix: "cursor-agent login",
     }),
   },
+  {
+    id: "pi",
+    name: "Pi",
+    capabilities: { approvals: "per-tool", resume: true },
+    // Live detection uses `piSpec.detect` / `detectPi` in acp.ts (pi-acp has no --version).
+    // This stub keeps fake-mode registration + ORDER; the adapter overrides when present.
+    detect: cliDetector({
+      names: ["pi-acp"],
+      minVersion: "0.0.36",
+      install: "npm install -g @earendil-works/pi-coding-agent pi-acp",
+      upgrade: "npm install -g @earendil-works/pi-coding-agent@latest pi-acp@latest",
+      signInFix: "pi",
+    }),
+  },
+  {
+    id: "kiro",
+    name: "Kiro",
+    capabilities: { approvals: "per-tool", resume: true },
+    // Live detection uses `kiroSpec.detect` / `detectKiro` in acp.ts (credential heuristics).
+    detect: cliDetector({
+      names: ["kiro-cli"],
+      minVersion: "2.28.0",
+      install: "curl -fsSL https://cli.kiro.dev/install | bash",
+      upgrade: "curl -fsSL https://cli.kiro.dev/install | bash",
+      signInFix: "kiro-cli login",
+    }),
+  },
+  {
+    id: "fx",
+    name: "fx",
+    capabilities: { approvals: "per-tool", resume: true },
+    // Live detection uses `fxSpec.detect` / `detectFx` in acp.ts (credential heuristics).
+    detect: cliDetector({
+      names: ["fx"],
+      minVersion: "0.0.6",
+      install: "curl -fsSL https://fx.sh/setup.sh | bash",
+      upgrade: "fx upgrade",
+      signInFix: "fx login",
+    }),
+  },
+  {
+    id: "grok",
+    name: "Grok",
+    capabilities: { approvals: "per-tool", resume: true },
+    // Live detection uses `grokSpec.detect` / `detectGrok` in acp.ts.
+    detect: cliDetector({
+      names: ["grok"],
+      minVersion: "1.0.0",
+      install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+      upgrade: "grok update",
+      signInFix: "grok login",
+    }),
+  },
+  {
+    id: "muse",
+    name: "Muse",
+    capabilities: { approvals: "per-tool", resume: true },
+    // Live detection uses `museSpec.detect` / `detectMuse` in acp.ts (muse-acp + muse).
+    detect: cliDetector({
+      names: ["muse-acp"],
+      minVersion: "0.29.0",
+      install: "curl -fsSL https://dev.meta.ai/install.sh | sh && npm install -g @brokkai/muse-acp",
+      upgrade: "npm install -g @brokkai/muse-acp@latest",
+      signInFix: "muse",
+    }),
+  },
+  {
+    id: "agy",
+    name: "Antigravity",
+    capabilities: { approvals: "per-tool", resume: true },
+    // Live detection uses `agySpec.detect` / `detectAgy` in acp.ts (credential heuristics).
+    detect: cliDetector({
+      names: ["agy"],
+      minVersion: "1.5.10",
+      install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      upgrade: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      signInFix: "agy",
+    }),
+  },
 ];
 
-const ORDER: ProviderId[] = ["claude", "codex", "gemini", "opencode", "cursor"];
+const ORDER: ProviderId[] = [
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "cursor",
+  "pi",
+  "kiro",
+  "fx",
+  "grok",
+  "muse",
+  "agy",
+];
 
 /** Sign-out commands Manage can open in Terminal, when the agent is installed. */
 const LOGOUT: Partial<Record<ProviderId, string>> = {
@@ -137,7 +228,10 @@ const LOGOUT: Partial<Record<ProviderId, string>> = {
   cursor: "cursor-agent logout",
   codex: "codex logout",
   opencode: "opencode auth logout",
-  // Gemini only supports /logout inside its interactive UI — no shell one-liner.
+  kiro: "kiro-cli logout",
+  fx: "fx logout",
+  grok: "grok logout",
+  // Gemini, Pi, Muse, Antigravity only support /logout inside their interactive UI.
 };
 
 /** Knows every provider, which ones Rig can run, and their install/sign-in status. */

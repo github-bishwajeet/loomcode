@@ -1,5 +1,14 @@
 import { formatChecks, liveCheck, runChecks } from "./doctor.js";
-import { geminiProvider, opencodeProvider } from "./providers/acp.js";
+import {
+  agyProvider,
+  fxProvider,
+  geminiProvider,
+  grokProvider,
+  kiroProvider,
+  museProvider,
+  opencodeProvider,
+  piProvider,
+} from "./providers/acp.js";
 import { claudeProvider } from "./providers/claude.js";
 import { codexProvider } from "./providers/codex.js";
 import { cursorProvider } from "./providers/cursor.js";
@@ -15,8 +24,26 @@ const providers = await new ProviderRegistry({
   gemini: geminiProvider,
   opencode: opencodeProvider,
   cursor: cursorProvider,
+  pi: piProvider,
+  kiro: kiroProvider,
+  fx: fxProvider,
+  grok: grokProvider,
+  muse: museProvider,
+  agy: agyProvider,
 }).refresh();
-await Promise.all([codexProvider, geminiProvider, opencodeProvider].map((p) => p.shutdown?.()));
+await Promise.all(
+  [
+    codexProvider,
+    geminiProvider,
+    opencodeProvider,
+    piProvider,
+    kiroProvider,
+    fxProvider,
+    grokProvider,
+    museProvider,
+    agyProvider,
+  ].map((p) => p.shutdown?.()),
+);
 console.log("Agents\n");
 for (const p of providers) {
   const state = p.ready

@@ -43,7 +43,7 @@ function setup() {
     () => {},
   );
   cleanups.push(() => orch.shutdown());
-  const thread = async (mode: "ask" | "auto" = "ask", model?: string) => {
+  const thread = async (mode: "ask" | "auto_edits" | "auto" | "full" = "ask", model?: string) => {
     const p = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
     const t = (await orch.handle({
       type: "thread.create",
@@ -51,7 +51,8 @@ function setup() {
       provider: "cursor",
       model: model ?? null,
     })) as { id: string };
-    if (mode === "auto") await orch.handle({ type: "thread.setMode", threadId: t.id, mode });
+    // createThread defaults to auto; set the requested mode explicitly.
+    await orch.handle({ type: "thread.setMode", threadId: t.id, mode });
     return t.id;
   };
   const evs = (t: string) => store.eventsAfter(t, 0);
@@ -74,6 +75,11 @@ describe("Cursor adapter (fake CLI)", () => {
     expect(texts(await c.turn(ro, "hi"))[0]).toBe("mode=ask ");
     const auto = await c.thread("auto");
     expect(texts(await c.turn(auto, "hi"))[0]).toBe("mode=force ");
+    const full = await c.thread("full");
+    expect(texts(await c.turn(full, "hi"))[0]).toBe("mode=force ");
+    const edits = await c.thread("auto_edits");
+    expect(texts(await c.turn(edits, "hi"))[0]).toBe("mode=ask ");
+    expect(c.evs(edits).some((e) => e.type === "notice" && /read-only/i.test(e.text))).toBe(true);
   });
 
   it("records session, thinking, tools and the reply; resumes the same chat", async () => {

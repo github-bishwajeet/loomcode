@@ -1,5 +1,12 @@
-import type { ModelOption, Thread, ThreadEvent } from "@rigcode/contracts";
-import { Check, ChevronDown, GitBranch, ShieldAlert, ShieldCheck } from "lucide-react";
+import type { ApprovalMode, ModelOption, Thread, ThreadEvent } from "@rigcode/contracts";
+import {
+  APPROVAL_MODE_HINTS,
+  APPROVAL_MODE_LABELS,
+  APPROVAL_MODES_CURSOR_CLI,
+  APPROVAL_MODES_PER_TOOL,
+  modeAutoApprovesAll,
+} from "@rigcode/contracts";
+import { Check, ChevronDown, GitBranch, Shield, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { run } from "../lib/connection";
 import { displayName, rememberProvider } from "../lib/providers";
-import { useRig } from "../store";
+import { selectThread, useRig } from "../store";
 import { ProviderIcon } from "./ProviderIcon";
 
 /** Turns ids like `us.anthropic.claude-opus-5-5` or `opus` into `Opus 5.5` / `Opus`. */
@@ -166,8 +173,23 @@ export function AgentModelPicker({
 
   const chooseAgent = async (provider: Thread["provider"]) => {
     setQuery("");
-    const t = await run<Thread>({ type: "thread.setProvider", threadId: thread.id, provider });
-    if (t) rememberProvider(provider);
+    setOpen(false);
+    if (provider === thread.provider) return;
+    if (canSwitchAgent) {
+      const t = await run<Thread>({ type: "thread.setProvider", threadId: thread.id, provider });
+      if (t) rememberProvider(provider);
+      return;
+    }
+    // Mid-thread: hand off to a new thread on the other provider (Wave 2).
+    const result = await run<{ threadId: string }>({
+      type: "thread.handoff",
+      threadId: thread.id,
+      toProvider: provider,
+    });
+    if (result?.threadId) {
+      rememberProvider(provider);
+      selectThread(result.threadId);
+    }
   };
 
   return (
@@ -209,12 +231,10 @@ export function AgentModelPicker({
                 <CommandItem
                   key={p.id}
                   value={`agent ${displayName(p, p.id)} ${p.id}`}
-                  disabled={
-                    (!canSwitchAgent && p.id !== thread.provider) ||
-                    (!p.ready && p.id !== thread.provider)
-                  }
+                  disabled={!p.ready && p.id !== thread.provider}
                   onSelect={() => {
-                    if (!canSwitchAgent || p.id === thread.provider) return;
+                    if (p.id === thread.provider) return;
+                    if (!canSwitchAgent && !p.ready) return;
                     void chooseAgent(p.id);
                   }}
                 >
@@ -222,6 +242,9 @@ export function AgentModelPicker({
                   <span className="truncate">{displayName(p, p.id)}</span>
                   {!p.ready && (
                     <span className="text-xs text-muted-foreground">needs setup</span>
+                  )}
+                  {!canSwitchAgent && p.id !== thread.provider && p.ready && (
+                    <span className="text-xs text-muted-foreground">handoff</span>
                   )}
                   {thread.provider === p.id && <Check className="ml-auto" />}
                 </CommandItem>
@@ -270,34 +293,64 @@ export function AgentModelPicker({
   );
 }
 
+function modeToggleLabel(mode: ApprovalMode, perTool: boolean): string {
+  if (!perTool && mode === "ask") return "Read-only";
+  return APPROVAL_MODE_LABELS[mode];
+}
+
+function ModeIcon({ mode }: { mode: ApprovalMode }) {
+  if (mode === "auto_edits") return <Shield />;
+  if (modeAutoApprovesAll(mode)) return <ShieldAlert />;
+  return <ShieldCheck />;
+}
+
 export function ModeToggle({ thread, agent }: { thread: Thread; agent: string }) {
-  const auto = thread.mode === "auto";
-  // Agents that can't ask per action (Cursor) run either read-only or fully automatic.
+  const [open, setOpen] = useState(false);
   const perTool =
     useRig((s) => s.providers.find((p) => p.id === thread.provider)?.capabilities.approvals) !==
     "none";
+  const modes = perTool ? APPROVAL_MODES_PER_TOOL : APPROVAL_MODES_CURSOR_CLI;
+  const hint = `${agent}: ${APPROVAL_MODE_HINTS[thread.mode]}${
+    !perTool && thread.mode === "auto_edits"
+      ? " This agent runs read-only unless you pick Auto-approve or Full access."
+      : ""
+  }`;
   return (
-    <Hint
-      text={
-        auto
-          ? `${agent} runs edits and commands without asking. Click to ask first.`
-          : perTool
-            ? `${agent} asks before editing files or running commands. Click to auto-approve.`
-            : `${agent} can read your project but not change it. Click to auto-approve.`
-      }
-    >
-      <button
-        type="button"
-        onClick={() =>
-          run({ type: "thread.setMode", threadId: thread.id, mode: auto ? "ask" : "auto" })
-        }
-        className={cn(composerControl, "cursor-pointer outline-none")}
-      >
-        {auto ? <ShieldAlert /> : <ShieldCheck />}
-        <span className="truncate">
-          {auto ? "Auto-approve" : perTool ? "Ask first" : "Read-only"}
-        </span>
-      </button>
-    </Hint>
+    <Popover open={open} onOpenChange={setOpen}>
+      <Hint text={hint}>
+        <PopoverTrigger asChild>
+          <button type="button" className={cn(composerControl, "cursor-pointer outline-none")}>
+            <ModeIcon mode={thread.mode} />
+            <span className="truncate">{modeToggleLabel(thread.mode, perTool)}</span>
+            <ChevronDown />
+          </button>
+        </PopoverTrigger>
+      </Hint>
+      <PopoverContent className="w-64 p-0" align="start">
+        <Command>
+          <CommandList>
+            <CommandGroup>
+              {modes.map((mode) => (
+                <CommandItem
+                  key={mode}
+                  value={mode}
+                  onSelect={() => {
+                    void run({ type: "thread.setMode", threadId: thread.id, mode });
+                    setOpen(false);
+                  }}
+                >
+                  <ModeIcon mode={mode} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span>{modeToggleLabel(mode, perTool)}</span>
+                    <span className="text-xs text-muted-foreground">{APPROVAL_MODE_HINTS[mode]}</span>
+                  </span>
+                  {thread.mode === mode && <Check className="ml-auto shrink-0" />}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }

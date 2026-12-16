@@ -9,7 +9,7 @@ import { delimiter, join } from "node:path";
  */
 export function knownBinDirs(): string[] {
   const home = homedir();
-  return [
+  const dirs = [
     join(home, ".local/bin"),
     join(home, ".bun/bin"),
     join(home, ".npm-global/bin"),
@@ -19,6 +19,14 @@ export function knownBinDirs(): string[] {
     "/opt/homebrew/bin",
     "/usr/local/bin",
   ];
+  // Kiro CLI's macOS installer also ships binaries inside the app bundle.
+  if (process.platform === "darwin") {
+    dirs.push(
+      "/Applications/Kiro CLI.app/Contents/MacOS",
+      join(home, "Applications", "Kiro CLI.app", "Contents", "MacOS"),
+    );
+  }
+  return dirs;
 }
 
 const isExecutable = (file: string) => {

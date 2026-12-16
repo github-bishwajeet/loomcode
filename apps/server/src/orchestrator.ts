@@ -9,6 +9,7 @@ import {
   type ErrorCode,
   type EventBody,
   type ImageUpload,
+  modeAutoApprovesRequest,
   type ServerMessage,
   type SyncSource,
   type Thread,
@@ -60,7 +61,43 @@ import type {
 } from "./providers/types.js";
 import { historyCountLabel, loadImportedHistory } from "./sync/history.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
+import {
+  pushRegister,
+  pushStatus,
+  pushTest,
+  pushUnregister,
+} from "./push.js";
+import {
+  environmentsFingerprint,
+  hostDaemon,
+  hostDaemonGenerate,
+  hostDaemonInstall,
+  hostService,
+  hostStatusFingerprint,
+  listEnvironments,
+  relayRegister,
+  relayStatus,
+} from "./remote.js";
 import { Terminals } from "./terminals.js";
+import {
+  buildHandoffSeed,
+  handoffResult,
+  listSubagents,
+} from "./wave-agents.js";
+import { detectIntegrations } from "./integrations-detect.js";
+import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
+import { listForges, listIssues, listPrStacks, listRepos } from "./wave-git.js";
+import {
+  browserPreview,
+  createThreadGroup,
+  deleteThreadGroup,
+  dictationStatus,
+  listDevices,
+  listThreadGroups,
+  listWorkflows,
+  threadPopOut,
+  updateThreadGroup,
+} from "./wave-workspace.js";
 
 type PendingApproval = {
   options: ApprovalOption[];
@@ -122,6 +159,10 @@ export class Orchestrator {
   port = 0;
   /** Actual listen host: 127.0.0.1 or 0.0.0.0. */
   bindHost = "127.0.0.1";
+  /** Last pushed host status fingerprint — null until first observe/push. */
+  private lastHostStatusFp: string | null = null;
+  /** Last pushed environment list fingerprint — null until first observe/push. */
+  private lastEnvironmentsFp: string | null = null;
 
   constructor(
     private store: Store,
@@ -200,6 +241,48 @@ export class Orchestrator {
         const thread = this.store.createThread(cmd.projectId, provider, cmd.model ?? null);
         this.broadcast({ type: "thread.upserted", thread });
         return thread;
+      }
+      case "thread.handoff": {
+        const from = this.requireThread(cmd.threadId);
+        this.requireUsableProvider(cmd.toProvider);
+        const summary = cmd.summary?.trim() || null;
+        const seed = buildHandoffSeed({
+          from,
+          toProvider: cmd.toProvider,
+          summary: summary ?? undefined,
+        });
+        const thread = this.store.createThread(
+          from.projectId,
+          cmd.toProvider,
+          null,
+          from.id,
+        );
+        // Copy approval mode so the handoff target feels continuous.
+        let next = this.store.updateThread(
+          thread.id,
+          { mode: from.mode, title: seed.title },
+          false,
+        );
+        this.append(next.id, {
+          type: "notice",
+          level: seed.notice.level,
+          text: seed.notice.text,
+        });
+        if (seed.summaryMessage) {
+          this.append(next.id, { type: "user.message", text: seed.summaryMessage.text });
+        }
+        next = this.store.getThread(next.id) as Thread;
+        this.emitThread(next);
+        return handoffResult({
+          newThreadId: next.id,
+          fromThreadId: from.id,
+          toProvider: cmd.toProvider,
+          summary,
+        });
+      }
+      case "subagents.list": {
+        this.requireThread(cmd.threadId);
+        return listSubagents(this.store, cmd.threadId);
       }
       case "thread.setProvider": {
         const thread = this.requireThread(cmd.threadId);
@@ -524,6 +607,175 @@ export class Orchestrator {
         } catch (err) {
           throw new UserError((err as Error).message);
         }
+      case "host.service": {
+        const result = hostService(
+          { port: this.port, bindHost: this.bindHost },
+          { refresh: cmd.refresh },
+        );
+        // Push on refresh or first observe after listen — only when status meaningfully changes.
+        if (cmd.refresh || this.lastHostStatusFp === null) {
+          const fp = hostStatusFingerprint(result.status);
+          if (fp !== this.lastHostStatusFp) {
+            this.lastHostStatusFp = fp;
+            this.broadcast({ type: "host.service.updated", status: result.status });
+          }
+        }
+        return result;
+      }
+      case "environment.list": {
+        const result = await listEnvironments(
+          { port: this.port, bindHost: this.bindHost },
+          { refresh: cmd.refresh },
+        );
+        if (cmd.refresh || this.lastEnvironmentsFp === null) {
+          const fp = environmentsFingerprint(result.environments);
+          if (fp !== this.lastEnvironmentsFp) {
+            this.lastEnvironmentsFp = fp;
+            this.broadcast({
+              type: "environment.updated",
+              environments: result.environments,
+            });
+          }
+        }
+        return result;
+      }
+      case "relay.status":
+        return await relayStatus({ refresh: cmd.refresh });
+      case "relay.register":
+        return await relayRegister({ label: cmd.label });
+      case "host.daemon":
+        return await hostDaemon({ refresh: cmd.refresh });
+      case "host.daemon.generate":
+        return await hostDaemonGenerate();
+      case "host.daemon.install":
+        return await hostDaemonInstall({ confirm: cmd.confirm, load: cmd.load });
+      case "push.status":
+        return pushStatus(this.store, { refresh: cmd.refresh });
+      case "push.register":
+        try {
+          return pushRegister(this.store, { platform: cmd.platform, token: cmd.token });
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      case "push.unregister":
+        try {
+          return pushUnregister(this.store, { deviceId: cmd.deviceId });
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      case "push.test":
+        return pushTest(this.store, { title: cmd.title, body: cmd.body });
+      case "threadGroups.list":
+        return listThreadGroups(this.store, { refresh: cmd.refresh });
+      case "threadGroups.create": {
+        try {
+          const result = createThreadGroup(this.store, {
+            name: cmd.name,
+            threadIds: cmd.threadIds,
+          });
+          this.broadcast({ type: "threadGroups.updated", groups: this.store.listThreadGroups() });
+          return result;
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      }
+      case "threadGroups.update": {
+        try {
+          const result = updateThreadGroup(this.store, {
+            id: cmd.id,
+            name: cmd.name,
+            threadIds: cmd.threadIds,
+            poppedOut: cmd.poppedOut,
+          });
+          this.broadcast({ type: "threadGroups.updated", groups: this.store.listThreadGroups() });
+          return result;
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      }
+      case "threadGroups.delete": {
+        try {
+          const result = deleteThreadGroup(this.store, { id: cmd.id });
+          this.broadcast({ type: "threadGroups.updated", groups: this.store.listThreadGroups() });
+          return result;
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      }
+      case "thread.popOut": {
+        try {
+          const result = threadPopOut(this.store, {
+            threadId: cmd.threadId,
+            groupId: cmd.groupId,
+          });
+          if (result.groupId) {
+            this.broadcast({ type: "threadGroups.updated", groups: this.store.listThreadGroups() });
+          }
+          return result;
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+      }
+      case "browser.preview": {
+        try {
+          const result = await browserPreview({ url: cmd.url, threadId: cmd.threadId });
+          this.broadcast({ type: "browser.preview.updated", sessions: result.sessions });
+          return result;
+        } catch (err) {
+          // Soft-fail: never surface a crash for preview.
+          void err;
+          return {
+            sessions: [],
+            opened: false,
+            url: cmd.url?.trim() || "http://127.0.0.1:3000/",
+            implemented: true as const,
+          };
+        }
+      }
+      case "devices.list":
+        return await listDevices({ refresh: cmd.refresh });
+      case "workflows.list":
+        return listWorkflows({ refresh: cmd.refresh });
+      case "dictation.status":
+        return dictationStatus();
+      case "forge.list": {
+        const cwd = cmd.projectId ? this.requireProject(cmd.projectId).path : undefined;
+        return listForges({ cwd, projectId: cmd.projectId, refresh: cmd.refresh });
+      }
+      case "issues.list": {
+        const cwd = cmd.projectId ? this.requireProject(cmd.projectId).path : undefined;
+        return listIssues({ cwd, projectId: cmd.projectId, query: cmd.query });
+      }
+      case "issues.status":
+        return getIssueTrackersStatus();
+      case "issues.configure":
+        return configureIssueTrackers({
+          linearApiKey: cmd.linearApiKey,
+          jiraBaseUrl: cmd.jiraBaseUrl,
+          jiraEmail: cmd.jiraEmail,
+          jiraApiToken: cmd.jiraApiToken,
+        });
+      case "prStack.list": {
+        const cwd = cmd.projectId ? this.requireProject(cmd.projectId).path : undefined;
+        return listPrStacks({ cwd, projectId: cmd.projectId, threadId: cmd.threadId });
+      }
+      case "repos.list":
+        return listRepos({
+          refresh: cmd.refresh,
+          projects: this.store.listProjects().map((p) => ({
+            id: p.id,
+            name: p.name,
+            path: p.path,
+          })),
+        });
+      case "integrations.detect": {
+        const cwd = cmd.projectId ? this.requireProject(cmd.projectId).path : undefined;
+        return detectIntegrations({
+          cwd,
+          projectId: cmd.projectId,
+          refresh: cmd.refresh,
+        });
+      }
     }
   }
 
@@ -540,13 +792,27 @@ export class Orchestrator {
     return this.running.has(threadId);
   }
 
-  /** Aborts every running turn and waits for them to settle. */
+  /** Aborts every running turn and waits briefly for them to settle (dev reload must not hang). */
   async shutdown() {
     this.terminals.shutdown();
     const turns = [...this.running.values()];
     for (const t of turns) t.abort.abort();
-    await Promise.allSettled(turns.map((t) => t.done));
-    await this.providers.shutdown();
+    if (turns.length) {
+      await Promise.race([
+        Promise.allSettled(turns.map((t) => t.done)),
+        new Promise<void>((r) => {
+          const t = setTimeout(r, 300);
+          t.unref?.();
+        }),
+      ]);
+    }
+    await Promise.race([
+      this.providers.shutdown(),
+      new Promise<void>((r) => {
+        const t = setTimeout(r, 200);
+        t.unref?.();
+      }),
+    ]);
   }
 
   // ---------- internals ----------
@@ -928,9 +1194,10 @@ export class Orchestrator {
       // Asked after the user pressed Stop: decline silently.
       if (turn.abort.signal.aborted || signal.aborted)
         return Promise.resolve(pick(options, "deny"));
+      const mode = this.store.getThread(threadId)?.mode ?? "ask";
       if (
-        this.store.getThread(threadId)?.mode === "auto" &&
-        options.some((o) => o.kind === "allow")
+        options.some((o) => o.kind === "allow") &&
+        modeAutoApprovesRequest(mode, { kind: req.kind, toolName: req.toolName })
       )
         return Promise.resolve(pick(options, "allow"));
       const approvalId = randomUUID();

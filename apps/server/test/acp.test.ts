@@ -8,15 +8,27 @@ import { Orchestrator } from "../src/orchestrator.js";
 import {
   type AcpSpec,
   acpApproval,
+  agySpec,
   createAcpProvider,
+  detectAgy,
+  detectFx,
+  detectGrok,
+  detectKiro,
+  detectMuse,
+  detectPi,
+  fxSpec,
   geminiSpec,
+  grokSpec,
+  kiroSpec,
+  museSpec,
   newAcpTurnState,
   opencodeSpec,
+  piSpec,
   toolCard,
   translateAcpUpdate,
 } from "../src/providers/acp.js";
 import { fakeProvider } from "../src/providers/fake.js";
-import { ProviderRegistry } from "../src/providers/registry.js";
+import { ProviderRegistry, upcomingProviders } from "../src/providers/registry.js";
 import { Store } from "../src/store.js";
 
 const FAKE_ACP = fileURLToPath(new URL("./fixtures/fake-acp.mjs", import.meta.url));
@@ -50,7 +62,7 @@ function setup(spec: AcpSpec = opencodeSpec) {
   cleanups.push(() => orch.shutdown());
   const thread = async (model?: string) => {
     const p = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
-    return (
+    const t = (
       (await orch.handle({
         type: "thread.create",
         projectId: p.id,
@@ -58,6 +70,9 @@ function setup(spec: AcpSpec = opencodeSpec) {
         model: model ?? null,
       })) as { id: string }
     ).id;
+    // New threads default to auto; approval scenarios need ask.
+    await orch.handle({ type: "thread.setMode", threadId: t, mode: "ask" });
+    return t;
   };
   const evs = (t: string) => store.eventsAfter(t, 0);
   const turn = async (t: string, text: string) => {
@@ -230,6 +245,409 @@ describe("ACP adapter (fake agent)", () => {
       outcome: "error",
       message: expect.stringMatching(/Gemini CLI is not signed in.*GEMINI_API_KEY/s),
     });
+  });
+
+  it("drives Pi through the same fake ACP agent as OpenCode/Gemini", async () => {
+    const c = setup(piSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hello");
+    expect(last(evs)).toMatchObject({ outcome: "success" });
+    expect(evs.some((e) => e.type === "assistant.text")).toBe(true);
+  });
+
+  it("explains a signed-out Pi session", async () => {
+    process.env.FAKE_ACP_UNAUTH = "1";
+    const c = setup(piSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hi");
+    expect(last(evs)).toMatchObject({
+      outcome: "error",
+      message: expect.stringMatching(/Pi is not signed in.*\/login/s),
+    });
+  });
+
+  it("drives Kiro through the same fake ACP agent as OpenCode/Gemini", async () => {
+    const c = setup(kiroSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hello");
+    expect(last(evs)).toMatchObject({ outcome: "success" });
+    expect(evs.some((e) => e.type === "assistant.text")).toBe(true);
+  });
+
+  it("explains a signed-out Kiro session", async () => {
+    process.env.FAKE_ACP_UNAUTH = "1";
+    const c = setup(kiroSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hi");
+    expect(last(evs)).toMatchObject({
+      outcome: "error",
+      message: expect.stringMatching(/Kiro is not signed in.*kiro-cli login/s),
+    });
+  });
+
+  it("drives fx through the same fake ACP agent as OpenCode/Gemini", async () => {
+    const c = setup(fxSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hello");
+    expect(last(evs)).toMatchObject({ outcome: "success" });
+    expect(evs.some((e) => e.type === "assistant.text")).toBe(true);
+  });
+
+  it("explains a signed-out fx session", async () => {
+    process.env.FAKE_ACP_UNAUTH = "1";
+    const c = setup(fxSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hi");
+    expect(last(evs)).toMatchObject({
+      outcome: "error",
+      message: expect.stringMatching(/fx is not signed in.*fx login/s),
+    });
+  });
+});
+
+describe("Pi registry agent", () => {
+  it("exposes piSpec for the pi-acp bridge", () => {
+    expect(piSpec).toMatchObject({
+      id: "pi",
+      name: "Pi",
+      binaries: ["pi-acp"],
+      args: [],
+      minVersion: "0.0.36",
+      install: expect.stringMatching(/pi-coding-agent.*pi-acp/),
+      signInFix: "pi",
+    });
+    const provider = createAcpProvider(piSpec);
+    expect(provider.id).toBe("pi");
+    expect(provider.name).toBe("Pi");
+    expect(provider.capabilities).toEqual({ approvals: "per-tool", resume: true });
+  });
+
+  it("lists Pi in upcomingProviders and ORDER via registry refresh", async () => {
+    expect(upcomingProviders.some((p) => p.id === "pi")).toBe(true);
+    const pi = createAcpProvider(piSpec, {
+      command: () => process.execPath,
+      args: [FAKE_ACP],
+      log: () => {},
+    });
+    const registry = new ProviderRegistry({ claude: fakeProvider, pi }, []);
+    const list = await registry.refresh();
+    expect(list.map((p) => p.id)).toEqual(["claude", "pi"]);
+    expect(registry.status("pi")).toMatchObject({
+      id: "pi",
+      name: "Pi",
+      supported: true,
+      ready: true,
+    });
+  });
+
+  it("detectPi returns a structured Detection (install hint when missing)", async () => {
+    const d = await detectPi();
+    expect(d).toEqual(
+      expect.objectContaining({
+        installed: expect.any(Boolean),
+        ok: expect.any(Boolean),
+      }),
+    );
+    if (!d.installed) {
+      expect(d.fix).toMatch(/pi-coding-agent.*pi-acp/);
+      expect(d.ok).toBe(false);
+    }
+  });
+});
+
+describe("Kiro registry agent", () => {
+  it("exposes kiroSpec for native kiro-cli acp", () => {
+    expect(kiroSpec).toMatchObject({
+      id: "kiro",
+      name: "Kiro",
+      binaries: ["kiro-cli"],
+      args: ["acp"],
+      minVersion: "2.28.0",
+      install: expect.stringMatching(/cli\.kiro\.dev\/install/),
+      signInFix: "kiro-cli login",
+    });
+    const provider = createAcpProvider(kiroSpec);
+    expect(provider.id).toBe("kiro");
+    expect(provider.name).toBe("Kiro");
+    expect(provider.capabilities).toEqual({ approvals: "per-tool", resume: true });
+  });
+
+  it("lists Kiro in upcomingProviders and ORDER via registry refresh", async () => {
+    expect(upcomingProviders.some((p) => p.id === "kiro")).toBe(true);
+    const kiro = createAcpProvider(kiroSpec, {
+      command: () => process.execPath,
+      args: [FAKE_ACP],
+      log: () => {},
+    });
+    const registry = new ProviderRegistry({ claude: fakeProvider, kiro }, []);
+    const list = await registry.refresh();
+    expect(list.map((p) => p.id)).toEqual(["claude", "kiro"]);
+    expect(registry.status("kiro")).toMatchObject({
+      id: "kiro",
+      name: "Kiro",
+      supported: true,
+      ready: true,
+    });
+  });
+
+  it("detectKiro returns a structured Detection (install hint when missing)", async () => {
+    const d = await detectKiro();
+    expect(d).toEqual(
+      expect.objectContaining({
+        installed: expect.any(Boolean),
+        ok: expect.any(Boolean),
+      }),
+    );
+    if (!d.installed) {
+      expect(d.fix).toMatch(/cli\.kiro\.dev\/install/);
+      expect(d.ok).toBe(false);
+    }
+  });
+});
+
+describe("fx registry agent", () => {
+  it("exposes fxSpec for native fx acp", () => {
+    expect(fxSpec).toMatchObject({
+      id: "fx",
+      name: "fx",
+      binaries: ["fx"],
+      args: ["acp"],
+      minVersion: "0.0.6",
+      install: expect.stringMatching(/fx\.sh\/setup\.sh/),
+      signInFix: "fx login",
+    });
+    const provider = createAcpProvider(fxSpec);
+    expect(provider.id).toBe("fx");
+    expect(provider.name).toBe("fx");
+    expect(provider.capabilities).toEqual({ approvals: "per-tool", resume: true });
+  });
+
+  it("lists fx in upcomingProviders and ORDER via registry refresh", async () => {
+    expect(upcomingProviders.some((p) => p.id === "fx")).toBe(true);
+    const fx = createAcpProvider(fxSpec, {
+      command: () => process.execPath,
+      args: [FAKE_ACP],
+      log: () => {},
+    });
+    const registry = new ProviderRegistry({ claude: fakeProvider, fx }, []);
+    const list = await registry.refresh();
+    expect(list.map((p) => p.id)).toEqual(["claude", "fx"]);
+    expect(registry.status("fx")).toMatchObject({
+      id: "fx",
+      name: "fx",
+      supported: true,
+      ready: true,
+    });
+  });
+
+  it("detectFx returns a structured Detection (install hint when missing)", async () => {
+    const d = await detectFx();
+    expect(d).toEqual(
+      expect.objectContaining({
+        installed: expect.any(Boolean),
+        ok: expect.any(Boolean),
+      }),
+    );
+    if (!d.installed) {
+      expect(d.fix).toMatch(/fx\.sh\/setup\.sh/);
+      expect(d.ok).toBe(false);
+    }
+  });
+});
+
+describe("Grok registry agent", () => {
+  it("exposes grokSpec for native grok agent stdio", () => {
+    expect(grokSpec).toMatchObject({
+      id: "grok",
+      name: "Grok",
+      binaries: ["grok"],
+      args: ["agent", "stdio"],
+      minVersion: "1.0.0",
+      install: expect.stringMatching(/x\.ai\/cli\/install/),
+      signInFix: "grok login",
+    });
+    const provider = createAcpProvider(grokSpec);
+    expect(provider.id).toBe("grok");
+    expect(provider.name).toBe("Grok");
+    expect(provider.capabilities).toEqual({ approvals: "per-tool", resume: true });
+  });
+
+  it("lists Grok in upcomingProviders and ORDER via registry refresh", async () => {
+    expect(upcomingProviders.some((p) => p.id === "grok")).toBe(true);
+    const grok = createAcpProvider(grokSpec, {
+      command: () => process.execPath,
+      args: [FAKE_ACP],
+      log: () => {},
+    });
+    const registry = new ProviderRegistry({ claude: fakeProvider, grok }, []);
+    const list = await registry.refresh();
+    expect(list.map((p) => p.id)).toEqual(["claude", "grok"]);
+    expect(registry.status("grok")).toMatchObject({
+      id: "grok",
+      name: "Grok",
+      supported: true,
+      ready: true,
+    });
+  });
+
+  it("drives grok through the same fake ACP agent as OpenCode/Gemini", async () => {
+    const c = setup(grokSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hello");
+    expect(last(evs)).toMatchObject({ outcome: "success" });
+    expect(evs.some((e) => e.type === "assistant.text")).toBe(true);
+  });
+
+  it("explains a signed-out grok session", async () => {
+    process.env.FAKE_ACP_UNAUTH = "1";
+    const c = setup(grokSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hi");
+    expect(last(evs)).toMatchObject({
+      outcome: "error",
+      message: expect.stringMatching(/Grok is not signed in.*grok login/s),
+    });
+  });
+
+  it("detectGrok returns a structured Detection (install hint when missing)", async () => {
+    const d = await detectGrok();
+    expect(d).toEqual(
+      expect.objectContaining({
+        installed: expect.any(Boolean),
+        ok: expect.any(Boolean),
+      }),
+    );
+    if (!d.installed) {
+      expect(d.fix).toMatch(/x\.ai\/cli\/install/);
+      expect(d.ok).toBe(false);
+    }
+  });
+});
+
+describe("Muse registry agent", () => {
+  it("exposes museSpec for the muse-acp bridge", () => {
+    expect(museSpec).toMatchObject({
+      id: "muse",
+      name: "Muse",
+      binaries: ["muse-acp"],
+      args: [],
+      minVersion: "0.29.0",
+      install: expect.stringMatching(/dev\.meta\.ai\/install.*@brokkai\/muse-acp/),
+      signInFix: "muse",
+    });
+    const provider = createAcpProvider(museSpec);
+    expect(provider.id).toBe("muse");
+    expect(provider.name).toBe("Muse");
+    expect(provider.capabilities).toEqual({ approvals: "per-tool", resume: true });
+  });
+
+  it("lists Muse in upcomingProviders and ORDER via registry refresh", async () => {
+    expect(upcomingProviders.some((p) => p.id === "muse")).toBe(true);
+    const muse = createAcpProvider(museSpec, {
+      command: () => process.execPath,
+      args: [FAKE_ACP],
+      log: () => {},
+    });
+    const registry = new ProviderRegistry({ claude: fakeProvider, muse }, []);
+    const list = await registry.refresh();
+    expect(list.map((p) => p.id)).toEqual(["claude", "muse"]);
+    expect(registry.status("muse")).toMatchObject({
+      id: "muse",
+      name: "Muse",
+      supported: true,
+      ready: true,
+    });
+  });
+
+  it("drives muse through the same fake ACP agent as OpenCode/Gemini", async () => {
+    const c = setup(museSpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hello");
+    expect(last(evs)).toMatchObject({ outcome: "success" });
+    expect(evs.some((e) => e.type === "assistant.text")).toBe(true);
+  });
+
+  it("detectMuse returns a structured Detection (install hint when missing)", async () => {
+    const d = await detectMuse();
+    expect(d).toEqual(
+      expect.objectContaining({
+        installed: expect.any(Boolean),
+        ok: expect.any(Boolean),
+      }),
+    );
+    if (!d.installed) {
+      expect(d.fix).toMatch(/dev\.meta\.ai\/install|@brokkai\/muse-acp/);
+      expect(d.ok).toBe(false);
+    }
+  });
+});
+
+describe("Antigravity (agy) registry agent", () => {
+  it("exposes agySpec for native agy acp", () => {
+    expect(agySpec).toMatchObject({
+      id: "agy",
+      name: "Antigravity",
+      binaries: ["agy"],
+      args: ["acp"],
+      minVersion: "1.5.10",
+      install: expect.stringMatching(/antigravity\.google\/cli\/install/),
+      signInFix: "agy",
+    });
+    const provider = createAcpProvider(agySpec);
+    expect(provider.id).toBe("agy");
+    expect(provider.name).toBe("Antigravity");
+    expect(provider.capabilities).toEqual({ approvals: "per-tool", resume: true });
+  });
+
+  it("lists Antigravity in upcomingProviders and ORDER via registry refresh", async () => {
+    expect(upcomingProviders.some((p) => p.id === "agy")).toBe(true);
+    const agy = createAcpProvider(agySpec, {
+      command: () => process.execPath,
+      args: [FAKE_ACP],
+      log: () => {},
+    });
+    const registry = new ProviderRegistry({ claude: fakeProvider, agy }, []);
+    const list = await registry.refresh();
+    expect(list.map((p) => p.id)).toEqual(["claude", "agy"]);
+    expect(registry.status("agy")).toMatchObject({
+      id: "agy",
+      name: "Antigravity",
+      supported: true,
+      ready: true,
+    });
+  });
+
+  it("drives agy through the same fake ACP agent as OpenCode/Gemini", async () => {
+    const c = setup(agySpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hello");
+    expect(last(evs)).toMatchObject({ outcome: "success" });
+    expect(evs.some((e) => e.type === "assistant.text")).toBe(true);
+  });
+
+  it("explains a signed-out agy session", async () => {
+    process.env.FAKE_ACP_UNAUTH = "1";
+    const c = setup(agySpec);
+    const t = await c.thread();
+    const evs = await c.turn(t, "hi");
+    expect(last(evs)).toMatchObject({
+      outcome: "error",
+      message: expect.stringMatching(/Antigravity is not signed in.*agy/s),
+    });
+  });
+
+  it("detectAgy returns a structured Detection (install hint when missing)", async () => {
+    const d = await detectAgy();
+    expect(d).toEqual(
+      expect.objectContaining({
+        installed: expect.any(Boolean),
+        ok: expect.any(Boolean),
+      }),
+    );
+    if (!d.installed) {
+      expect(d.fix).toMatch(/antigravity\.google\/cli\/install/);
+      expect(d.ok).toBe(false);
+    }
   });
 });
 

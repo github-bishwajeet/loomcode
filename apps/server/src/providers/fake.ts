@@ -62,6 +62,17 @@ export const fakeProvider: ProviderAdapter = {
       );
       yield { kind: "event", body: { type: "assistant.text", text: `picked ${answer.optionId}` } };
     }
+    if (input.prompt.includes("cmd")) {
+      const cmdInput = { command: "echo hi" };
+      const { decision } = await input.requestApproval(
+        { toolName: "Bash", input: cmdInput, kind: "command" },
+        input.signal,
+      );
+      yield {
+        kind: "event",
+        body: { type: "assistant.text", text: decision === "allow" ? "ran cmd" : "denied cmd" },
+      };
+    }
     if (input.prompt.includes("tool")) {
       const toolInput = { file_path: `${input.cwd}/fake.txt`, content: "hello\n" };
       const { decision } = await input.requestApproval(

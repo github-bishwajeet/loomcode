@@ -1,14 +1,47 @@
 import { z } from "zod";
+import type {
+  ForgeRemote,
+  IssueLink,
+  MultiRepoWorkspace,
+  PrStack,
+} from "./wave-git.js";
+import { PushPlatform, type HostServiceStatus, type RemoteEnvironment } from "./wave-remote.js";
+import type {
+  BrowserPreviewSession,
+  DeviceTarget,
+  DictationState,
+  ThreadGroup,
+  WorkflowDefinition,
+} from "./wave-workspace.js";
 
-export const ApprovalMode = z.enum(["ask", "auto"]);
+export const ApprovalMode = z.enum(["ask", "auto_edits", "auto", "full"]);
 export type ApprovalMode = z.infer<typeof ApprovalMode>;
+
+export * from "./approval-modes.js";
+export * from "./registry-agents.js";
+export * from "./wave-agents.js";
+export * from "./wave-git.js";
+export * from "./wave-remote.js";
+export * from "./wave-workspace.js";
 
 export const ThreadStatus = z.enum(["idle", "running"]);
 export type ThreadStatus = z.infer<typeof ThreadStatus>;
 
 // ---------- Providers ----------
 
-export const ProviderId = z.enum(["claude", "codex", "gemini", "opencode", "cursor"]);
+export const ProviderId = z.enum([
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "cursor",
+  "pi",
+  "kiro",
+  "fx",
+  "grok",
+  "muse",
+  "agy",
+]);
 export type ProviderId = z.infer<typeof ProviderId>;
 
 export type ProviderCapabilities = {
@@ -270,6 +303,11 @@ export const Thread = z.object({
     .nullable(),
   /** When the thread was archived (hidden from the list), or null. */
   archivedAt: z.number().nullable(),
+  /**
+   * Parent thread when this was created via `thread.handoff` (or a future subagent spawn).
+   * null for top-level threads.
+   */
+  parentThreadId: z.string().nullable(),
   sessionId: z.string().nullable(),
   mode: ApprovalMode,
   status: ThreadStatus,
@@ -545,6 +583,22 @@ export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thread.search"), query: z.string().min(1).max(200) }),
   z.object({ type: z.literal("thread.setMode"), threadId: z.string(), mode: ApprovalMode }),
   z.object({ type: z.literal("thread.history"), threadId: z.string(), afterSeq: z.number() }),
+  /**
+   * Mid-thread handoff (Wave 2): create a new thread on `toProvider` in the same project,
+   * linked via `parentThreadId`. Optional `summary` is seeded as a user message. Returns
+   * ThreadHandoffResult (`implemented: true`).
+   */
+  z.object({
+    type: z.literal("thread.handoff"),
+    threadId: z.string(),
+    toProvider: ProviderId,
+    summary: z.string().max(20_000).optional(),
+  }),
+  /**
+   * List child threads of `threadId` (Wave 2 subagents). Returns SubagentsListResult
+   * (`implemented: true` when `parent_thread_id` is stored).
+   */
+  z.object({ type: z.literal("subagents.list"), threadId: z.string() }),
   z.object({
     type: z.literal("turn.send"),
     threadId: z.string(),
@@ -606,6 +660,155 @@ export const Command = z.discriminatedUnion("type", [
     signOutOfOtherSessions: z.boolean().optional(),
   }),
   z.object({ type: z.literal("account.delete"), clerkJwt: z.string().optional() }),
+  /** Local Rig HTTP host status (this process; LaunchAgent install is separate). */
+  z.object({ type: z.literal("host.service"), refresh: z.boolean().optional() }),
+  /** Local + Tailscale + LAN + optional configured/detected relay environments. */
+  z.object({ type: z.literal("environment.list"), refresh: z.boolean().optional() }),
+  /**
+   * Relay discovery status — `~/.rigcode/relay.json` and/or Tailscale Funnel/Serve.
+   * Hosted Rig Connect is still TODO (unavailable when neither is present).
+   */
+  z.object({ type: z.literal("relay.status"), refresh: z.boolean().optional() }),
+  /**
+   * Refresh relay discovery (does not create a hosted Connect URL).
+   * Honors existing config / Tailscale Funnel; otherwise returns unavailable.
+   */
+  z.object({
+    type: z.literal("relay.register"),
+    label: z.string().max(200).optional(),
+  }),
+  /**
+   * Always-on Rig daemon status — probes user LaunchAgent on macOS; soft-fail elsewhere.
+   * Does not install or load anything.
+   */
+  z.object({ type: z.literal("host.daemon"), refresh: z.boolean().optional() }),
+  /** Preview LaunchAgent plist / systemd unit text — never writes or loads. */
+  z.object({ type: z.literal("host.daemon.generate") }),
+  /**
+   * Write user LaunchAgent + optional `launchctl load`.
+   * Requires `confirm: true`. Never force-installs; tests should mock load.
+   */
+  z.object({
+    type: z.literal("host.daemon.install"),
+    /** Must be true — refuses otherwise (safety gate). */
+    confirm: z.boolean(),
+    /**
+     * When false, write the plist only (skip `launchctl load`).
+     * Defaults to true when confirm is true.
+     */
+    load: z.boolean().optional(),
+  }),
+  /** List locally registered mobile push devices (no APNs/FCM). */
+  z.object({ type: z.literal("push.status"), refresh: z.boolean().optional() }),
+  /** Register / upsert a device push token — persisted locally only. */
+  z.object({
+    type: z.literal("push.register"),
+    platform: PushPlatform,
+    token: z.string().min(1).max(4096),
+  }),
+  /** Remove a previously registered push device. */
+  z.object({
+    type: z.literal("push.unregister"),
+    deviceId: z.string().min(1).max(128),
+  }),
+  /** Local would-send simulation — never calls Apple/Google. */
+  z.object({
+    type: z.literal("push.test"),
+    title: z.string().max(200).optional(),
+    body: z.string().max(2000).optional(),
+  }),
+  /** List persisted thread groups (Wave 4). */
+  z.object({ type: z.literal("threadGroups.list"), refresh: z.boolean().optional() }),
+  /** Create a named thread group. Unknown threadIds are skipped. */
+  z.object({
+    type: z.literal("threadGroups.create"),
+    name: z.string().min(1).max(200),
+    threadIds: z.array(z.string().min(1).max(128)).max(256).optional(),
+  }),
+  /** Update group name and/or membership / pop-out flag. Unknown threadIds are skipped. */
+  z.object({
+    type: z.literal("threadGroups.update"),
+    id: z.string().min(1).max(128),
+    name: z.string().min(1).max(200).optional(),
+    threadIds: z.array(z.string().min(1).max(128)).max(256).optional(),
+    /** Persist whether this group is shown in a detached desktop window. */
+    poppedOut: z.boolean().optional(),
+  }),
+  /** Delete a thread group (membership rows cascade). */
+  z.object({
+    type: z.literal("threadGroups.delete"),
+    id: z.string().min(1).max(128),
+  }),
+  /**
+   * Wave 4: record a thread / group pop-out (sets group `poppedOut` when `groupId` is set).
+   * Desktop opens a BrowserWindow via IPC; browser soft-fails in the UI. Returns ThreadPopOutResult.
+   * At least one of `threadId` / `groupId` is required.
+   */
+  z
+    .object({
+      type: z.literal("thread.popOut"),
+      threadId: z.string().min(1).max(128).optional(),
+      groupId: z.string().min(1).max(128).optional(),
+    })
+    .refine((c) => Boolean(c.threadId || c.groupId), {
+      message: "threadId or groupId is required",
+    }),
+  /** Wave 4: open / track a browser preview session — returns BrowserPreviewResult. */
+  z.object({
+    type: z.literal("browser.preview"),
+    /** Preview URL; defaults to last known or http://127.0.0.1:3000. */
+    url: z.string().max(2048).optional(),
+    /** Optional thread that requested the preview (stored on the session). */
+    threadId: z.string().min(1).max(128).optional(),
+  }),
+  /** Wave 4: iOS Simulator + Android device targets — returns DevicesListResult. */
+  z.object({ type: z.literal("devices.list"), refresh: z.boolean().optional() }),
+  /** Wave 4: workflow catalog (built-ins / workflows.json) — returns WorkflowsListResult. */
+  z.object({ type: z.literal("workflows.list"), refresh: z.boolean().optional() }),
+  /** Wave 4: honest dictation status (unavailable/idle; never fake listening). */
+  z.object({ type: z.literal("dictation.status") }),
+  /** Wave 5: detect forge remotes (GitHub / GitLab / Bitbucket / other) — returns ForgeListResult. */
+  z.object({
+    type: z.literal("forge.list"),
+    projectId: z.string().optional(),
+    refresh: z.boolean().optional(),
+  }),
+  /** Wave 5: issues via GitHub `gh` → Linear GraphQL → thin Jira stub — returns IssuesListResult. */
+  z.object({
+    type: z.literal("issues.list"),
+    projectId: z.string().optional(),
+    query: z.string().max(200).optional(),
+  }),
+  /** Wave 5: Linear / Jira credential status (Settings → Integrations). Secrets masked. */
+  z.object({ type: z.literal("issues.status") }),
+  /**
+   * Wave 5: save Linear / Jira credentials to ~/.rigcode/issue-trackers.json.
+   * Pass null or "" to clear a field; omit to leave unchanged.
+   */
+  z.object({
+    type: z.literal("issues.configure"),
+    linearApiKey: z.string().max(500).nullable().optional(),
+    jiraBaseUrl: z.string().max(500).nullable().optional(),
+    jiraEmail: z.string().max(320).nullable().optional(),
+    jiraApiToken: z.string().max(500).nullable().optional(),
+  }),
+  /** Wave 5: heuristic PR stacks from open GitHub PRs (base→head) — returns PrStackListResult. */
+  z.object({
+    type: z.literal("prStack.list"),
+    projectId: z.string().optional(),
+    threadId: z.string().optional(),
+  }),
+  /** Wave 5: multi-repo workspace from Rig open projects — returns ReposListResult. */
+  z.object({ type: z.literal("repos.list"), refresh: z.boolean().optional() }),
+  /**
+   * Detect issue / chat / forge integrations on this Mac (gh, apps, saved keys).
+   * Used by the empty-thread icon strip. Returns IntegrationsDetectResult.
+   */
+  z.object({
+    type: z.literal("integrations.detect"),
+    projectId: z.string().optional(),
+    refresh: z.boolean().optional(),
+  }),
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -645,7 +848,29 @@ export type ServerMessage =
   /** `code` is null when Rig closed it. */
   | { type: "terminal.exit"; id: string; code: number | null }
   | { type: "ack"; id: string; ok: true; result?: unknown }
-  | { type: "ack"; id: string; ok: false; error: string; code?: ErrorCode };
+  | { type: "ack"; id: string; ok: false; error: string; code?: ErrorCode }
+  /** Pushed when host status meaningfully changes (refresh / first observe). */
+  | { type: "host.service.updated"; status: HostServiceStatus }
+  /** Pushed when discovered environments change (e.g. Tailscale appears). */
+  | { type: "environment.updated"; environments: RemoteEnvironment[] }
+  /** Pushed after threadGroups.create / update / delete. */
+  | { type: "threadGroups.updated"; groups: ThreadGroup[] }
+  /** Pushed after `browser.preview` updates the in-memory session list. */
+  | { type: "browser.preview.updated"; sessions: BrowserPreviewSession[] }
+  /** TODO(Wave 4): push when device targets change (handler not wired). */
+  | { type: "devices.updated"; devices: DeviceTarget[] }
+  /** TODO(Wave 4): push when workflows change (handler not wired). */
+  | { type: "workflows.updated"; workflows: WorkflowDefinition[] }
+  /** TODO(Wave 4): push when dictation state changes (handler not wired). */
+  | { type: "dictation.updated"; state: DictationState }
+  /** TODO(Wave 5): push when forge remotes change (handler not wired). */
+  | { type: "forge.updated"; forges: ForgeRemote[] }
+  /** TODO(Wave 5): push when linked issues change (handler not wired). */
+  | { type: "issues.updated"; issues: IssueLink[] }
+  /** TODO(Wave 5): push when PR stacks change (handler not wired). */
+  | { type: "prStack.updated"; stacks: PrStack[] }
+  /** TODO(Wave 5): push when multi-repo workspaces change (handler not wired). */
+  | { type: "repos.updated"; workspaces: MultiRepoWorkspace[] };
 
 /** Machine-readable reason for a failed command, so the UI can offer a guided fix. */
 export type ErrorCode = "folder-access";
@@ -683,6 +908,49 @@ export type PairingStatus = {
   bind: "loopback" | "lan";
   /** True when enable/disable needs a server restart to change the bind address. */
   restartRequired?: boolean;
+};
+
+/** Settings → Integrations: Linear / Jira credential status (secrets masked). */
+export type IssueTrackersStatus = {
+  implemented: true;
+  linear: { configured: boolean; source: "settings" | "env" | "none"; hint: string };
+  jira: { configured: boolean; source: "settings" | "env" | "none"; hint: string };
+  linearApiKeyPreview: string | null;
+  jiraBaseUrl: string | null;
+  jiraEmail: string | null;
+  jiraApiTokenPreview: string | null;
+};
+
+/** Known third-party surfaces Rig can detect / connect for issue & chat context. */
+export type IntegrationId =
+  | "github"
+  | "gitlab"
+  | "bitbucket"
+  | "linear"
+  | "jira"
+  | "slack"
+  | "teams";
+
+/**
+ * `connected` — credentials / CLI auth ready to read data.
+ * `detected` — app or CLI found on this Mac, but no API access yet.
+ * `available` — Rig supports it; nothing found locally (shown as connectable).
+ */
+export type IntegrationPresence = "connected" | "detected" | "available";
+
+export type DetectedIntegration = {
+  id: IntegrationId;
+  label: string;
+  presence: IntegrationPresence;
+  /** Short status for tooltips / empty-state captions. */
+  detail: string;
+  /** True when clicking can list issues / open a browse action. */
+  canBrowse: boolean;
+};
+
+export type IntegrationsDetectResult = {
+  implemented: true;
+  integrations: DetectedIntegration[];
 };
 
 /** Linked Clerk account stored on this Mac (`~/.rigcode/account.json`). */

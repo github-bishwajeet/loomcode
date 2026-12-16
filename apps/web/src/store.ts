@@ -5,6 +5,7 @@ import type {
   ServerInfo,
   Thread,
   ThreadEvent,
+  ThreadGroup,
 } from "@rigcode/contracts";
 import { toast } from "sonner";
 import { create } from "zustand";
@@ -23,6 +24,10 @@ type State = {
   providers: ProviderStatus[];
   projects: Record<string, Project>;
   threads: Record<string, Thread>;
+  /** Named thread clusters from `threadGroups.*` (not persisted locally). */
+  threadGroups: ThreadGroup[];
+  /** When set, sidebar thread lists only show members of this group. */
+  selectedGroupId: string | null;
   /** Events for threads the user has opened (others load lazily). */
   events: Record<string, ThreadEvent[]>;
   /** Text being streamed for the current assistant message. */
@@ -108,6 +113,8 @@ export const useRig = create<State>(() => ({
   providers: restored?.providers ?? [],
   projects: restored?.projects ?? {},
   threads: restored?.threads ?? {},
+  threadGroups: [],
+  selectedGroupId: null,
   events: {},
   streaming: {},
   thinking: {},

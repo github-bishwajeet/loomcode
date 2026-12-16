@@ -10,7 +10,7 @@
 - **MVP:** chat with a Claude Code agent on a local project, see streaming output, tool calls, and file diffs; threads persist across restarts.
 - **v1 (public):** multiple threads in parallel, git worktrees, approvals, terminal, desktop app, second provider (Codex).
 - **Non-goals (for now):** cloud sync of the database, multi-user Rig cloud backend, hosted agent runtime.
-- **Mobile (in progress):** phone as a **remote console** on the same Wi‑Fi. **Account (Clerk):** Google/GitHub sign-in on desktop + mobile; same account auto-discovers the Mac (LAN scan + Clerk JWT). QR/pairing token remains as advanced fallback. Download CTAs on [jeetstack.com/rig](https://jeetstack.com/rig/) (Mac + iPhone + Android); builds ship on the same GitHub release / `latest.json` channel as desktop (`scripts/attach-mobile-release.mjs`). Agents still run on the Mac — not a standalone cloud Rig. Optional Connect-style relay is later.
+- **Mobile (in progress):** phone as a **remote console** on the same Wi‑Fi. **Account (Clerk):** Google/GitHub sign-in on desktop + mobile; same account auto-discovers the Mac (LAN scan + Clerk JWT). QR/pairing token remains as advanced fallback. Download CTAs on [jeetstack.com/rig](https://jeetstack.com/rig/) (Mac + iPhone + Android); builds ship on the same GitHub release / `latest.json` channel as desktop (`scripts/attach-mobile-release.mjs`). Agents still run on the Mac — not a standalone cloud Rig. Optional relay: configure `~/.rigcode/relay.json` or Tailscale Funnel/Serve (discovery only); a Rig-hosted Connect service is still later.
 
 ## 2. Tech stack
 
@@ -118,17 +118,17 @@ settings (key, value JSON)
 - [x] Git worktree per thread (optional toggle, section 14)
 - [x] Model + settings selection (done in 12), thread rename/archive/search (section 15)
 - [x] Markdown + code highlighting (section 15)
-- [ ] Long-transcript virtualization
-- [ ] Error handling: agent crash, auth missing, process cleanup
+- [x] Long-transcript virtualization (`@tanstack/react-virtual` in ThreadView)
+- [ ] Error handling: agent crash, auth missing, process cleanup (partial: AgentProcess + boot PID cleanup exist; UX polish owed)
 - **Done when:** you use Rig instead of the CLI for a full day.
 
 ### Phase 3 — Power features (2–4 weeks)
 
-- [ ] Integrated terminal (node-pty + xterm.js) per thread
-- [ ] Multi-provider: Codex, Gemini, OpenCode, Cursor (see section 12)
+- [x] Integrated terminal (node-pty + xterm.js) per thread
+- [x] Multi-provider: Codex, Gemini, OpenCode, Cursor (see section 12)
 - [ ] Rig MCP server injected into agents (e.g. spawn sub-thread, read other thread)
-- [ ] Attachments (images/files) in prompts
-- [ ] Keyboard shortcuts, command palette, themes
+- [x] Attachments (images in prompts on web; mobile/generic files later)
+- [x] Keyboard shortcuts + command palette (⌘⇧P); themes already in Settings
 
 ### Phase 4 — Ship it (2–3 weeks)
 
@@ -559,3 +559,47 @@ All five agents now run through Rig. Real signed-in runs are still owed for Code
 **Code**: Markdown code blocks with a language are highlighted (rehype-highlight with the highlight.js common set, no guessing). They have a copy button. Files written by the agent are colored by extension.
 
 Tests: 11 new (merge, update, conflicts, abort, locking, rename, archive, search). Total 146, plus 3 skipped.
+
+## 16. T3 Code parity campaign (2026-12-15)
+
+**Goal:** close the gap with T3 Code without leaving major surfaces behind. Waves run in
+**parallel tracks** once Wave 0 foundations land enough to keep quality.
+
+**Definition of done (not “zero bugs forever”):**
+
+1. Contract + fake-provider tests for every new edge case.
+2. Shared adapter contract suite green; real smoke before each release.
+3. Unknown protocol → generic card + log; never crash the server/UI.
+4. No known P0/P1 open when a wave ships.
+
+| Wave | Track | Status |
+| ---- | ----- | ------ |
+| **0 Foundation** | Process cleanup audit, long-thread virtualization, CI, crash/auth UX | mostly done (lifecycle tests + error toast/CTA; virtualization + CI shipped) |
+| **1 Core loop** | 4 permission modes, one-click commit→push→PR, terminal polish, attachments, command palette | done for modes/Ship/palette (terminal polish ongoing) |
+| **2 Agents** | ACP registry agents, Grok/Muse/Antigravity, mid-thread handoff, subagents | `pi` + `kiro` + `fx` + **`grok`** (`grok agent stdio`) + **`muse`** (`muse-acp` + `muse`) + **`agy`** (`agy acp` / Antigravity) live as ProviderId; **handoff + subagents.list live** |
+| **3 Remote** | Always-on host, Tailscale, Connect-style relay, multi-env, mobile push | host.service + Tailscale + **LAN peer scan** (`/__rig/discover`, budgeted /24 + `lan-peers.json`) + host/env push events live; **mobile push device registry** (`push.status` / `register` / `unregister` / `test` — SQLite local tokens only, no APNs/FCM); **relay discovery live** (`relay.status` / `register` + `environment.list` `kind: "relay"`) via `~/.rigcode/relay.json` `{ url, token? }` and/or Tailscale Funnel/Serve URL detection — **not** a Rig-hosted Connect; `implemented: true` only when an endpoint exists; **LaunchAgent path live** (`host.daemon` status + `host.daemon.generate` plist preview + `host.daemon.install` with `confirm: true` only — never silent system install); systemd/Windows Service + APNs/FCM + public Connect still TODO |
+| **4 Workspace OS** | Browser preview, devices, workflows, dictation, thread groups / pop-out | thread groups live (SQLite + create/list/update/delete); **`browser.preview` live** (in-memory sessions + soft-fail system-browser open, Changes Preview button); **`devices.list` live** (iOS `simctl` + Android `adb`, soft-fail empty when tools missing); **`workflows.list` live** (built-in catalog / optional `workflows.json`, no runner); **`dictation.status` live** (honest `unavailable`/`idle`, never fake listening); **thread pop-out live** (`thread.popOut` + group `poppedOut`, desktop IPC → detached BrowserWindow with `?threadId=` / `?groupId=`, soft-fail toast in browser) |
+| **5 Git universe** | Multi-forge + Linear/Jira, PR stacks, watch, multi-repo | Nearly complete: `forge.list` live; `issues.list` priority GitHub (`gh` when origin works) → Linear GraphQL (`LINEAR_API_KEY` / `RIG_LINEAR_API_KEY`) → thin Jira stub (`JIRA_API_TOKEN`+`JIRA_BASE_URL`+`JIRA_EMAIL`) → empty `tracker: none`; heuristic `prStack.list` (open PR base→head chains); `repos.list` from Store projects (“Rig projects” workspace). Soft-fail never throws; missing keys skip silently |
+| **6 Polish** | Perf under heavy parallel load, keyboard-first UX, docs, Windows | started — keyboard + verify docs; Windows still blocked (below) |
+
+**How to verify Waves 0–5:** [docs/parity.md](docs/parity.md). **Keyboard:** [docs/KEYBOARD.md](docs/KEYBOARD.md).
+
+**Wave 6 slice (2026-12-15):** wired Focus composer (⌘L), Toggle Changes (⌘⇧E), Ship (⌘⇧↩) into
+`installShortcuts` + Command Palette; Settings list updated. Thread list already virtualized
+(`ThreadView` + `@tanstack/react-virtual`) — no memo spam. No fake Windows build.
+
+### Windows desktop (honest status)
+
+`apps/desktop` packaging exists and `electron-packager` will emit a folder for whatever
+`process.platform` you run on, but **shipping Windows is blocked**:
+
+- [ ] No Windows CI job or `package:desktop` artifact (only macOS arm64 DMG + packs are released today)
+- [ ] Native modules (`node-pty`, `better-sqlite3`) need win32 rebuild / prebuilds verified
+- [ ] No `.exe` / Squirrel / MSI installer, code signing, or SmartScreen story
+- [ ] First-launch / PATH / Claude runtime download paths are macOS-oriented
+- [ ] Auto-update feed (`latest.json`) only advertises `Rig-macOS-*.dmg`
+
+Until those land, README stays “macOS for now.” Do not claim a Windows build.
+
+**Beat, don’t only match:** faster Mac Claude/Codex path, honest Cursor modes, local-first
+(core works without cloud account), keep T3/Claude history import lead.

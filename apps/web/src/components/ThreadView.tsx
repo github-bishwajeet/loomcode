@@ -6,6 +6,7 @@ import {
   type ThreadEvent,
 } from "@rigcode/contracts";
 import {
+  ArrowDown,
   Brain,
   Check,
   ChevronRight,
@@ -13,12 +14,14 @@ import {
   Copy,
   GitBranch,
   Info,
+  PanelTopOpen,
   ShieldAlert,
   SquareTerminal,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -31,9 +34,12 @@ import { speakText } from "@/lib/speech";
 import { thinkingWord } from "@/lib/thinking-words";
 import { cn } from "@/lib/utils";
 import { loadThread, request, run } from "../lib/connection";
+import { desktop } from "../lib/desktop";
 import { collectThreadMedia, extractMediaFromText } from "../lib/media";
 import { linkifyPaths } from "../lib/pathify";
+import { isPopOutWindow, popOutThread } from "../lib/pop-out";
 import { set, showToast, useRig } from "../store";
+import { armShipNow, SHIP_EVENT, SHIP_NOW_EVENT, TOGGLE_CHANGES_EVENT } from "../lib/shortcuts";
 import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
 import { IconButton } from "./IconButton";
@@ -44,6 +50,7 @@ import { RenameInput } from "./RenameInput";
 import { TerminalPanel } from "./TerminalPanel";
 import { AgentModelPicker, Hint } from "./ThreadControls";
 import { revealFindMatch, ThreadFindBar, type FindMatch } from "./ThreadFind";
+import { ThreadIntegrations } from "./ThreadIntegrations";
 import { ThreadRail, type RailMark } from "./ThreadRail";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
@@ -121,35 +128,140 @@ export function ThreadView({ thread }: { thread: Thread }) {
   // Stick to the bottom while new output arrives, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  /** Blocks instant scroll snaps while a smooth "Latest" animation runs. */
+  const smoothScrolling = useRef(false);
+  const smoothScrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
   const focus = useRig((s) => (s.focus?.threadId === thread.id ? s.focus.seq : null));
+
+  const lastScrollTop = useRef(0);
+  /** True only after the user scrolls/wheels away from the bottom — not when content grows. */
+  const userAway = useRef(false);
+
+  const setPinned = (next: boolean) => {
+    pinned.current = next;
+    userAway.current = !next;
+    setAtBottom(next);
+  };
+
+  // Long threads only mount visible rows (measureElement keeps variable heights accurate).
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => 96,
+    overscan: 10,
+    getItemKey: (index) => {
+      const item = items[index];
+      return item?.kind === "tools" ? `t-${item.seq}` : `e-${item?.event.seq ?? index}`;
+    },
+  });
+
+  const finishSmoothScroll = () => {
+    if (!smoothScrolling.current) return;
+    smoothScrolling.current = false;
+    if (smoothScrollTimer.current) {
+      clearTimeout(smoothScrollTimer.current);
+      smoothScrollTimer.current = null;
+    }
+    const el = scroller.current;
+    if (el) {
+      // Final nudge for LiveReply / Activity sitting below the virtual list.
+      el.scrollTop = el.scrollHeight;
+      lastScrollTop.current = el.scrollTop;
+    }
+    userAway.current = false;
+    pinned.current = true;
+    setAtBottom(true);
+  };
+
+  const scrollToBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    if (smoothScrollTimer.current) clearTimeout(smoothScrollTimer.current);
+    smoothScrolling.current = true;
+    userAway.current = false;
+    pinned.current = true;
+    // Hide the button while animating.
+    setAtBottom(true);
+
+    // Safety if smooth scroll APIs never settle (some engines).
+    smoothScrollTimer.current = setTimeout(finishSmoothScroll, 1400);
+
+    if (items.length > 0) {
+      virtualizer.scrollToEnd({
+        behavior: "smooth",
+        onSettled: () => {
+          // Ease the last bit if streaming footer sits past the virtual end.
+          el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          if (smoothScrollTimer.current) clearTimeout(smoothScrollTimer.current);
+          smoothScrollTimer.current = setTimeout(finishSmoothScroll, 350);
+        },
+      });
+      return;
+    }
+
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    const onScrollEnd = () => {
+      el.removeEventListener("scrollend", onScrollEnd);
+      finishSmoothScroll();
+    };
+    el.addEventListener("scrollend", onScrollEnd);
+  };
+
+  // Stick to bottom only when thread content changes — never on every render (that fights scroll).
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     // Jump to a message picked in search, once it has loaded.
     if (focus !== null) {
-      const target = el.querySelector<HTMLElement>(`[data-seq="${focus}"]`);
-      if (!target) return;
-      pinned.current = false;
-      target.scrollIntoView({ block: "center" });
-      target.classList.add("rig-flash");
-      setTimeout(() => target.classList.remove("rig-flash"), 1600);
+      const index = items.findIndex((item) =>
+        item.kind === "tools" ? item.seq === focus : item.event.seq === focus,
+      );
+      if (index < 0) return;
+      smoothScrolling.current = false;
+      setPinned(false);
+      virtualizer.scrollToIndex(index, { align: "center" });
+      requestAnimationFrame(() => {
+        const target = el.querySelector<HTMLElement>(`[data-seq="${focus}"]`);
+        if (!target) return;
+        target.classList.add("rig-flash");
+        setTimeout(() => target.classList.remove("rig-flash"), 1600);
+      });
       set({ focus: null });
       return;
     }
-    if (pinned.current) el.scrollTop = el.scrollHeight;
-  });
-  // Streaming text grows without re-rendering this component, so follow its size too.
+    if (pinned.current && !smoothScrolling.current && !userAway.current) {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTop.current = el.scrollTop;
+    }
+  }, [focus, items, streaming, running, virtualizer]);
+
+  // Streaming text / live footer grow without always re-rendering rows — stay pinned.
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = scroller.current;
     const inner = content.current;
     if (!el || !inner) return;
     const observer = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight;
+      if (pinned.current && !smoothScrolling.current && !userAway.current) {
+        el.scrollTop = el.scrollHeight;
+        lastScrollTop.current = el.scrollTop;
+      }
     });
     observer.observe(inner);
     return () => observer.disconnect();
   }, []);
+  // New thread / empty → treat as pinned so the button stays hidden.
+  useEffect(() => {
+    smoothScrolling.current = false;
+    userAway.current = false;
+    if (smoothScrollTimer.current) {
+      clearTimeout(smoothScrollTimer.current);
+      smoothScrollTimer.current = null;
+    }
+    lastScrollTop.current = 0;
+    setPinned(true);
+  }, [thread.id]);
   const [renaming, setRenaming] = useState(false);
 
   const cwd = thread.worktree?.path ?? project?.path ?? "";
@@ -203,7 +315,12 @@ export function ThreadView({ thread }: { thread: Thread }) {
     const next = ((index % list.length) + list.length) % list.length;
     setFindIndex(next);
     const match = list[next];
-    if (match) revealFindMatch(scroller.current, match.seq, pinned);
+    if (!match) return;
+    const row = items.findIndex((item) =>
+      item.kind === "tools" ? item.seq === match.seq : item.event.seq === match.seq,
+    );
+    if (row >= 0) virtualizer.scrollToIndex(row, { align: "center" });
+    requestAnimationFrame(() => revealFindMatch(scroller.current, match.seq, pinned));
   };
 
   // Reveal the current hit when the match list changes (new query / content).
@@ -216,10 +333,22 @@ export function ThreadView({ thread }: { thread: Thread }) {
     setFindIndex((i) => {
       const next = Math.min(i, findMatches.length - 1);
       const match = findMatches[next];
-      if (match) revealFindMatch(scroller.current, match.seq, pinned);
+      if (match) {
+        const row = items.findIndex((item) =>
+          item.kind === "tools" ? item.seq === match.seq : item.event.seq === match.seq,
+        );
+        if (row >= 0) virtualizer.scrollToIndex(row, { align: "center" });
+        requestAnimationFrame(() => revealFindMatch(scroller.current, match.seq, pinned));
+      }
       return next;
     });
-  }, [findMatches, findOpen]);
+  }, [findMatches, findOpen, items, virtualizer]);
+
+  useEffect(() => {
+    const onToggle = () => toggleTerminalRef.current();
+    window.addEventListener("rig:toggle-terminal", onToggle);
+    return () => window.removeEventListener("rig:toggle-terminal", onToggle);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -267,6 +396,29 @@ export function ThreadView({ thread }: { thread: Thread }) {
       localStorage.setItem("rig.changes", v ? "0" : "1");
       return !v;
     });
+  const toggleChangesRef = useRef(toggleChanges);
+  toggleChangesRef.current = toggleChanges;
+  const showChangesRef = useRef(showChanges);
+  showChangesRef.current = showChanges;
+
+  useEffect(() => {
+    const onToggle = () => toggleChangesRef.current();
+    const onShip = () => {
+      if (!showChangesRef.current) {
+        armShipNow();
+        localStorage.setItem("rig.changes", "1");
+        setShowChanges(true);
+        return;
+      }
+      window.dispatchEvent(new CustomEvent(SHIP_NOW_EVENT));
+    };
+    window.addEventListener(TOGGLE_CHANGES_EVENT, onToggle);
+    window.addEventListener(SHIP_EVENT, onShip);
+    return () => {
+      window.removeEventListener(TOGGLE_CHANGES_EVENT, onToggle);
+      window.removeEventListener(SHIP_EVENT, onShip);
+    };
+  }, []);
 
   return (
     <MediaGalleryProvider items={gallery}>
@@ -302,6 +454,19 @@ export function ThreadView({ thread }: { thread: Thread }) {
                 </button>
               )}
             </div>
+            {!isPopOutWindow() && (
+              <Hint text={desktop?.popOut ? "Open in a separate window" : "Desktop only"}>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Pop out thread"
+                  className="shrink-0 text-muted-foreground"
+                  onClick={() => void popOutThread({ threadId: thread.id })}
+                >
+                  <PanelTopOpen className="size-3.5" />
+                </Button>
+              </Hint>
+            )}
           </div>
         </header>
 
@@ -339,14 +504,40 @@ export function ThreadView({ thread }: { thread: Thread }) {
           marks={railMarks}
           scrollerRef={scroller}
           onNavigate={() => {
-            pinned.current = false;
+            setPinned(false);
           }}
         />
+        <ThreadIntegrations projectId={thread.projectId} />
         <div
           ref={scroller}
+          onWheel={(e) => {
+            // Only user gestures unpin — content growth must not flash the Latest button.
+            if (e.deltaY < 0) userAway.current = true;
+          }}
+          onPointerDown={(e) => {
+            // Trackpad / touch drag on the scrollbar or content.
+            if (e.pointerType === "touch" || e.pointerType === "pen") userAway.current = true;
+          }}
           onScroll={(e) => {
+            if (smoothScrolling.current) return;
             const el = e.currentTarget;
-            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+            const nearBottom = dist < 120;
+            lastScrollTop.current = el.scrollTop;
+
+            if (nearBottom) {
+              userAway.current = false;
+              pinned.current = true;
+              setAtBottom((prev) => (prev ? prev : true));
+              return;
+            }
+
+            // Far from bottom: only show Latest if the user scrolled away (not content resize).
+            if (userAway.current) {
+              pinned.current = false;
+              setAtBottom((prev) => (prev ? false : prev));
+            }
+            // else: still "pinned" while new rows measure taller — keep button hidden
           }}
           className={cn(
             "rig-scroll absolute inset-0",
@@ -357,7 +548,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           <div
             ref={content}
             className={cn(
-              "mx-auto w-full min-w-0 max-w-[46rem] space-y-4 px-5 py-6 text-sm",
+              "mx-auto w-full min-w-0 max-w-[46rem] px-5 py-6 text-sm",
               events.length === 0 && !running && "my-auto",
             )}
           >
@@ -369,37 +560,82 @@ export function ThreadView({ thread }: { thread: Thread }) {
                 </p>
               </div>
             )}
-            {items.map((item, i) =>
-              item.kind === "tools" ? (
-                <div key={item.seq} data-seq={item.seq}>
-                  <ToolGroup
-                    steps={item.steps}
-                    cwd={cwd}
-                    live={running && i === items.length - 1}
-                  />
-                </div>
-              ) : (
-                <div
-                  key={item.event.seq}
-                  data-seq={item.event.seq}
-                  className="rounded-lg empty:hidden"
-                >
-                  <EventItem
-                    event={item.event}
-                    resolved={resolved}
-                    running={running}
-                    threadId={thread.id}
-                    agent={agent}
-                    cwd={cwd}
-                  />
-                </div>
-              ),
-            )}
+            {items.length > 0 ? (
+              <div
+                className="relative w-full"
+                style={{ height: virtualizer.getTotalSize() }}
+              >
+                {virtualizer.getVirtualItems().map((row) => {
+                  const item = items[row.index];
+                  if (!item) return null;
+                  return (
+                    <div
+                      key={row.key}
+                      data-index={row.index}
+                      ref={virtualizer.measureElement}
+                      className="absolute top-0 left-0 w-full pb-4"
+                      style={{ transform: `translateY(${row.start}px)` }}
+                    >
+                      {item.kind === "tools" ? (
+                        <div data-seq={item.seq} className="group/msg">
+                          <ToolGroup
+                            steps={item.steps}
+                            cwd={cwd}
+                            live={running && row.index === items.length - 1}
+                          />
+                          {item.done ? <TurnDoneLine done={item.done} /> : null}
+                        </div>
+                      ) : (
+                        <div data-seq={item.event.seq} className="group/msg rounded-lg empty:hidden">
+                          <EventItem
+                            event={item.event}
+                            resolved={resolved}
+                            running={running}
+                            threadId={thread.id}
+                            agent={agent}
+                            cwd={cwd}
+                            done={item.done}
+                          />
+                          {item.done && item.event.type !== "assistant.text" ? (
+                            <TurnDoneLine done={item.done} />
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
             {streaming && <LiveReply threadId={thread.id} cwd={cwd} />}
             {running && !streaming && (
               <Activity thread={thread} agent={agent} events={events} results={results} />
             )}
           </div>
+        </div>
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center transition-[opacity,transform] duration-200 ease-out",
+            atBottom || (events.length === 0 && !running)
+              ? "translate-y-2 opacity-0"
+              : "translate-y-0 opacity-100",
+          )}
+          aria-hidden={atBottom || (events.length === 0 && !running)}
+        >
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={atBottom}
+            onClick={scrollToBottom}
+            className={cn(
+              "pointer-events-auto h-8 gap-1.5 rounded-full border bg-background/90 px-3 text-xs shadow-md backdrop-blur-sm",
+              (atBottom || (events.length === 0 && !running)) && "pointer-events-none",
+            )}
+            aria-label="Scroll to bottom"
+          >
+            <ArrowDown className="size-3.5" />
+            Latest
+          </Button>
         </div>
         </div>
 
@@ -421,7 +657,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
                   <span className="hidden sm:inline">Terminal</span>
                 </Button>
               </Hint>
-              <Hint text="Show changed files and commit">
+              <Hint text="Show changed files and commit (⌘⇧E)">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -467,9 +703,11 @@ export function ThreadView({ thread }: { thread: Thread }) {
 
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
+type TurnDone = { durationMs?: number; costUsd?: number; tokens?: number };
+
 type Item =
-  | { kind: "event"; event: ThreadEvent }
-  | { kind: "tools"; seq: number; steps: ToolStep[] };
+  | { kind: "event"; event: ThreadEvent; done?: TurnDone }
+  | { kind: "tools"; seq: number; steps: ToolStep[]; done?: TurnDone };
 
 /** Case-insensitive substring match across visible turns (messages, tools, notices). */
 function findInThread(items: Item[], query: string): FindMatch[] {
@@ -538,6 +776,15 @@ function groupEvents(events: ThreadEvent[], results: Results, resolved: Resolved
         items.push(run);
       }
       continue;
+    }
+    // Fold success stats onto the previous row so they share hover with copy/speak.
+    if (e.type === "turn.completed" && e.outcome === "success") {
+      const prev = items[items.length - 1];
+      if (prev) {
+        prev.done = { durationMs: e.durationMs, costUsd: e.costUsd, tokens: e.tokens };
+        run = null;
+        continue;
+      }
     }
     const silent =
       e.type === "tool.result" ||
@@ -722,6 +969,15 @@ function formatDone(durationMs?: number, costUsd?: number, tokens?: number) {
   return s;
 }
 
+/** Cost/duration line — visible on hover of the turn (same group as copy/speak). */
+function TurnDoneLine({ done }: { done: TurnDone }) {
+  return (
+    <div className="mt-1 text-2xs text-muted-foreground/70 tabular-nums opacity-0 transition-opacity group-hover/msg:opacity-100">
+      {formatDone(done.durationMs, done.costUsd, done.tokens)}
+    </div>
+  );
+}
+
 /** Plain text for speech / clipboard from markdown-ish assistant replies. */
 function plainAssistantText(text: string): string {
   return text
@@ -735,7 +991,15 @@ function plainAssistantText(text: string): string {
     .trim();
 }
 
-function AssistantMessage({ text, cwd }: { text: string; cwd?: string }) {
+function AssistantMessage({
+  text,
+  cwd,
+  done,
+}: {
+  text: string;
+  cwd?: string;
+  done?: TurnDone;
+}) {
   const media = useMemo(() => extractMediaFromText(text, cwd), [text, cwd]);
   const [copied, setCopied] = useState(false);
   const [reading, setReading] = useState(false);
@@ -788,23 +1052,37 @@ function AssistantMessage({ text, cwd }: { text: string; cwd?: string }) {
     <div>
       <Markdown text={text} cwd={cwd} />
       <MediaGrid items={media} />
-      <div className="mt-1 flex items-center gap-0.5 opacity-50 hover:opacity-80">
-        <IconButton
-          label={copied ? "Copied" : "Copy"}
-          size="icon-xs"
-          onClick={() => void copy()}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
-        </IconButton>
-        <IconButton
-          label={reading ? "Stop reading" : "Read aloud"}
-          size="icon-xs"
-          onClick={toggleRead}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          {reading ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
-        </IconButton>
+      <div
+        className={cn(
+          "mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 transition-opacity",
+          reading || copied
+            ? "opacity-80"
+            : "opacity-0 group-hover/msg:opacity-80 focus-within:opacity-80",
+        )}
+      >
+        <div className="flex items-center gap-0.5">
+          <IconButton
+            label={copied ? "Copied" : "Copy"}
+            size="icon-xs"
+            onClick={() => void copy()}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+          </IconButton>
+          <IconButton
+            label={reading ? "Stop reading" : "Read aloud"}
+            size="icon-xs"
+            onClick={toggleRead}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            {reading ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+          </IconButton>
+        </div>
+        {done ? (
+          <span className="text-2xs text-muted-foreground/70 tabular-nums">
+            {formatDone(done.durationMs, done.costUsd, done.tokens)}
+          </span>
+        ) : null}
       </div>
     </div>
   );
@@ -817,8 +1095,9 @@ const EventItem = memo(function EventItem(props: {
   threadId: string;
   agent: string;
   cwd: string;
+  done?: TurnDone;
 }) {
-  const { event: e, resolved, running, threadId, agent, cwd } = props;
+  const { event: e, resolved, running, threadId, agent, cwd, done } = props;
   const userSide = useSettings((s) => s.userMessageSide);
   switch (e.type) {
     case "user.message": {
@@ -851,7 +1130,7 @@ const EventItem = memo(function EventItem(props: {
       );
     }
     case "assistant.text":
-      return <AssistantMessage text={e.text} cwd={cwd} />;
+      return <AssistantMessage text={e.text} cwd={cwd} done={done} />;
     case "tool.call": // shown by <ToolGroup>
       return null;
     case "approval.requested": {
@@ -904,22 +1183,32 @@ const EventItem = memo(function EventItem(props: {
         </Collapsible>
       );
     case "turn.completed":
-      if (e.outcome === "success")
-        return (
-          <div className="text-2xs text-muted-foreground/70 tabular-nums">
-            {formatDone(e.durationMs, e.costUsd, e.tokens)}
-          </div>
-        );
-      if (e.outcome === "error")
+      // Success stats are folded onto the previous row (see groupEvents).
+      if (e.outcome === "success") return null;
+      if (e.outcome === "error") {
+        const msg = e.message ?? "Unknown error";
+        const authish =
+          /sign[- ]?in|auth|login|not signed|api key|unauthorized|401|403/i.test(msg);
         return (
           <Alert variant="destructive">
             <CircleAlert />
             <AlertTitle>The turn failed</AlertTitle>
-            <AlertDescription className="whitespace-pre-wrap">
-              {e.message ?? "Unknown error"}
+            <AlertDescription className="space-y-2 whitespace-pre-wrap">
+              <div>{msg}</div>
+              {authish ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="border-destructive/40 bg-background/60"
+                  onClick={() => set({ view: "agents" })}
+                >
+                  Open Agents
+                </Button>
+              ) : null}
             </AlertDescription>
           </Alert>
         );
+      }
       return <div className="text-sm text-muted-foreground">{e.message ?? "Stopped."}</div>;
     default:
       return null;

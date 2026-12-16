@@ -10,10 +10,12 @@ import {
   FolderPlus,
   FolderSync,
   GitBranch,
+  Layers,
   MoreHorizontal,
   FilePlus2,
   MoreVertical,
   ChevronLeft,
+  PanelTopOpen,
   Pencil,
   Plus,
   Search,
@@ -64,6 +66,7 @@ import {
   writeSidebarWidth,
 } from "../lib/sidebar-layout";
 import { desktop } from "../lib/desktop";
+import { popOutThread } from "../lib/pop-out";
 import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
 import { confirmAction } from "./confirm";
@@ -72,6 +75,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import { ProjectRenameInput, RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
 import { BetaBadge } from "./BetaBadge";
+import { addThreadToGroup, ThreadGroupsSection } from "./ThreadGroupsSection";
 import { Wordmark } from "./Wordmark";
 
 /** Wide enough on macOS that the border toggle clears the traffic lights. */
@@ -254,12 +258,25 @@ export function SidebarFrame() {
 
 export function Sidebar() {
   const projects = useRig((s) => s.projects);
+  const threads = useRig((s) => s.threads);
+  const threadGroups = useRig((s) => s.threadGroups);
+  const selectedGroupId = useRig((s) => s.selectedGroupId);
   const view = useRig((s) => s.view);
   const providers = useRig((s) => s.providers);
   const notReady = providers.filter((p) => p.supported && !p.ready).length;
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const activeGroup = selectedGroupId
+    ? threadGroups.find((g) => g.id === selectedGroupId)
+    : null;
+  const groupHasVisibleThreads =
+    !activeGroup ||
+    activeGroup.threadIds.some((id) => {
+      const t = threads[id];
+      return !!t && !t.archivedAt;
+    });
 
   // ⌘K / Ctrl+K focuses search from anywhere.
   useEffect(() => {
@@ -367,8 +384,13 @@ export function Sidebar() {
       </div>
       <div className="rig-scroll min-h-0 min-w-0 flex-1">
         <nav className="min-w-0 px-2 pt-1 pb-4">
+          {!query.trim() && <ThreadGroupsSection />}
           {query.trim() ? (
             <SearchResults query={query.trim()} onPick={() => setQuery("")} />
+          ) : activeGroup && !groupHasVisibleThreads ? (
+            <p className="px-2.5 py-3 text-[13px] text-muted-foreground">
+              No threads in “{activeGroup.name}”. Use a thread’s menu → Add to group.
+            </p>
           ) : (
             sortedProjects.map((p) => <ProjectGroup key={p.id} project={p} />)
           )}
@@ -466,11 +488,20 @@ function RenameProjectSubmenu({
 function ProjectGroup({ project: p }: { project: Project }) {
   const threads = useRig((s) => s.threads);
   const providers = useRig((s) => s.providers);
+  const selectedGroupId = useRig((s) => s.selectedGroupId);
+  const threadGroups = useRig((s) => s.threadGroups);
+  const groupFilter = selectedGroupId
+    ? new Set(threadGroups.find((g) => g.id === selectedGroupId)?.threadIds ?? [])
+    : null;
   const all = Object.values(threads)
     .filter((t) => t.projectId === p.id)
+    .filter((t) => !groupFilter || groupFilter.has(t.id))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const list = all.filter((t) => !t.archivedAt);
   const archived = all.filter((t) => t.archivedAt);
+
+  // Hide empty projects while a group filter is active.
+  if (groupFilter && list.length === 0 && archived.length === 0) return null;
 
   const newThread = async () => {
     const t = await createThread(p.id, providers);
@@ -657,6 +688,7 @@ function ThreadRow({
 }) {
   const selected = useRig((s) => s.view === "thread" && s.selectedThreadId === t.id);
   const providerName = useRig((s) => s.providers.find((p) => p.id === t.provider)?.name);
+  const threadGroups = useRig((s) => s.threadGroups);
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const archived = !!t.archivedAt;
@@ -782,6 +814,46 @@ function ThreadRow({
                   <>
                     <Archive /> Archive
                   </>
+                )}
+              </DropdownMenuItem>
+              {threadGroups.length > 0 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="py-2">
+                    <Layers /> Add to group
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="min-w-40 p-1.5" sideOffset={8}>
+                    {threadGroups.map((g) => {
+                      const inGroup = g.threadIds.includes(t.id);
+                      return (
+                        <DropdownMenuItem
+                          key={g.id}
+                          className="py-2"
+                          disabled={inGroup}
+                          onSelect={() => {
+                            void addThreadToGroup(g.id, t.id).catch((err) =>
+                              showToast((err as Error).message),
+                            );
+                          }}
+                        >
+                          <span className="truncate">{g.name}</span>
+                          {inGroup && (
+                            <span className="ml-auto text-2xs text-muted-foreground">added</span>
+                          )}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
+              <DropdownMenuItem
+                className="py-2"
+                onSelect={() => {
+                  void popOutThread({ threadId: t.id });
+                }}
+              >
+                <PanelTopOpen /> Pop out
+                {!desktop?.popOut && (
+                  <span className="ml-auto text-2xs text-muted-foreground">desktop</span>
                 )}
               </DropdownMenuItem>
               <DropdownMenuSeparator className="my-1.5" />

@@ -160,6 +160,43 @@ export async function gitStatus(cwd: string): Promise<GitStatus> {
   return { isRepo: true, ...parseStatus(out), merging: await isMerging(cwd) };
 }
 
+/** A configured git remote name + fetch/push URL. */
+export type GitRemote = { name: string; url: string };
+
+/**
+ * Lists remotes from `git remote -v`. Prefers the fetch URL when both exist.
+ * Returns [] when cwd is not a repo or remotes cannot be read — never throws for that.
+ */
+export async function listRemotes(cwd: string): Promise<GitRemote[]> {
+  const inside = await git(cwd, ["rev-parse", "--is-inside-work-tree"]);
+  if (inside.code !== 0 || inside.stdout.trim() !== "true") return [];
+  const r = await git(cwd, ["remote", "-v"]);
+  if (r.code !== 0) return [];
+  const byName = new Map<string, { fetch?: string; push?: string }>();
+  for (const line of r.stdout.split("\n")) {
+    const m = /^(\S+)\s+(\S+)\s+\((fetch|push)\)\s*$/.exec(line.trim());
+    if (!m) continue;
+    const name = m[1]!;
+    const url = m[2]!;
+    const side = m[3] as "fetch" | "push";
+    const cur = byName.get(name) ?? {};
+    cur[side] = url;
+    byName.set(name, cur);
+  }
+  return [...byName.entries()]
+    .map(([name, urls]) => ({
+      name,
+      url: urls.fetch ?? urls.push ?? "",
+    }))
+    .filter((remote) => remote.url.length > 0)
+    .sort((a, b) => {
+      // origin first, then stable alphabetical by name
+      if (a.name === "origin") return -1;
+      if (b.name === "origin") return 1;
+      return a.name.localeCompare(b.name);
+    });
+}
+
 /**
  * Makes sure `cwd` is a Git repo. Optionally creates an empty initial commit
  * (needed before `git worktree add` can run). Uses a one-shot identity so we

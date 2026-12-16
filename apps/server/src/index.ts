@@ -4,9 +4,11 @@ import { createAdaptorServer } from "@hono/node-server";
 import type { ProviderId, ServerInfo } from "@rigcode/contracts";
 import { AgentProcess } from "./agents/process.js";
 import { DEFAULT_PORT, dataDir, migrateDefaultDataDir, VERSION } from "./config.js";
+import { loadIssueTrackersIntoEnv } from "./issue-trackers.js";
 import { loadRigEnv } from "./load-env.js";
 
 loadRigEnv();
+loadIssueTrackersIntoEnv();
 import { formatChecks, runChecks } from "./doctor.js";
 import { createHttpApp } from "./http.js";
 import {
@@ -18,7 +20,16 @@ import {
   writeServerFile,
 } from "./lifecycle.js";
 import { Orchestrator } from "./orchestrator.js";
-import { geminiProvider, opencodeProvider } from "./providers/acp.js";
+import {
+  agyProvider,
+  fxProvider,
+  geminiProvider,
+  grokProvider,
+  kiroProvider,
+  museProvider,
+  opencodeProvider,
+  piProvider,
+} from "./providers/acp.js";
 import { providersFingerprint } from "./providers/auth.js";
 import { claudeProvider } from "./providers/claude.js";
 import { codexProvider } from "./providers/codex.js";
@@ -53,7 +64,7 @@ if (fatal.length) {
 const dir = dataDir();
 mkdirSync(dir, { recursive: true });
 await stopPreviousServer(log);
-killOrphanedAgents(log);
+await killOrphanedAgents(log);
 AgentProcess.setLiveListener(writeAgentsFile);
 const store = new Store(join(dir, "rig.db"));
 
@@ -74,6 +85,12 @@ const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
       gemini: geminiProvider,
       opencode: opencodeProvider,
       cursor: cursorProvider,
+      pi: piProvider,
+      kiro: kiroProvider,
+      fx: fxProvider,
+      grok: grokProvider,
+      muse: museProvider,
+      agy: agyProvider,
     };
 const providers = new ProviderRegistry(adapters);
 const pairing = ensurePairingFile();
@@ -144,17 +161,38 @@ if (pairing.enabled)
   log("Mobile clients: same Wi‑Fi — sign in with the same Rig account, or use the pairing code");
 
 // 4. Clean shutdown
+// tsx watch force-kills after ~1s if we linger — exit well under that.
 let shuttingDown = false;
 const shutdown = async (signal: string) => {
   if (shuttingDown) return;
   shuttingDown = true;
   log(`${signal} received, stopping…`);
-  const force = setTimeout(() => process.exit(1), 5000);
+  // Exit 0: SIGTERM from tsx reload / another Rig taking the port is normal, not a crash.
+  const force = setTimeout(() => {
+    AgentProcess.killAll();
+    process.exit(0);
+  }, 750);
+  force.unref?.();
   clearInterval(authPoll);
-  await orchestrator.shutdown();
+  try {
+    await Promise.race([
+      orchestrator.shutdown(),
+      new Promise<void>((r) => {
+        const t = setTimeout(r, 400);
+        t.unref?.();
+      }),
+    ]);
+  } catch {
+    // Best-effort; force timer still fires.
+  }
+  AgentProcess.killAll();
   removeServerFile();
-  server.close();
-  store.close();
+  // Drop open sockets so close() isn't held by WebSocket clients / keep-alives.
+  (server as { closeAllConnections?: () => void }).closeAllConnections?.();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  try {
+    store.close();
+  } catch {}
   clearTimeout(force);
   process.exit(0);
 };

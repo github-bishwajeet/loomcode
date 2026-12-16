@@ -1,4 +1,5 @@
 import type {
+  BrowserPreviewResult,
   GitCommitResult,
   GitDiff,
   GitFile,
@@ -14,6 +15,7 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequestArrow,
+  Globe,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -24,7 +26,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { suggestCommitMessage } from "@/lib/suggest-commit-message";
 import { request } from "../lib/connection";
+import { takeShipNow } from "../lib/shortcuts";
 import { showToast } from "../store";
 import { ActionButton } from "./ActionButton";
 import { confirmAction } from "./confirm";
@@ -40,27 +44,6 @@ const KIND: Record<GitFile["kind"], { letter: string; className: string; label: 
   renamed: { letter: "R", className: "text-sky-400", label: "Renamed" },
   conflicted: { letter: "!", className: "text-red-400", label: "Conflict" },
 };
-
-/** Prefill for the commit box: thread title when useful, else a short file summary. */
-function suggestCommitMessage(
-  title: string | undefined,
-  files: GitFile[],
-  merge?: { base: string; branch: string } | null,
-): string {
-  if (merge?.base) return `Merge ${merge.base} into ${merge.branch}`;
-  const t = title?.trim();
-  if (t && t !== "New thread") return t;
-  if (!files.length) return "";
-  if (files.length === 1) {
-    const f = files[0]!;
-    const name = f.path.split("/").pop() ?? f.path;
-    if (f.kind === "added" || f.kind === "untracked") return `Add ${name}`;
-    if (f.kind === "deleted") return `Delete ${name}`;
-    if (f.kind === "renamed") return `Rename ${name}`;
-    return `Update ${name}`;
-  }
-  return `Update ${files.length} files`;
-}
 
 /** Working-tree changes of a project: per-file diffs, commit, and push or open a pull request. */
 export function ChangesPanel({
@@ -118,6 +101,13 @@ export function ChangesPanel({
   useEffect(() => {
     if (!agentRunning) void refresh();
   }, [agentRunning, refresh]);
+
+  // ⌘⇧↩ opened Changes on a non-repo folder — clear the pending ship flag.
+  useEffect(() => {
+    if (!status || status.isRepo) return;
+    if (!takeShipNow()) return;
+    showToast("Ship needs a git repository");
+  }, [status]);
   useEffect(() => {
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
@@ -267,6 +257,25 @@ export function ChangesPanel({
         )}
         <span className="ml-auto flex items-center gap-1">
           <IconButton
+            label="Preview"
+            onClick={() => {
+              void request<BrowserPreviewResult>({
+                type: "browser.preview",
+                threadId,
+              })
+                .then((r) =>
+                  showToast(
+                    r.opened ? `Opened ${r.url}` : `Preview ready · ${r.url}`,
+                    "info",
+                  ),
+                )
+                .catch((e) => showToast((e as Error).message));
+            }}
+            className="text-muted-foreground"
+          >
+            <Globe />
+          </IconButton>
+          <IconButton
             label="Refresh"
             onClick={() => void refresh()}
             className="text-muted-foreground"
@@ -346,18 +355,6 @@ export function ChangesPanel({
         </div>
       )}
 
-      {status?.isRepo && (
-        <GitHubSection
-          projectId={projectId}
-          threadId={threadId}
-          status={status}
-          version={version}
-          agentRunning={agentRunning}
-          defaultTitle={defaultTitle ?? ""}
-          onChanged={() => void refresh()}
-        />
-      )}
-
       {merging && (
         <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           <p className="flex-1">
@@ -412,6 +409,28 @@ export function ChangesPanel({
         )}
       </ScrollArea>
 
+      {status?.isRepo && (
+        <GitHubSection
+          projectId={projectId}
+          threadId={threadId}
+          status={status}
+          version={version}
+          agentRunning={agentRunning}
+          defaultTitle={defaultTitle ?? ""}
+          ship={{
+            hasPending: files.length > 0,
+            canCommit,
+            commitMessage: message,
+            commitPaths: chosen.length === files.length ? [] : chosen.map((f) => f.path),
+          }}
+          onShipped={() => {
+            editedMessage.current = false;
+            setMessage("");
+          }}
+          onChanged={() => void refresh()}
+        />
+      )}
+
       {status?.isRepo && files.length > 0 && (
         <div className="space-y-2 border-t border-border p-3">
           {conflicts > 0 && !merging && (
@@ -451,7 +470,7 @@ export function ChangesPanel({
                   : `Commit ${chosen.length} files`}
           </Button>
           <p className="text-center text-2xs text-muted-foreground/70">
-            Commits locally. Rig never pushes.
+            Commit only here, or use Ship below to push and open a pull request.
           </p>
         </div>
       )}

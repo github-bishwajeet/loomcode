@@ -4,7 +4,7 @@
  * Tested against codex-cli 0.177.3.
  */
 import { homedir } from "node:os";
-import type { ApprovalOption, EventBody, ModelOption } from "@rigcode/contracts";
+import { codexThreadPolicy, type ApprovalOption, type EventBody, type ModelOption } from "@rigcode/contracts";
 import { findBinary } from "../agents/detect.js";
 import { JsonRpcPeer, METHOD_NOT_FOUND, RpcError } from "../agents/json-rpc.js";
 import { AgentProcess } from "../agents/process.js";
@@ -574,11 +574,7 @@ export function createCodexProvider(opts: CodexOptions = {}): ProviderAdapter {
       if (!(await accountState()))
         throw new Error(`Codex is not signed in. Run \`${SIGN_IN}\` in Terminal, then try again.`);
 
-      // Rig's Ask first maps to Codex's sandboxed "ask when needed"; Auto-approve gives full access.
-      const policy =
-        input.mode === "auto"
-          ? { approvalPolicy: "never", sandbox: "danger-full-access" }
-          : { approvalPolicy: "on-request", sandbox: "workspace-write" };
+      const policy = codexThreadPolicy(input.mode);
       const threadParams = { cwd: input.cwd, model: input.model, ...policy };
 
       let thread: Json;

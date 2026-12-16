@@ -5,14 +5,43 @@ import { toggleSidebar } from "./sidebar-layout";
 
 const mod = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
 
+/** Custom events for thread-scoped actions (listeners live in ThreadView / Composer / GitHubSection). */
+export const FOCUS_COMPOSER_EVENT = "rig:focus-composer";
+/** Prefill the composer textarea (`detail.text`). */
+export const PREFILL_COMPOSER_EVENT = "rig:prefill-composer";
+export function prefillComposer(text: string) {
+  window.dispatchEvent(new CustomEvent(PREFILL_COMPOSER_EVENT, { detail: { text } }));
+  window.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT));
+}
+export const TOGGLE_CHANGES_EVENT = "rig:toggle-changes";
+/** Open Changes if needed, then run Ship (see `SHIP_NOW_EVENT` / `armShipNow`). */
+export const SHIP_EVENT = "rig:ship";
+/** Fired when Changes is already open so GitHubSection can run Ship immediately. */
+export const SHIP_NOW_EVENT = "rig:ship-now";
+
+/** When Changes was closed, arm this so GitHubSection ships once it mounts with repo status. */
+let pendingShip = false;
+export function armShipNow() {
+  pendingShip = true;
+}
+export function takeShipNow() {
+  if (!pendingShip) return false;
+  pendingShip = false;
+  return true;
+}
+
 /** Shown in Settings. ⌘K (search) is handled by the sidebar. */
 export const SHORTCUTS = [
+  { label: "Command palette", keys: [mod, "⇧", "P"] },
   { label: "Search threads", keys: [mod, "K"] },
   { label: "Find in thread", keys: [mod, "F"] },
+  { label: "Focus composer", keys: [mod, "L"] },
   { label: "Show or hide sidebar", keys: [mod, "B"] },
   { label: "New thread in this project", keys: [mod, "N"] },
   { label: "Stop the agent", keys: [mod, "."] },
   { label: "Show or hide the terminal", keys: [mod, "J"] },
+  { label: "Show or hide Changes", keys: [mod, "⇧", "E"] },
+  { label: "Ship (commit / push / PR)", keys: [mod, "⇧", "↩"] },
   { label: "Agents", keys: [mod, "⇧", "A"] },
   { label: "Sync", keys: [mod, "⇧", "S"] },
   { label: "Usage", keys: [mod, "U"] },
@@ -54,6 +83,15 @@ export function installShortcuts() {
     } else if (key === "." && thread?.status === "running") {
       e.preventDefault();
       void request({ type: "turn.interrupt", threadId: thread.id });
+    } else if (key === "l" && !e.shiftKey) {
+      e.preventDefault();
+      window.dispatchEvent(new CustomEvent(FOCUS_COMPOSER_EVENT));
+    } else if (key === "e" && e.shiftKey) {
+      e.preventDefault();
+      window.dispatchEvent(new CustomEvent(TOGGLE_CHANGES_EVENT));
+    } else if (e.key === "Enter" && e.shiftKey) {
+      e.preventDefault();
+      window.dispatchEvent(new CustomEvent(SHIP_EVENT));
     } else if (key === "a" && e.shiftKey) {
       e.preventDefault();
       toggleView("agents");

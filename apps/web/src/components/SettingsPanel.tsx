@@ -28,6 +28,8 @@ import { listSpeechVoices, speakText } from "../lib/speech";
 import { SHORTCUTS } from "../lib/shortcuts";
 import { useRig } from "../store";
 import { AccountSettings } from "./AccountSettings";
+import { IntegrationsSettings } from "./IntegrationsSettings";
+import { MobileSettings } from "./MobileSettings";
 import { ProviderIcon } from "./ProviderIcon";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -133,7 +135,15 @@ function ReadAloudSettings() {
 }
 
 const SETTINGS_TAB_KEY = "rig.settings.tab";
-const SETTINGS_TABS = ["general", "appearance", "account", "shortcuts", "about"] as const;
+const SETTINGS_TABS = [
+  "general",
+  "appearance",
+  "account",
+  "integrations",
+  "mobile",
+  "shortcuts",
+  "about",
+] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 function loadSettingsTab(): SettingsTab {
@@ -174,6 +184,8 @@ export function SettingsPanel() {
             <TabsTrigger value="general">General</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="account">Account</TabsTrigger>
+            <TabsTrigger value="integrations">Integrations</TabsTrigger>
+            <TabsTrigger value="mobile">Mobile</TabsTrigger>
             <TabsTrigger value="shortcuts">Shortcuts</TabsTrigger>
             <TabsTrigger value="about">About</TabsTrigger>
           </TabsList>
@@ -204,7 +216,7 @@ export function SettingsPanel() {
               </Row>
               <Row
                 label="Approvals"
-                hint="Ask first: the agent asks before edits and commands. Auto-approve: it just does them."
+                hint="Default mode for new threads. Agents may map these differently (see mode picker on each thread)."
               >
                 <ToggleGroup
                   type="single"
@@ -212,12 +224,19 @@ export function SettingsPanel() {
                   size="sm"
                   value={s.defaultMode}
                   onValueChange={(v) => v && setSetting("defaultMode", v as ApprovalMode)}
+                  className="flex flex-wrap justify-end"
                 >
-                  <ToggleGroupItem value="ask" className="px-3">
+                  <ToggleGroupItem value="ask" className="px-2 text-xs">
                     Ask first
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="auto" className="px-3">
-                    Auto-approve
+                  <ToggleGroupItem value="auto_edits" className="px-2 text-xs">
+                    Edits only
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="auto" className="px-2 text-xs">
+                    Auto
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="full" className="px-2 text-xs">
+                    Full
                   </ToggleGroupItem>
                 </ToggleGroup>
               </Row>
@@ -294,6 +313,16 @@ export function SettingsPanel() {
           <TabsContent value="account">
             <Section title="Account">
               <AccountSettings />
+            </Section>
+          </TabsContent>
+
+          <TabsContent value="integrations">
+            <IntegrationsSettings />
+          </TabsContent>
+
+          <TabsContent value="mobile">
+            <Section title="Phone on Wi‑Fi">
+              <MobileSettings />
             </Section>
           </TabsContent>
 

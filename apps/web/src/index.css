@@ -45,9 +45,9 @@ body,
   scrollbar-gutter: stable;
 }
 /* Chat markdown, spaced like T3 Code: 14px text at 1.625, 0.65rem between blocks. */
-/* Plain reply text is a step softer than white; emphasis, headings and code stay full white. */
+/* Plain reply text is slightly softer than white; emphasis, headings and code stay full white. */
 .prose-rig {
-  color: color-mix(in oklab, var(--foreground) 76%, transparent);
+  color: color-mix(in oklab, var(--foreground) 84%, transparent);
 }
 .prose-rig :is(strong, b, h1, h2, h3, h4, h5, h6, th) {
   color: var(--foreground);
@@ -562,9 +562,76 @@ body,
   }
 }
 
+/* Idle canvas — no thread selected. Soft cobalt field + floating shards (no app-icon tile). */
+.rig-empty-glow {
+  background:
+    radial-gradient(ellipse 55% 40% at 50% 42%, rgba(0, 113, 227, 0.16), transparent 70%),
+    radial-gradient(ellipse 80% 55% at 50% 100%, rgba(0, 113, 227, 0.06), transparent 55%);
+}
+.rig-empty-stage {
+  animation: rig-empty-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.rig-empty-shard {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  display: block;
+  background: #0071e3;
+  opacity: 0.14;
+  border-radius: 2px;
+  transform-origin: center;
+}
+.rig-empty-shard-a {
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  clip-path: polygon(0 0, 100% 0, 100% 38%, 62% 100%, 0 100%);
+  animation: rig-empty-drift 9s ease-in-out infinite;
+}
+.rig-empty-shard-b {
+  width: 40px;
+  height: 40px;
+  margin: -8px 0 0 48px;
+  opacity: 0.1;
+  clip-path: polygon(0 0, 100% 22%, 78% 100%, 0 100%);
+  animation: rig-empty-drift 11s ease-in-out infinite reverse;
+}
+.rig-empty-shard-c {
+  width: 28px;
+  height: 56px;
+  margin: -40px 0 0 -78px;
+  opacity: 0.09;
+  background: currentColor;
+  clip-path: polygon(20% 0, 100% 0, 80% 100%, 0 100%);
+  animation: rig-empty-drift 13s ease-in-out infinite;
+}
+@keyframes rig-empty-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+@keyframes rig-empty-drift {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate(6px, -10px) rotate(4deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rig-shimmer,
-  .rig-pulse {
+  .rig-pulse,
+  .rig-empty-stage,
+  .rig-empty-shard {
     animation: none;
   }
   .rig-shimmer {

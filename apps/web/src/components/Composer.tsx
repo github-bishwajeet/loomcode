@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
+import { FOCUS_COMPOSER_EVENT, PREFILL_COMPOSER_EVENT } from "../lib/shortcuts";
 import { get, type Queued, selectThread, set, showToast, useRig } from "../store";
 import { PrBadge } from "./GitHubSection";
 import { PlanPanel } from "./PlanPanel";
@@ -86,6 +87,24 @@ function builtins(thread: Thread, clear: () => void): Suggestion[] {
       },
     },
     {
+      id: "/auto-edits",
+      label: "/auto-edits",
+      detail: "Auto-approve file edits; ask for commands when possible",
+      apply: () => {
+        clear();
+        void run({ type: "thread.setMode", threadId: thread.id, mode: "auto_edits" });
+      },
+    },
+    {
+      id: "/full",
+      label: "/full",
+      detail: "Maximum autonomy (full sandbox access for Codex)",
+      apply: () => {
+        clear();
+        void run({ type: "thread.setMode", threadId: thread.id, mode: "full" });
+      },
+    },
+    {
       id: "/ask",
       label: "/ask",
       detail: "Ask before edits and commands",
@@ -134,6 +153,35 @@ export function Composer(props: {
   const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => input.current?.focus(), []);
+
+  useEffect(() => {
+    const onFocus = () => {
+      input.current?.focus();
+      const el = input.current;
+      if (el) {
+        const end = el.value.length;
+        el.setSelectionRange(end, end);
+      }
+    };
+    const onPrefill = (ev: Event) => {
+      const text = (ev as CustomEvent<{ text?: string }>).detail?.text;
+      if (typeof text !== "string" || !text.trim()) return;
+      setText(text);
+      requestAnimationFrame(() => {
+        const el = input.current;
+        if (!el) return;
+        el.focus();
+        const end = text.length;
+        el.setSelectionRange(end, end);
+      });
+    };
+    window.addEventListener(FOCUS_COMPOSER_EVENT, onFocus);
+    window.addEventListener(PREFILL_COMPOSER_EVENT, onPrefill);
+    return () => {
+      window.removeEventListener(FOCUS_COMPOSER_EVENT, onFocus);
+      window.removeEventListener(PREFILL_COMPOSER_EVENT, onPrefill);
+    };
+  }, []);
 
   const clear = () => {
     setText("");
@@ -272,6 +320,11 @@ export function Composer(props: {
     if (open && e.key === "Escape") {
       e.preventDefault();
       setDismissed(tokenKey);
+      return;
+    }
+    // ⌘⇧↩ is Ship (global); don't insert a newline or send.
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") {
+      e.preventDefault();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

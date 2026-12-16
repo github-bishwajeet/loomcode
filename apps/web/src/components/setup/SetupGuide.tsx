@@ -16,6 +16,12 @@ const INSTALL_GUIDES: Record<ProviderId, string> = {
   gemini: "https://github.com/google-gemini/gemini-cli#quick-install",
   opencode: "https://opencode.ai/docs",
   cursor: "https://cursor.com/cli",
+  pi: "https://pi.dev",
+  kiro: "https://kiro.dev/docs/cli/setup/",
+  fx: "https://fx.sh/docs/getting-started/installation",
+  grok: "https://docs.x.ai/build/overview",
+  muse: "https://dev.meta.ai/docs/muse-code",
+  agy: "https://antigravity.google/docs/cli/overview",
 };
 
 const GIT_GUIDE = "https://git-scm.com/downloads/mac";

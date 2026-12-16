@@ -237,7 +237,6 @@ function ToolRow({
 export function ToolGroup({ steps, cwd, live }: { steps: ToolStep[]; cwd: string; live: boolean }) {
   const [open, setOpen] = useState(false);
   const media = useMemo(() => extractMediaFromSteps(steps, cwd), [steps, cwd]);
-  if (steps.length === 1) return <ToolRow step={steps[0] as ToolStep} cwd={cwd} />;
   const current = live ? steps.findLast((s) => !s.result) : undefined;
   const failed = steps.filter((s) => s.result?.isError).length;
   return (

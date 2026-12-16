@@ -1,4 +1,11 @@
-import type { Command, ServerLocation, ServerMessage, ThreadEvent } from "@rigcode/contracts";
+import type {
+  Command,
+  ServerLocation,
+  ServerMessage,
+  ThreadEvent,
+  ThreadGroupsListResult,
+} from "@rigcode/contracts";
+import { applyPopOutSelection, bootPopOutParams } from "./pop-out-params";
 import { get, mergeEvents, selectThread, set, showToast } from "../store";
 import { notify } from "./settings";
 
@@ -202,6 +209,22 @@ export async function loadThread(threadId: string) {
   }
 }
 
+/** Pull persisted thread groups after connect / snapshot. */
+export async function refreshThreadGroups() {
+  try {
+    const result = await request<ThreadGroupsListResult>({ type: "threadGroups.list" });
+    set({ threadGroups: result.groups });
+    const selected = get().selectedGroupId;
+    if (selected && !result.groups.some((g) => g.id === selected)) {
+      set({ selectedGroupId: null });
+    }
+    // Detached windows deep-link via ?threadId= / ?groupId= once groups are known.
+    if (bootPopOutParams()?.popout) applyPopOutSelection();
+  } catch {
+    // Groups are optional chrome; ignore until the next snapshot.
+  }
+}
+
 function onMessage(msg: ServerMessage) {
   switch (msg.type) {
     case "snapshot": {
@@ -219,8 +242,15 @@ function onMessage(msg: ServerMessage) {
       set({ events: kept });
       for (const id of Object.keys(kept)) void loadThread(id);
       if (selectedThreadId && !threads[selectedThreadId]) set({ selectedThreadId: null });
+      void refreshThreadGroups();
+      // Prefer query deep-link over the last locally selected thread in pop-out windows.
+      if (bootPopOutParams()?.popout) applyPopOutSelection();
       return;
     }
+    case "threadGroups.updated":
+      set({ threadGroups: msg.groups });
+      if (bootPopOutParams()?.popout) applyPopOutSelection();
+      return;
     case "project.upserted":
       set((s) => ({ projects: { ...s.projects, [msg.project.id]: msg.project } }));
       return;
@@ -265,6 +295,17 @@ function onMessage(msg: ServerMessage) {
         };
       });
       if (type === "turn.completed" || type === "approval.requested") notifyAbout(msg.event);
+      if (
+        type === "turn.completed" &&
+        msg.event.type === "turn.completed" &&
+        msg.event.outcome === "error" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        document.hasFocus()
+      ) {
+        const line = (msg.event.message ?? "Turn failed").split("\n")[0]?.trim();
+        if (line) showToast(line, "error");
+      }
       const list = get().events[threadId];
       // A gap means we missed something (e.g. during a reconnect): fetch it.
       if (list && contiguousSeq(list) < seq && !loading.has(threadId)) void loadThread(threadId);

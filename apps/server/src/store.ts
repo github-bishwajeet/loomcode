@@ -5,8 +5,11 @@ import type {
   EventBody,
   Project,
   ProviderId,
+  PushDevice,
+  PushPlatform,
   Thread,
   ThreadEvent,
+  ThreadGroup,
   ThreadStatus,
   UsageDay,
   UsageProviderRow,
@@ -28,7 +31,7 @@ const MIGRATIONS: string[] = [
     title TEXT NOT NULL,
     provider TEXT NOT NULL,
     session_id TEXT,
-    mode TEXT NOT NULL DEFAULT 'ask',
+    mode TEXT NOT NULL DEFAULT 'auto',
     status TEXT NOT NULL DEFAULT 'idle',
     last_seq INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
@@ -58,6 +61,33 @@ const MIGRATIONS: string[] = [
    ALTER TABLE threads ADD COLUMN usage_session_id TEXT;
    ALTER TABLE threads ADD COLUMN usage_session_cost REAL NOT NULL DEFAULT 0;
    ALTER TABLE threads ADD COLUMN usage_session_tokens INTEGER NOT NULL DEFAULT 0;`,
+  // v6: named thread groups (Wave 4 workspace OS)
+  `CREATE TABLE thread_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    popped_out INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE thread_group_members (
+    group_id TEXT NOT NULL REFERENCES thread_groups(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (group_id, thread_id)
+  );
+  CREATE INDEX thread_group_members_thread ON thread_group_members(thread_id);`,
+  // v7: mid-thread handoff / subagents (Wave 2) — child threads point at a parent
+  `ALTER TABLE threads ADD COLUMN parent_thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL;
+   CREATE INDEX threads_parent_thread_id ON threads(parent_thread_id);`,
+  // v8: mobile push device registry (Wave 3) — local tokens only; no APNs/FCM
+  `CREATE TABLE push_devices (
+    id TEXT PRIMARY KEY,
+    platform TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX push_devices_platform ON push_devices(platform);`,
 ];
 
 type ThreadRow = {
@@ -70,6 +100,7 @@ type ThreadRow = {
   worktree_branch: string | null;
   worktree_base: string | null;
   archived_at: number | null;
+  parent_thread_id: string | null;
   session_id: string | null;
   mode: string;
   status: string;
@@ -94,6 +125,7 @@ const toThread = (r: ThreadRow): Thread => ({
       ? { path: r.worktree_path, branch: r.worktree_branch, baseBranch: r.worktree_base }
       : null,
   archivedAt: r.archived_at,
+  parentThreadId: r.parent_thread_id ?? null,
   sessionId: r.session_id,
   mode: r.mode as ApprovalMode,
   status: r.status as ThreadStatus,
@@ -102,6 +134,20 @@ const toThread = (r: ThreadRow): Thread => ({
   tokens: r.tokens ?? 0,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
+});
+
+const toPushDevice = (r: {
+  id: string;
+  platform: string;
+  token: string;
+  createdAt: number;
+  updatedAt: number;
+}): PushDevice => ({
+  id: r.id,
+  platform: r.platform as PushPlatform,
+  token: r.token,
+  createdAt: r.createdAt,
+  updatedAt: r.updatedAt,
 });
 
 export const DEFAULT_TITLE = "New thread";
@@ -270,15 +316,27 @@ export class Store {
     projectId: string,
     provider: ProviderId = "claude",
     model: string | null = null,
+    parentThreadId: string | null = null,
   ): Thread {
     const now = Date.now();
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO threads (id, project_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, project_id, title, provider, model, mode, parent_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'auto', ?, ?, ?)",
       )
-      .run(id, projectId, DEFAULT_TITLE, provider, model, now, now);
+      .run(id, projectId, DEFAULT_TITLE, provider, model, parentThreadId, now, now);
     return this.getThread(id) as Thread;
+  }
+
+  /** Child threads created via handoff / subagent spawn (ordered oldest first). */
+  listChildThreads(parentThreadId: string): Thread[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM threads WHERE parent_thread_id = ? ORDER BY created_at ASC, id ASC",
+        )
+        .all(parentThreadId) as ThreadRow[]
+    ).map(toThread);
   }
 
   updateThread(
@@ -327,6 +385,223 @@ export class Store {
 
   deleteThread(id: string) {
     this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+  }
+
+  // ----- thread groups (Wave 4) -----
+
+  listThreadGroups(): ThreadGroup[] {
+    const rows = this.db
+      .prepare(
+        "SELECT id, name, popped_out AS poppedOut FROM thread_groups ORDER BY created_at, id",
+      )
+      .all() as { id: string; name: string; poppedOut: number }[];
+    return rows.map((r) => this.toThreadGroup(r));
+  }
+
+  getThreadGroup(id: string): ThreadGroup | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT id, name, popped_out AS poppedOut FROM thread_groups WHERE id = ?",
+      )
+      .get(id) as { id: string; name: string; poppedOut: number } | undefined;
+    return row ? this.toThreadGroup(row) : undefined;
+  }
+
+  /**
+   * Create a group. Unknown threadIds are omitted; returned `skipped` lists them.
+   * Duplicate ids in the input are collapsed (first occurrence wins).
+   */
+  createThreadGroup(
+    name: string,
+    threadIds: string[] = [],
+  ): { group: ThreadGroup; skippedThreadIds: string[] } {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("Group name is required");
+    const { valid, skipped } = this.filterThreadIds(threadIds);
+    const now = Date.now();
+    const id = randomUUID();
+    this.tx(() => {
+      this.db
+        .prepare(
+          "INSERT INTO thread_groups (id, name, popped_out, created_at, updated_at) VALUES (?, ?, 0, ?, ?)",
+        )
+        .run(id, trimmed, now, now);
+      this.replaceGroupMembers(id, valid);
+    });
+    return { group: this.getThreadGroup(id) as ThreadGroup, skippedThreadIds: skipped };
+  }
+
+  /**
+   * Patch name and/or membership. Omitting `threadIds` leaves membership unchanged.
+   * Unknown threadIds are omitted; returned `skipped` lists them.
+   */
+  updateThreadGroup(
+    id: string,
+    patch: { name?: string; threadIds?: string[]; poppedOut?: boolean },
+  ): { group: ThreadGroup; skippedThreadIds: string[] } {
+    const existing = this.getThreadGroup(id);
+    if (!existing) throw new Error(`Thread group ${id} not found`);
+
+    let skipped: string[] = [];
+    let nextName = existing.name;
+    if (patch.name !== undefined) {
+      nextName = patch.name.trim();
+      if (!nextName) throw new Error("Group name is required");
+    }
+
+    let nextMembers: string[] | undefined;
+    if (patch.threadIds !== undefined) {
+      const filtered = this.filterThreadIds(patch.threadIds);
+      nextMembers = filtered.valid;
+      skipped = filtered.skipped;
+    }
+
+    const nextPopped =
+      patch.poppedOut !== undefined ? (patch.poppedOut ? 1 : 0) : existing.poppedOut ? 1 : 0;
+
+    const now = Date.now();
+    this.tx(() => {
+      this.db
+        .prepare(
+          "UPDATE thread_groups SET name = ?, popped_out = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(nextName, nextPopped, now, id);
+      if (nextMembers !== undefined) this.replaceGroupMembers(id, nextMembers);
+    });
+    return { group: this.getThreadGroup(id) as ThreadGroup, skippedThreadIds: skipped };
+  }
+
+  deleteThreadGroup(id: string): boolean {
+    const result = this.db.prepare("DELETE FROM thread_groups WHERE id = ?").run(id);
+    return result.changes > 0;
+  }
+
+  // ----- push devices (Wave 3 — local registry only) -----
+
+  listPushDevices(): PushDevice[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT id, platform, token, created_at AS createdAt, updated_at AS updatedAt
+           FROM push_devices ORDER BY created_at, id`,
+        )
+        .all() as {
+        id: string;
+        platform: string;
+        token: string;
+        createdAt: number;
+        updatedAt: number;
+      }[]
+    ).map(toPushDevice);
+  }
+
+  getPushDevice(id: string): PushDevice | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT id, platform, token, created_at AS createdAt, updated_at AS updatedAt
+         FROM push_devices WHERE id = ?`,
+      )
+      .get(id) as
+      | {
+          id: string;
+          platform: string;
+          token: string;
+          createdAt: number;
+          updatedAt: number;
+        }
+      | undefined;
+    return row ? toPushDevice(row) : undefined;
+  }
+
+  findPushDeviceByToken(token: string): PushDevice | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT id, platform, token, created_at AS createdAt, updated_at AS updatedAt
+         FROM push_devices WHERE token = ?`,
+      )
+      .get(token) as
+      | {
+          id: string;
+          platform: string;
+          token: string;
+          createdAt: number;
+          updatedAt: number;
+        }
+      | undefined;
+    return row ? toPushDevice(row) : undefined;
+  }
+
+  /**
+   * Upsert by token. Same token → update platform + updatedAt (created: false).
+   * Never contacts Apple/Google.
+   */
+  registerPushDevice(
+    platform: PushPlatform,
+    token: string,
+  ): { device: PushDevice; created: boolean } {
+    const trimmed = token.trim();
+    if (!trimmed) throw new Error("Push token is required");
+    const now = Date.now();
+    const existing = this.findPushDeviceByToken(trimmed);
+    if (existing) {
+      this.db
+        .prepare("UPDATE push_devices SET platform = ?, updated_at = ? WHERE id = ?")
+        .run(platform, now, existing.id);
+      return { device: this.getPushDevice(existing.id) as PushDevice, created: false };
+    }
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO push_devices (id, platform, token, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(id, platform, trimmed, now, now);
+    return { device: this.getPushDevice(id) as PushDevice, created: true };
+  }
+
+  deletePushDevice(id: string): boolean {
+    const result = this.db.prepare("DELETE FROM push_devices WHERE id = ?").run(id);
+    return result.changes > 0;
+  }
+
+  private toThreadGroup(row: {
+    id: string;
+    name: string;
+    poppedOut: number;
+  }): ThreadGroup {
+    const members = this.db
+      .prepare(
+        "SELECT thread_id AS threadId FROM thread_group_members WHERE group_id = ? ORDER BY position, thread_id",
+      )
+      .all(row.id) as { threadId: string }[];
+    return {
+      id: row.id,
+      name: row.name,
+      threadIds: members.map((m) => m.threadId),
+      poppedOut: row.poppedOut !== 0,
+    };
+  }
+
+  /** Keep first occurrence of each id; drop ids that are not in `threads`. */
+  private filterThreadIds(threadIds: string[]): { valid: string[]; skipped: string[] } {
+    const seen = new Set<string>();
+    const valid: string[] = [];
+    const skipped: string[] = [];
+    const exists = this.db.prepare("SELECT 1 AS ok FROM threads WHERE id = ? LIMIT 1");
+    for (const id of threadIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if ((exists.get(id) as { ok: number } | undefined)?.ok) valid.push(id);
+      else skipped.push(id);
+    }
+    return { valid, skipped };
+  }
+
+  private replaceGroupMembers(groupId: string, threadIds: string[]) {
+    this.db.prepare("DELETE FROM thread_group_members WHERE group_id = ?").run(groupId);
+    const insert = this.db.prepare(
+      "INSERT INTO thread_group_members (group_id, thread_id, position) VALUES (?, ?, ?)",
+    );
+    threadIds.forEach((threadId, position) => insert.run(groupId, threadId, position));
   }
 
   // ----- events -----

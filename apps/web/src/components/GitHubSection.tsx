@@ -1,10 +1,4 @@
-import type {
-  CreatePrResult,
-  GitHubStatus,
-  GitPushResult,
-  GitStatus,
-  PullRequest,
-} from "@rigcode/contracts";
+import type { GitHubStatus, GitPushResult, GitStatus, PullRequest } from "@rigcode/contracts";
 import {
   ArrowUpFromLine,
   CircleCheck,
@@ -15,25 +9,17 @@ import {
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
+  Rocket,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
+import { runShip } from "@/lib/git-ship";
 import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
+import { SHIP_NOW_EVENT, takeShipNow } from "../lib/shortcuts";
 import { showToast } from "../store";
 import { ActionButton } from "./ActionButton";
+import { ShipDialog } from "./ShipDialog";
 
 const open = (url: string) => window.open(url, "_blank", "noopener");
 
@@ -72,6 +58,28 @@ export function PrIcon({ pr, className }: { pr: PullRequest; className?: string 
   return <GitPullRequest className={cn("text-emerald-400", className)} />;
 }
 
+export type GitHubShipState = {
+  hasPending: boolean;
+  canCommit: boolean;
+  commitMessage: string;
+  /** Empty = commit every changed file. */
+  commitPaths: string[];
+};
+
+function shipToasts(
+  r: Awaited<ReturnType<typeof runShip>>,
+  opts: { existingPr?: PullRequest | null },
+) {
+  const parts: string[] = [];
+  if (r.committed) parts.push(`Committed ${r.committed.sha}`);
+  if (r.pr) {
+    if (r.pr.created) parts.push("Pull request opened");
+    else parts.push("Finish the pull request on GitHub");
+  } else if (r.pushed) parts.push(`Pushed ${r.pushed.branch}`);
+  else if (opts.existingPr) parts.push(`Updated #${opts.existingPr.number}`);
+  if (parts.length) showToast(parts.join(" · "), "info");
+}
+
 /**
  * Push the branch and open or follow its pull request. Pushing uses your own Git sign-in; creating
  * the PR uses the GitHub CLI when it's set up, else opens GitHub's "new pull request" page.
@@ -84,30 +92,121 @@ export function GitHubSection(props: {
   version: number;
   agentRunning: boolean;
   defaultTitle: string;
+  ship?: GitHubShipState;
   onChanged: () => void;
+  /** Called after a successful ship when local commit fields should reset. */
+  onShipped?: () => void;
 }) {
-  const { projectId, threadId, status, version, agentRunning } = props;
+  const { projectId, threadId, status, version, agentRunning, ship } = props;
   const [gh, setGh] = useState<GitHubStatus | null>(null);
-  const [busy, setBusy] = useState<null | "push" | "pr">(null);
-  const [dialog, setDialog] = useState(false);
+  const [ghReady, setGhReady] = useState(false);
+  const [busy, setBusy] = useState<null | "push" | "ship">(null);
+  const [shipDialog, setShipDialog] = useState(false);
+  const onShipClickRef = useRef<() => void>(() => {});
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: version re-runs this on refresh
   useEffect(() => {
     let stale = false;
+    setGhReady(false);
     void request<GitHubStatus>({ type: "git.github", projectId, threadId })
-      .then((r) => !stale && setGh(r))
-      .catch(() => !stale && setGh(null));
+      .then((r) => {
+        if (stale) return;
+        setGh(r);
+        setGhReady(true);
+      })
+      .catch(() => {
+        if (stale) return;
+        setGh(null);
+        setGhReady(true);
+      });
     return () => {
       stale = true;
     };
   }, [projectId, threadId, version]);
 
-  if (!gh?.repo || !status.hasCommits) return null;
-  const branch = gh.branch;
-  const base = status.worktree?.base ?? gh.defaultBranch ?? "main";
+  const visible = !!gh?.repo && status.isRepo;
+  const branch = gh?.branch;
+  const base = status.worktree?.base ?? gh?.defaultBranch ?? "main";
   const unpushed = !status.upstream || status.ahead > 0;
-  const pr = gh.pr && gh.pr.state !== "closed" ? gh.pr : null;
+  const pr = gh?.pr && gh.pr.state !== "closed" ? gh.pr : null;
   const canPr = !!branch && branch !== base && !pr;
+  const hasPending = !!ship?.hasPending;
+  const willCommit = hasPending && !!ship?.canCommit;
+  const needsPush = willCommit || unpushed;
+  const canShip =
+    visible &&
+    !!branch &&
+    !status.detached &&
+    !agentRunning &&
+    !busy &&
+    (willCommit || needsPush || canPr);
+
+  const shipWhy = (() => {
+    if (!visible) return "Ship needs a GitHub remote on this project";
+    if (agentRunning) return "Available when the agent finishes";
+    if (!branch) return "Check out a branch first";
+    if (status.detached) return "Check out a branch (HEAD is detached)";
+    if (hasPending && !ship!.canCommit)
+      return "Resolve conflicts or add a commit message to ship";
+    if (!willCommit && !needsPush && !canPr) return "Nothing to ship";
+    if (canPr)
+      return gh!.gh === "ready"
+        ? "Commit (if needed), push, and open a pull request"
+        : "Commit (if needed), push, and open GitHub to finish the pull request";
+    if (pr) return `Commit (if needed) and push updates to pull request #${pr.number}`;
+    return "Commit (if needed) and push to GitHub";
+  })();
+
+  const executeShip = async (opts: {
+    commit: { message: string; paths: string[] } | null;
+    pr: { title: string; body: string; base: string; draft: boolean } | null;
+  }) => {
+    setBusy("ship");
+    try {
+      const r = await runShip(projectId, threadId, {
+        commit: opts.commit ?? undefined,
+        pr: opts.pr ?? undefined,
+        push: !opts.pr && (willCommit || unpushed),
+      });
+      if (r.pr?.url) open(r.pr.url);
+      else if (pr?.url && (r.pushed || r.committed)) open(pr.url);
+      shipToasts(r, { existingPr: pr });
+      setShipDialog(false);
+      props.onShipped?.();
+    } catch (e) {
+      showToast((e as Error).message);
+    }
+    setBusy(null);
+    props.onChanged();
+  };
+
+  const onShipClick = () => {
+    if (!canShip) {
+      showToast(shipWhy);
+      return;
+    }
+    const needsDialog = (hasPending && ship!.canCommit) || canPr;
+    if (needsDialog) {
+      setShipDialog(true);
+      return;
+    }
+    void executeShip({ commit: null, pr: null });
+  };
+  onShipClickRef.current = onShipClick;
+
+  // ⌘⇧↩ / command palette: run when Changes was already open.
+  useEffect(() => {
+    const onShip = () => onShipClickRef.current();
+    window.addEventListener(SHIP_NOW_EVENT, onShip);
+    return () => window.removeEventListener(SHIP_NOW_EVENT, onShip);
+  }, []);
+
+  // ⌘⇧↩ when Changes was closed: ship (or explain) once GitHub status is ready.
+  useEffect(() => {
+    if (!ghReady) return;
+    if (!takeShipNow()) return;
+    onShipClickRef.current();
+  }, [ghReady, gh]);
 
   const pushNow = async () => {
     setBusy("push");
@@ -120,6 +219,10 @@ export function GitHubSection(props: {
     setBusy(null);
     props.onChanged();
   };
+
+  if (!visible || !gh?.repo) return null;
+
+  const shipPrimary = canShip && (willCommit || canPr || (needsPush && !hasPending));
 
   return (
     <div className="space-y-2 border-b px-3 py-2.5 text-xs">
@@ -156,6 +259,15 @@ export function GitHubSection(props: {
 
       <div className="flex flex-wrap gap-2">
         <ActionButton
+          icon={<Rocket size={13} />}
+          label={canPr ? "Ship pull request" : pr ? "Ship to PR" : "Ship"}
+          busy={busy === "ship"}
+          disabled={!canShip}
+          why={shipWhy}
+          onClick={() => onShipClick()}
+          primary={shipPrimary}
+        />
+        <ActionButton
           icon={<ArrowUpFromLine size={13} />}
           label={
             !status.upstream
@@ -176,123 +288,32 @@ export function GitHubSection(props: {
                   : `Push ${branch} to origin`
           }
           onClick={() => void pushNow()}
-          primary={unpushed && !canPr}
+          primary={unpushed && !shipPrimary}
         />
-        {canPr && (
-          <ActionButton
-            icon={<GitPullRequest size={13} />}
-            label="Create pull request"
-            busy={busy === "pr"}
-            disabled={!!busy || agentRunning}
-            why={
-              gh.gh === "ready"
-                ? `Pushes ${branch} and opens a pull request into ${base}`
-                : `Pushes ${branch} and opens GitHub to finish the pull request${gh.gh === "missing" ? " (install the GitHub CLI to do it here)" : " (sign in with gh auth login to do it here)"}`
-            }
-            onClick={() => setDialog(true)}
-            primary
-          />
-        )}
       </div>
 
-      {dialog && (
-        <CreatePrDialog
-          base={base}
-          defaultTitle={props.defaultTitle}
-          viaBrowser={gh.gh !== "ready"}
-          onClose={() => setDialog(false)}
-          onSubmit={async (opts) => {
-            setBusy("pr");
-            try {
-              const r = await request<CreatePrResult>({
-                type: "git.createPr",
-                projectId,
-                threadId,
-                ...opts,
-              });
-              open(r.url);
-              showToast(
-                r.created ? "Pull request opened." : "Finish the pull request on GitHub.",
-                "info",
-              );
-              setDialog(false);
-            } catch (e) {
-              showToast((e as Error).message);
-            }
-            setBusy(null);
-            props.onChanged();
-          }}
-          busy={busy === "pr"}
+      {shipDialog && (
+        <ShipDialog
+          busy={busy === "ship"}
+          pending={
+            hasPending && ship!.canCommit
+              ? { message: ship!.commitMessage, paths: ship!.commitPaths }
+              : null
+          }
+          pr={
+            canPr
+              ? {
+                  defaultTitle: props.defaultTitle,
+                  base,
+                  viaBrowser: gh.gh !== "ready",
+                }
+              : null
+          }
+          onClose={() => setShipDialog(false)}
+          onSubmit={(opts) => void executeShip(opts)}
         />
       )}
     </div>
-  );
-}
-
-function CreatePrDialog(props: {
-  base: string;
-  defaultTitle: string;
-  viaBrowser: boolean;
-  busy: boolean;
-  onClose: () => void;
-  onSubmit: (opts: { title: string; body: string; base: string; draft: boolean }) => void;
-}) {
-  const [title, setTitle] = useState(props.defaultTitle);
-  const [body, setBody] = useState("");
-  const [base, setBase] = useState(props.base);
-  const [draft, setDraft] = useState(false);
-  return (
-    <Dialog open onOpenChange={(o) => !o && props.onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Create pull request</DialogTitle>
-          <DialogDescription>
-            {props.viaBrowser
-              ? "Rig pushes the branch, then opens GitHub with this filled in."
-              : "Rig pushes the branch and opens the pull request with the GitHub CLI."}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" />
-          <Textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder="What changed and why (optional)"
-            className="min-h-28 text-sm"
-          />
-          <div className="flex items-center gap-4 text-sm">
-            <label htmlFor="pr-base" className="flex items-center gap-2">
-              <span className="text-muted-foreground">Into</span>
-              <Input
-                id="pr-base"
-                value={base}
-                onChange={(e) => setBase(e.target.value)}
-                className="h-8 w-40 font-mono text-xs"
-              />
-            </label>
-            <label htmlFor="pr-draft" className="flex items-center gap-2">
-              <Checkbox
-                id="pr-draft"
-                checked={draft}
-                onCheckedChange={(v) => setDraft(v === true)}
-              />
-              Draft
-            </label>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={props.onClose}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!title.trim() || !base.trim() || props.busy}
-            onClick={() => props.onSubmit({ title: title.trim(), body, base: base.trim(), draft })}
-          >
-            {props.busy && <Spinner />} {props.viaBrowser ? "Push and open GitHub" : "Create"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

@@ -262,8 +262,12 @@ describe("worktree per thread", () => {
       },
     );
     const p = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
-    const newThread = async () =>
-      (await orch.handle({ type: "thread.create", projectId: p.id })) as { id: string };
+    const newThread = async () => {
+      const t = (await orch.handle({ type: "thread.create", projectId: p.id })) as { id: string };
+      // createThread defaults to auto; approval waits need ask.
+      await orch.handle({ type: "thread.setMode", threadId: t.id, mode: "ask" });
+      return t;
+    };
     const enable = async (id: string) =>
       (await orch.handle({ type: "thread.setWorktree", threadId: id, enabled: true })) as {
         worktree: { path: string; branch: string; baseBranch: string | null };

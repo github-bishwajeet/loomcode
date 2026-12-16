@@ -12,7 +12,18 @@ const INSTALLABLE = [
   /^npm install -g @openai\/codex(@latest)?$/,
   /^npm install -g @google\/gemini-cli(@latest)?$/,
   /^npm install -g opencode-ai(@latest)?$/,
+  /^npm install -g @earendil-works\/pi-coding-agent(@latest)?( pi-acp(@latest)?)?$/,
+  /^npm install -g pi-acp(@latest)?$/,
   /^curl https:\/\/cursor\.com\/install -fsS \| bash$/,
+  /^curl -fsSL https:\/\/cli\.kiro\.dev\/install \| bash$/,
+  /^curl -fsSL https:\/\/fx\.sh\/setup\.sh \| bash$/,
+  /^fx upgrade$/,
+  /^curl -fsSL https:\/\/x\.ai\/cli\/install\.sh \| bash$/,
+  /^grok update$/,
+  /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh$/,
+  /^npm install -g @brokkai\/muse-acp(@latest)?$/,
+  /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh && npm install -g @brokkai\/muse-acp(@latest)?$/,
+  /^curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash$/,
   /^cursor-agent update$/,
 ];
 
@@ -22,6 +33,10 @@ const SIGN_IN = [
   /^'\/[^']+\/claude' auth login$/,
   /^codex login$/,
   /^opencode auth login$/,
+  /^kiro-cli login$/,
+  /^fx login$/,
+  /^grok login$/,
+  // Pi / Muse / Antigravity sign-in is interactive — Terminal only, like Gemini.
 ];
 
 /** Same allowlist as apps/desktop `SETUP_COMMANDS` — only these may open in Terminal. */
@@ -34,11 +49,26 @@ const TERMINAL_SETUP = [
   /^codex login$/,
   /^codex logout$/,
   /^gemini$/,
+  /^pi$/,
+  /^muse$/,
+  /^agy$/,
   /^opencode auth login$/,
   /^opencode auth logout$/,
+  /^kiro-cli (login|logout)$/,
+  /^fx (login|logout|upgrade)$/,
+  /^grok (login|logout|update)$/,
   /^cursor-agent (login|logout|update)$/,
   /^npm install -g (@openai\/codex|@google\/gemini-cli|opencode-ai)(@latest)?$/,
+  /^npm install -g @earendil-works\/pi-coding-agent(@latest)?( pi-acp(@latest)?)?$/,
+  /^npm install -g pi-acp(@latest)?$/,
+  /^npm install -g @brokkai\/muse-acp(@latest)?$/,
   /^curl https:\/\/cursor\.com\/install -fsS \| bash$/,
+  /^curl -fsSL https:\/\/cli\.kiro\.dev\/install \| bash$/,
+  /^curl -fsSL https:\/\/fx\.sh\/setup\.sh \| bash$/,
+  /^curl -fsSL https:\/\/x\.ai\/cli\/install\.sh \| bash$/,
+  /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh$/,
+  /^curl -fsSL https:\/\/dev\.meta\.ai\/install\.sh \| sh && npm install -g @brokkai\/muse-acp(@latest)?$/,
+  /^curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash$/,
 ];
 
 export function isTerminalSetupCommand(command: string | null | undefined): command is string {

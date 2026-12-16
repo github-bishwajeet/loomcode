@@ -8,6 +8,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeNeedsDangerousBypass, claudePermissionMode } from "@rigcode/contracts";
 import { findBinary, runQuick } from "../agents/detect.js";
 import { saveImageBlocks } from "../files.js";
 import { jwtExpiredAt } from "./auth.js";
@@ -651,7 +652,10 @@ export const claudeProvider: ProviderAdapter = {
         includePartialMessages: true,
         // Turns on Claude Code's task tools, which Rig shows as the plan above the composer.
         env: { ...process.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
-        permissionMode: "default",
+        permissionMode: claudePermissionMode(input.mode),
+        ...(claudeNeedsDangerousBypass(input.mode)
+          ? { allowDangerouslySkipPermissions: true as const }
+          : {}),
         systemPrompt: { type: "preset", preset: "claude_code" },
         stderr: (d) => {
           stderr.push(d);

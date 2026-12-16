@@ -4,7 +4,19 @@ import { AddProject } from "./AddProject";
 import { BetaBadge } from "./BetaBadge";
 import { ProviderIcon } from "./ProviderIcon";
 
-const AGENTS: ProviderId[] = ["claude", "codex", "gemini", "opencode", "cursor"];
+const AGENTS: ProviderId[] = [
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "cursor",
+  "pi",
+  "kiro",
+  "fx",
+  "grok",
+  "muse",
+  "agy",
+];
 
 export function Onboarding() {
   return (

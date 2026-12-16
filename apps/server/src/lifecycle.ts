@@ -89,7 +89,7 @@ export function writeAgentsFile(procs: AgentRecord[]) {
 }
 
 /** Kills agent process groups recorded by a previous server that didn't shut down cleanly. */
-export function killOrphanedAgents(log: (s: string) => void) {
+export async function killOrphanedAgents(log: (s: string) => void) {
   let procs: AgentRecord[] = [];
   try {
     procs = JSON.parse(readFileSync(agentsFilePath(), "utf8"));
@@ -107,13 +107,18 @@ export function killOrphanedAgents(log: (s: string) => void) {
     }
     if (!current.includes(command)) continue;
     log(`Stopping agent process left over from a previous run (pid ${pid})`);
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
+    const kill = (sig: NodeJS.Signals) => {
       try {
-        process.kill(pid, "SIGKILL");
-      } catch {}
-    }
+        process.kill(-pid, sig);
+      } catch {
+        try {
+          process.kill(pid, sig);
+        } catch {}
+      }
+    };
+    kill("SIGTERM");
+    for (let i = 0; i < 16 && isAlive(pid); i++) await sleep(50);
+    if (isAlive(pid)) kill("SIGKILL");
   }
   writeAgentsFile([]);
 }

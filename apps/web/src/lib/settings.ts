@@ -28,7 +28,7 @@ export type Settings = {
 const KEY = "rig.settings";
 const DEFAULTS: Settings = {
   defaultProvider: null,
-  defaultMode: "ask",
+  defaultMode: "auto",
   theme: "dark",
   userMessageSide: "right",
   readAloudVoice: null,

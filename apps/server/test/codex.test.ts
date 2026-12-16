@@ -50,7 +50,8 @@ async function thread(o: Ctx, mode: "ask" | "auto" = "ask") {
   })) as {
     id: string;
   };
-  if (mode === "auto") await o.orch.handle({ type: "thread.setMode", threadId: t.id, mode });
+  // createThread defaults to auto; set the requested mode explicitly.
+  await o.orch.handle({ type: "thread.setMode", threadId: t.id, mode });
   return t.id;
 }
 

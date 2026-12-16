@@ -1,9 +1,10 @@
 /**
  * Cursor adapter: one `cursor-agent -p --output-format stream-json` process per turn.
- * Cursor's headless mode can't ask before each action, so Rig offers two modes:
- * Read-only (`--mode ask`) and Auto-approve (`--force`). Tested against 2026.01.28.
+ * Cursor's headless mode can't ask before each action. Ask first and Auto-approve edits run
+ * read-only (`--mode ask`); Auto-approve and Full access use `--force`. Tested against 2026.01.28.
  */
 import type { EventBody, ModelOption } from "@rigcode/contracts";
+import { cursorCliAutoEditsNotice, cursorCliUsesForce } from "@rigcode/contracts";
 import { findBinary, runQuick } from "../agents/detect.js";
 import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
@@ -319,7 +320,7 @@ export function createCursorProvider(opts: CursorOptions = {}): ProviderAdapter 
       "stream-json",
       "--workspace",
       input.cwd,
-      ...(input.mode === "auto" ? ["--force"] : ["--mode", "ask"]),
+      ...(cursorCliUsesForce(input.mode) ? ["--force"] : ["--mode", "ask"]),
       ...(resume ? ["--resume", resume] : []),
       ...(input.model ? ["--model", input.model] : []),
       "--",
@@ -405,6 +406,8 @@ export function createCursorProvider(opts: CursorOptions = {}): ProviderAdapter 
     },
 
     async *runTurn(input: TurnInput): AsyncGenerator<ProviderOutput> {
+      const autoEditsNote = cursorCliAutoEditsNotice(input.mode);
+      if (autoEditsNote) yield ev({ type: "notice", level: "info", text: autoEditsNote });
       const first = yield* attempt(input, input.sessionId);
       if (!first.failed) return;
       // The saved chat may be gone (deleted, other machine): retry once in a new chat.
