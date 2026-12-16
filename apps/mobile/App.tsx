@@ -24,6 +24,7 @@ import {
   connect,
   disconnect,
   getState,
+  setJwtProvider,
   subscribe,
   type RigState,
 } from "./src/connection";
@@ -177,16 +178,33 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
     connect(next);
   }, []);
 
+  // Latest Clerk API for async code. `useClerkApi` returns new functions every render, so it must
+  // never be an effect dependency: that re-ran startup on each render and reconnected in a loop.
+  const clerkRef = useRef(clerk);
+  clerkRef.current = clerk;
   useEffect(() => {
+    setJwtProvider(async () => {
+      const c = clerkRef.current;
+      return c?.isSignedIn ? c.getToken({ skipCache: true }) : null;
+    });
+    return () => setJwtProvider(null);
+  }, []);
+
+  // Startup, once: reconnect to the saved Mac.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
     void (async () => {
       const saved = await loadSavedPair();
       if (saved) {
         setHost(saved.host);
         setPort(String(saved.port));
         setToken(saved.token ?? "");
-        if (clerk?.isSignedIn) {
+        const c = clerkRef.current;
+        if (c?.isSignedIn) {
           try {
-            const jwt = await clerk.getToken({ skipCache: true });
+            const jwt = await c.getToken({ skipCache: true });
             if (jwt) {
               applySession({ ...saved, clerkJwt: jwt, token: saved.token || "" });
               setBooting(false);
@@ -200,7 +218,10 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
       }
       setBooting(false);
     })();
+  }, [applySession]);
 
+  // Pairing links (rigcode://pair?…): the one that opened the app, then any while it runs.
+  useEffect(() => {
     const handle = ({ url }: { url: string }) => {
       const pair = parsePairUrl(url);
       if (!pair) return;
@@ -211,7 +232,6 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
       setTab("threads");
     };
     const sub = Linking.addEventListener("url", handle);
-    // The link that opened the app is handled once, not again each time this effect re-runs.
     if (!initialUrlHandled.current) {
       initialUrlHandled.current = true;
       void Linking.getInitialURL().then((url) => {
@@ -219,7 +239,7 @@ function MainApp({ clerk }: { clerk: ClerkApi | null }) {
       });
     }
     return () => sub.remove();
-  }, [applySession, clerk?.isSignedIn, clerk?.getToken]);
+  }, [applySession]);
 
   /** A scanned QR: connect if it's a Rig pairing code. */
   const onScanned = (text: string) => {

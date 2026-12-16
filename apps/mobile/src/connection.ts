@@ -28,6 +28,12 @@ let retryMs = 500;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSession: PairSession | null = null;
 let intentionalClose = false;
+let jwtProvider: (() => Promise<string | null>) | null = null;
+
+/** Where reconnects get a fresh Clerk JWT (set by the app when Account is available). */
+export function setJwtProvider(fn: (() => Promise<string | null>) | null) {
+  jwtProvider = fn;
+}
 
 const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 const listeners = new Set<Listener>();
@@ -60,8 +66,9 @@ function setState(patch: Partial<RigState>) {
 
 export function wsUrl(session: PairSession) {
   const q = new URLSearchParams();
-  if (session.clerkJwt) q.set("clerkJwt", session.clerkJwt);
-  else q.set("token", session.token);
+  // The pairing token never expires; a Clerk JWT lasts about a minute, so it's only the fallback.
+  if (session.token) q.set("token", session.token);
+  else if (session.clerkJwt) q.set("clerkJwt", session.clerkJwt);
   return `ws://${session.host}:${session.port}/ws?${q}`;
 }
 
@@ -79,12 +86,35 @@ function scheduleReconnect() {
   retryMs = Math.min(retryMs * 2, 8_000);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    if (!lastSession || intentionalClose) return;
-    connect(lastSession, { fromRetry: true });
+    void (async () => {
+      if (!lastSession || intentionalClose) return;
+      let next = lastSession;
+      // Account-only sessions: the JWT from last time has likely expired, so get a fresh one.
+      if (!next.token && next.clerkJwt && jwtProvider) {
+        const jwt = await jwtProvider().catch(() => null);
+        if (jwt) next = { ...next, clerkJwt: jwt };
+      }
+      if (!lastSession || intentionalClose) return;
+      connect(next, { fromRetry: true });
+    })();
   }, wait);
 }
 
+const sameMac = (a: PairSession | null, b: PairSession) =>
+  !!a && a.host === b.host && a.port === b.port && (a.token || "") === (b.token || "");
+
 export function connect(session: PairSession, opts?: { fromRetry?: boolean }) {
+  // Already connected (or connecting) to this Mac: keep the socket. Reopening it resets every
+  // screen, since the new snapshot replaces the state they render.
+  if (
+    !opts?.fromRetry &&
+    ws &&
+    (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) &&
+    sameMac(lastSession, session)
+  ) {
+    lastSession = session;
+    return;
+  }
   intentionalClose = false;
   lastSession = session;
   clearReconnect();
@@ -180,7 +210,9 @@ function onMessage(msg: ServerMessage) {
       threads,
       providers: Array.isArray(msg.providers) ? msg.providers : [],
       server: msg.server,
-      events: {},
+      // Keep loaded messages through a reconnect (screens then fetch only what's new) instead of
+      // blanking them; only threads that are gone are dropped.
+      events: Object.fromEntries(Object.entries(state.events).filter(([id]) => threads[id])),
       streaming: {},
       status: "connected",
       error: undefined,
