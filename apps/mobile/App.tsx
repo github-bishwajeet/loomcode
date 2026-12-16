@@ -4,16 +4,12 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import * as WebBrowser from "expo-web-browser";
 import { StatusBar } from "expo-status-bar";
-import { Component, useCallback, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   SafeAreaView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -23,15 +19,18 @@ import {
   connect,
   disconnect,
   getState,
-  loadThread,
-  request,
   subscribe,
   type RigState,
 } from "./src/connection";
 import { findDesktopForAccount } from "./src/discover";
+import { AgentsScreen } from "./src/screens/AgentsScreen";
+import { ChatScreen } from "./src/screens/ChatScreen";
+import { SettingsScreen } from "./src/screens/SettingsScreen";
+import { ThreadsHome } from "./src/screens/ThreadsHome";
 import { tokenCache } from "./src/tokenCache";
-import type { PairSession, Thread, ThreadEvent } from "./src/types";
+import type { PairSession } from "./src/types";
 import { checkMobileUpdate, openMobileUpdate } from "./src/updates";
+import { styles } from "./src/theme";
 
 WebBrowser.maybeCompleteAuthSession();
 void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -234,6 +233,7 @@ function SignedInApp() {
   const state = useRigState();
   const [session, setSession] = useState<PairSession | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"threads" | "agents" | "settings">("threads");
   const [phase, setPhase] = useState<"discover" | "ready" | "manual">("discover");
   const [progress, setProgress] = useState("Looking for your Mac…");
   const [err, setErr] = useState<string | null>(null);
@@ -292,13 +292,15 @@ function SignedInApp() {
     })();
   }, [discover, getToken, applySession]);
 
-  const threads = useMemo(() => {
-    return Object.values(state.threads)
-      .filter((t) => !t.archivedAt)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [state.threads]);
+  const signOutAll = () => {
+    disconnect();
+    void savePair(null);
+    setSession(null);
+    setThreadId(null);
+    void signOut();
+  };
 
-  if (phase === "discover" || state.status === "connecting") {
+  if (phase === "discover" || (state.status === "connecting" && !session)) {
     return (
       <SafeAreaView style={[styles.root, styles.center]}>
         <ActivityIndicator color="#7dd3fc" />
@@ -308,7 +310,20 @@ function SignedInApp() {
     );
   }
 
-  if (phase === "manual" || !session || state.status === "idle" || state.status === "error") {
+  // Reconnecting with a known session — stay in-app, don't bounce to manual form.
+  if (session && (state.status === "connecting" || state.status === "error")) {
+    return (
+      <SafeAreaView style={[styles.root, styles.center]}>
+        <ActivityIndicator color="#7dd3fc" />
+        <Text style={styles.sub}>{state.error ?? `Connecting to ${session.host}…`}</Text>
+        <Pressable onPress={signOutAll} style={{ marginTop: 16 }}>
+          <Text style={styles.link}>Sign out</Text>
+        </Pressable>
+      </SafeAreaView>
+    );
+  }
+
+  if (phase === "manual" || !session || state.status === "idle") {
     return (
       <ManualConnect
         email={user?.primaryEmailAddress?.emailAddress}
@@ -322,68 +337,49 @@ function SignedInApp() {
           }
           applySession({ host, port, token: "", clerkJwt: jwt });
         }}
-        onSignOut={() => {
-          disconnect();
-          void savePair(null);
-          void signOut();
-        }}
+        onSignOut={signOutAll}
       />
     );
   }
 
   if (threadId) {
     return (
-      <ChatScreen
-        threadId={threadId}
+      <ChatScreen threadId={threadId} state={state} onBack={() => setThreadId(null)} />
+    );
+  }
+
+  if (tab === "agents") {
+    return (
+      <AgentsScreen
         state={state}
-        onBack={() => setThreadId(null)}
-        onDisconnect={() => {
-          disconnect();
-          void savePair(null);
-          setSession(null);
-          setThreadId(null);
-          void signOut();
-        }}
+        onBack={() => setTab("threads")}
+        onOpenSettings={() => setTab("settings")}
+      />
+    );
+  }
+
+  if (tab === "settings") {
+    return (
+      <SettingsScreen
+        state={state}
+        hostLabel={session.host}
+        email={user?.primaryEmailAddress?.emailAddress}
+        onBack={() => setTab("threads")}
+        onOpenAgents={() => setTab("agents")}
+        onSignOut={signOutAll}
       />
     );
   }
 
   return (
-    <SafeAreaView style={styles.root}>
-      <StatusBar style="light" />
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Threads</Text>
-          <Text style={styles.sub}>
-            {state.server?.version ? `Rig ${state.server.version} · ` : ""}
-            {session.host}
-          </Text>
-        </View>
-        <Pressable
-          onPress={() => {
-            disconnect();
-            void savePair(null);
-            setSession(null);
-            void signOut();
-          }}
-        >
-          <Text style={styles.link}>Sign out</Text>
-        </Pressable>
-      </View>
-      <FlatList
-        data={threads}
-        keyExtractor={(t) => t.id}
-        contentContainerStyle={styles.list}
-        ListEmptyComponent={<Text style={styles.sub}>No threads yet on this Mac.</Text>}
-        renderItem={({ item }) => (
-          <ThreadRow
-            thread={item}
-            projectName={state.projects[item.projectId]?.name}
-            onPress={() => setThreadId(item.id)}
-          />
-        )}
-      />
-    </SafeAreaView>
+    <ThreadsHome
+      state={state}
+      hostLabel={session.host}
+      tab="threads"
+      onOpenThread={(id) => setThreadId(id)}
+      onOpenSettings={() => setTab("settings")}
+      onOpenAgents={() => setTab("agents")}
+    />
   );
 }
 
@@ -434,6 +430,7 @@ function LegacyPairApp(props?: { onBack?: () => void; subtitle?: string }) {
   const state = useRigState();
   const [session, setSession] = useState<PairSession | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"threads" | "agents" | "settings">("threads");
   const [host, setHost] = useState("");
   const [port, setPort] = useState("4580");
   const [token, setToken] = useState("");
@@ -470,11 +467,23 @@ function LegacyPairApp(props?: { onBack?: () => void; subtitle?: string }) {
     return () => sub.remove();
   }, [applySession]);
 
-  const threads = useMemo(() => {
-    return Object.values(state.threads)
-      .filter((t) => !t.archivedAt)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [state.threads]);
+  const disconnectAll = () => {
+    disconnect();
+    void savePair(null);
+    setSession(null);
+    setThreadId(null);
+  };
+
+  if (state.status === "connecting" || (session && state.status === "error")) {
+    return (
+      <SafeAreaView style={[styles.root, styles.center]}>
+        <ActivityIndicator color="#7dd3fc" />
+        <Text style={styles.sub}>
+          {state.error ?? `Connecting to ${session?.host ?? host}…`}
+        </Text>
+      </SafeAreaView>
+    );
+  }
 
   if (!session || state.status === "idle" || state.status === "error") {
     return (
@@ -503,216 +512,49 @@ function LegacyPairApp(props?: { onBack?: () => void; subtitle?: string }) {
               applySession({ host: host.trim(), port: p, token: token.trim() });
             }}
           >
-            <Text style={styles.btnText}>
-              {state.status === "connecting" ? "Connecting…" : "Connect"}
-            </Text>
+            <Text style={styles.btnText}>Connect</Text>
           </Pressable>
         </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (state.status === "connecting") {
-    return (
-      <SafeAreaView style={[styles.root, styles.center]}>
-        <ActivityIndicator color="#7dd3fc" />
-        <Text style={styles.sub}>Connecting to {session.host}…</Text>
       </SafeAreaView>
     );
   }
 
   if (threadId) {
+    return <ChatScreen threadId={threadId} state={state} onBack={() => setThreadId(null)} />;
+  }
+
+  if (tab === "agents") {
     return (
-      <ChatScreen
-        threadId={threadId}
+      <AgentsScreen
         state={state}
-        onBack={() => setThreadId(null)}
-        onDisconnect={() => {
-          disconnect();
-          void savePair(null);
-          setSession(null);
-          setThreadId(null);
-        }}
+        onBack={() => setTab("threads")}
+        onOpenSettings={() => setTab("settings")}
+      />
+    );
+  }
+
+  if (tab === "settings") {
+    return (
+      <SettingsScreen
+        state={state}
+        hostLabel={session.host}
+        onBack={() => setTab("threads")}
+        onOpenAgents={() => setTab("agents")}
+        onSignOut={disconnectAll}
       />
     );
   }
 
   return (
-    <SafeAreaView style={styles.root}>
-      <StatusBar style="light" />
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Threads</Text>
-          <Text style={styles.sub}>
-            {state.server?.version ? `Rig ${state.server.version} · ` : ""}
-            {session.host}
-          </Text>
-        </View>
-        <Pressable
-          onPress={() => {
-            disconnect();
-            void savePair(null);
-            setSession(null);
-          }}
-        >
-          <Text style={styles.link}>Disconnect</Text>
-        </Pressable>
-      </View>
-      <FlatList
-        data={threads}
-        keyExtractor={(t) => t.id}
-        contentContainerStyle={styles.list}
-        ListEmptyComponent={<Text style={styles.sub}>No threads yet on this Mac.</Text>}
-        renderItem={({ item }) => (
-          <ThreadRow
-            thread={item}
-            projectName={state.projects[item.projectId]?.name}
-            onPress={() => setThreadId(item.id)}
-          />
-        )}
-      />
-    </SafeAreaView>
+    <ThreadsHome
+      state={state}
+      hostLabel={session.host}
+      tab="threads"
+      onOpenThread={(id) => setThreadId(id)}
+      onOpenSettings={() => setTab("settings")}
+      onOpenAgents={() => setTab("agents")}
+    />
   );
-}
-
-function ThreadRow({
-  thread,
-  projectName,
-  onPress,
-}: {
-  thread: Thread;
-  projectName?: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable style={styles.row} onPress={onPress}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.rowTitle} numberOfLines={1}>
-          {thread.title}
-        </Text>
-        <Text style={styles.rowMeta} numberOfLines={1}>
-          {projectName ?? "Project"} · {thread.provider}
-          {thread.status === "running" ? " · running" : ""}
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
-function ChatScreen({
-  threadId,
-  state,
-  onBack,
-  onDisconnect,
-}: {
-  threadId: string;
-  state: RigState;
-  onBack: () => void;
-  onDisconnect: () => void;
-}) {
-  const thread = state.threads[threadId];
-  const [draft, setDraft] = useState("");
-  const events = state.events[threadId] ?? [];
-  const streaming = state.streaming[threadId] ?? "";
-
-  useEffect(() => {
-    void loadThread(threadId).catch(() => {});
-  }, [threadId]);
-
-  const lines = useMemo(() => {
-    const out: { key: string; role: "user" | "assistant" | "meta"; text: string }[] = [];
-    for (const e of events) {
-      const line = eventLine(e);
-      if (line) out.push({ key: String(e.seq), ...line });
-    }
-    if (streaming) out.push({ key: "live", role: "assistant", text: streaming });
-    return out;
-  }, [events, streaming]);
-
-  const send = async () => {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft("");
-    try {
-      await request({ type: "turn.send", threadId, text });
-    } catch (err) {
-      setDraft(text);
-      console.warn(err);
-    }
-  };
-
-  return (
-    <SafeAreaView style={styles.root}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <View style={styles.header}>
-          <Pressable onPress={onBack}>
-            <Text style={styles.link}>← Threads</Text>
-          </Pressable>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {thread?.title ?? "Thread"}
-          </Text>
-          <Pressable onPress={onDisconnect}>
-            <Text style={styles.link}>Out</Text>
-          </Pressable>
-        </View>
-        <FlatList
-          data={lines}
-          keyExtractor={(l) => l.key}
-          contentContainerStyle={styles.chat}
-          renderItem={({ item }) => (
-            <View
-              style={[
-                styles.bubble,
-                item.role === "user" && styles.bubbleUser,
-                item.role === "meta" && styles.bubbleMeta,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.bubbleText,
-                  item.role === "user" && styles.bubbleTextUser,
-                  item.role === "meta" && styles.bubbleTextMeta,
-                ]}
-              >
-                {item.text}
-              </Text>
-            </View>
-          )}
-        />
-        <View style={styles.composer}>
-          <TextInput
-            style={styles.input}
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Message…"
-            placeholderTextColor="#71717a"
-            multiline
-          />
-          <Pressable style={styles.send} onPress={() => void send()}>
-            <Text style={styles.btnText}>Send</Text>
-          </Pressable>
-        </View>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  );
-}
-
-function eventLine(e: ThreadEvent): { role: "user" | "assistant" | "meta"; text: string } | null {
-  if (e.type === "user.message" && e.text) return { role: "user", text: e.text };
-  if (e.type === "assistant.text" && e.text) return { role: "assistant", text: e.text };
-  if (e.type === "notice" && e.text) return { role: "meta", text: e.text };
-  if (e.type === "tool.call") {
-    const name = typeof e.name === "string" ? e.name : "tool";
-    return { role: "meta", text: `▸ ${name}` };
-  }
-  if (e.type === "approval.requested") {
-    const name = typeof e.toolName === "string" ? e.toolName : "action";
-    return { role: "meta", text: `Needs approval: ${name}` };
-  }
-  return null;
 }
 
 function Field(props: {
@@ -737,100 +579,3 @@ function Field(props: {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#0a0a0a" },
-  center: { alignItems: "center", justifyContent: "center", gap: 12 },
-  pad: { flex: 1, padding: 24, justifyContent: "center" },
-  title: { color: "#fafafa", fontSize: 28, fontWeight: "700", letterSpacing: -0.5 },
-  headerTitle: {
-    flex: 1,
-    color: "#fafafa",
-    fontSize: 16,
-    fontWeight: "600",
-    textAlign: "center",
-    marginHorizontal: 8,
-  },
-  sub: { color: "#a1a1aa", fontSize: 14, marginTop: 6, marginBottom: 20, lineHeight: 20 },
-  label: { color: "#a1a1aa", fontSize: 12, marginBottom: 6 },
-  field: {
-    borderWidth: 1,
-    borderColor: "#27272a",
-    backgroundColor: "#18181b",
-    color: "#fafafa",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-  },
-  btn: {
-    marginTop: 8,
-    backgroundColor: "#0284c7",
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: "center",
-  },
-  btnSecondary: { backgroundColor: "#27272a" },
-  btnText: { color: "#fff", fontWeight: "600", fontSize: 16 },
-  err: { color: "#f87171", marginBottom: 8 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#27272a",
-  },
-  link: { color: "#7dd3fc", fontSize: 15, fontWeight: "500" },
-  list: { paddingHorizontal: 16, paddingVertical: 8 },
-  row: {
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#27272a",
-  },
-  rowTitle: { color: "#fafafa", fontSize: 16, fontWeight: "600" },
-  rowMeta: { color: "#71717a", fontSize: 12, marginTop: 4 },
-  chat: { padding: 16, paddingBottom: 24 },
-  bubble: {
-    alignSelf: "flex-start",
-    maxWidth: "92%",
-    marginBottom: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 16,
-    backgroundColor: "#18181b",
-  },
-  bubbleUser: { alignSelf: "flex-end", backgroundColor: "#1e3a5f" },
-  bubbleMeta: { backgroundColor: "transparent", paddingHorizontal: 4 },
-  bubbleText: { color: "#e4e4e7", fontSize: 15, lineHeight: 22 },
-  bubbleTextUser: { color: "#f0f9ff" },
-  bubbleTextMeta: { color: "#71717a", fontSize: 13 },
-  composer: {
-    flexDirection: "row",
-    gap: 8,
-    padding: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "#27272a",
-    alignItems: "flex-end",
-  },
-  input: {
-    flex: 1,
-    minHeight: 40,
-    maxHeight: 120,
-    borderWidth: 1,
-    borderColor: "#27272a",
-    backgroundColor: "#18181b",
-    color: "#fafafa",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-  },
-  send: {
-    backgroundColor: "#0284c7",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-});

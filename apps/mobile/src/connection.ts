@@ -1,10 +1,20 @@
-import type { Command, PairSession, ServerMessage, Thread, ThreadEvent, Project, ServerInfo } from "./types";
+import type {
+  Command,
+  PairSession,
+  Project,
+  ProviderStatus,
+  ServerInfo,
+  ServerMessage,
+  Thread,
+  ThreadEvent,
+} from "./types";
 
 export type RigState = {
   status: "idle" | "connecting" | "connected" | "error";
   error?: string;
   projects: Record<string, Project>;
   threads: Record<string, Thread>;
+  providers: ProviderStatus[];
   events: Record<string, ThreadEvent[]>;
   streaming: Record<string, string>;
   server: ServerInfo | null;
@@ -14,6 +24,11 @@ type Listener = () => void;
 
 let ws: WebSocket | null = null;
 let nextId = 0;
+let retryMs = 500;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSession: PairSession | null = null;
+let intentionalClose = false;
+
 const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 const listeners = new Set<Listener>();
 
@@ -21,6 +36,7 @@ let state: RigState = {
   status: "idle",
   projects: {},
   threads: {},
+  providers: [],
   events: {},
   streaming: {},
   server: null,
@@ -49,14 +65,49 @@ export function wsUrl(session: PairSession) {
   return `ws://${session.host}:${session.port}/ws?${q}`;
 }
 
-export function connect(session: PairSession) {
-  disconnect();
-  setState({ status: "connecting", error: undefined });
+function clearReconnect() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect() {
+  clearReconnect();
+  if (!lastSession || intentionalClose) return;
+  const wait = retryMs;
+  retryMs = Math.min(retryMs * 2, 8_000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!lastSession || intentionalClose) return;
+    connect(lastSession, { fromRetry: true });
+  }, wait);
+}
+
+export function connect(session: PairSession, opts?: { fromRetry?: boolean }) {
+  intentionalClose = false;
+  lastSession = session;
+  clearReconnect();
+  if (ws) {
+    const old = ws;
+    ws = null;
+    try {
+      old.close();
+    } catch {}
+  }
+  if (!opts?.fromRetry) {
+    retryMs = 500;
+    setState({ status: "connecting", error: undefined });
+  } else {
+    setState({ status: "connecting", error: "Reconnecting…" });
+  }
+
   const socket = new WebSocket(wsUrl(session));
   ws = socket;
 
   socket.onopen = () => {
     if (ws !== socket) return;
+    retryMs = 500;
     setState({ status: "connected", error: undefined });
   };
 
@@ -75,20 +126,31 @@ export function connect(session: PairSession) {
     ws = null;
     for (const p of pending.values()) p.reject(new Error("Disconnected"));
     pending.clear();
-    setState({ status: "error", error: "Disconnected from Rig desktop" });
+    if (intentionalClose) {
+      setState({ status: "idle", error: undefined });
+      return;
+    }
+    setState({ status: "error", error: "Disconnected — retrying…" });
+    scheduleReconnect();
   };
 }
 
 export function disconnect() {
+  intentionalClose = true;
+  lastSession = null;
+  clearReconnect();
   const socket = ws;
   ws = null;
-  socket?.close();
+  try {
+    socket?.close();
+  } catch {}
   for (const p of pending.values()) p.reject(new Error("Disconnected"));
   pending.clear();
   setState({
     status: "idle",
     projects: {},
     threads: {},
+    providers: [],
     events: {},
     streaming: {},
     server: null,
@@ -114,14 +176,20 @@ function onMessage(msg: ServerMessage) {
     setState({
       projects,
       threads,
+      providers: Array.isArray(msg.providers) ? msg.providers : [],
       server: msg.server,
       events: {},
       streaming: {},
       status: "connected",
+      error: undefined,
     });
     return;
   }
 
+  if (msg.type === "providers") {
+    setState({ providers: msg.providers });
+    return;
+  }
   if (msg.type === "project.upserted") {
     setState({ projects: { ...state.projects, [msg.project.id]: msg.project } });
     return;
@@ -144,6 +212,7 @@ function onMessage(msg: ServerMessage) {
   }
   if (msg.type === "event") {
     const list = state.events[msg.event.threadId] ?? [];
+    // Replace prior pending approval for same id if resolved arrives later as separate event.
     setState({
       events: { ...state.events, [msg.event.threadId]: [...list, msg.event] },
       streaming: { ...state.streaming, [msg.event.threadId]: "" },
@@ -185,4 +254,8 @@ export async function loadThread(threadId: string) {
   for (const e of events) bySeq.set(e.seq, e);
   const merged = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
   setState({ events: { ...state.events, [threadId]: merged } });
+}
+
+export function getLastSession() {
+  return lastSession;
 }
