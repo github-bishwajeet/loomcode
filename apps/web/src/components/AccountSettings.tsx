@@ -158,10 +158,6 @@ function AccountSettingsLive() {
   );
   const [status, setStatus] = useState<AccountStatus | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  /** Once Clerk has loaded, don't treat a later unload (sign-out) as a network failure. */
-  const [clerkReady, setClerkReady] = useState(false);
-  const [timedOut, setTimedOut] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
   const [sessions, setSessions] = useState<AccountDevice[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [passwordEnabled, setPasswordEnabled] = useState(false);
@@ -239,29 +235,6 @@ function AccountSettingsLive() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  useEffect(() => {
-    if (isLoaded) setClerkReady(true);
-  }, [isLoaded]);
-
-  // Only for the first Clerk load. Sign-out briefly sets isLoaded=false; that must not show Retry.
-  useEffect(() => {
-    if (clerkReady) return;
-    setTimedOut(false);
-    const t = window.setTimeout(() => setTimedOut(true), 12_000);
-    return () => window.clearTimeout(t);
-  }, [retryKey, clerkReady]);
-
-  // If the SDK never loads, still let people sign in via the hosted portal in the system browser.
-  const openHostedSignIn = useCallback(async () => {
-    const url = clerkWebHostedSignInUrl({ toApp: Boolean(desktop) });
-    if (desktop?.openExternal) {
-      const ok = await desktop.openExternal(url);
-      if (!ok) window.open(url, "_blank", "noopener,noreferrer");
-    } else {
-      window.location.assign(url);
-    }
-  }, []);
 
   useEffect(() => {
     return subscribeClerkHandoff((handoff) => {
@@ -440,69 +413,8 @@ function AccountSettingsLive() {
     }
   };
 
-  // Initial Clerk bootstrap only. After a successful load, keep showing Account (signed-in or
-  // sign-in buttons) even if Clerk unloads during sign-out.
-  if (!isLoaded && !clerkReady) {
-    if (timedOut) {
-      return (
-        <>
-          <Row
-            label="Account"
-            hint="Clerk’s in-app session is slow or blocked (often a network blip, or Cloudflare on accounts.jeetstack.com). Sign in with Google/GitHub in your browser — same flow as usual."
-          >
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void openHostedSignIn();
-                  toast("Finish in your browser", {
-                    description: "Rig signs you in when you come back.",
-                  });
-                }}
-              >
-                <GoogleMark className="size-3.5" />
-                Google
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void openHostedSignIn();
-                  toast("Finish in your browser", {
-                    description: "Rig signs you in when you come back.",
-                  });
-                }}
-              >
-                <GitHubMark className="size-3.5" />
-                GitHub
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setTimedOut(false);
-                  setRetryKey((k) => k + 1);
-                }}
-              >
-                Retry
-              </Button>
-            </div>
-          </Row>
-          <SecuredByClerk />
-        </>
-      );
-    }
-    return (
-      <>
-        <Row label="Account" hint="Connecting to Clerk…">
-          <Spinner />
-        </Row>
-        <SecuredByClerk />
-      </>
-    );
-  }
-
+  // Never block Account on Clerk SDK bootstrap — desktop auth is the hosted portal + handoff.
+  // Show signed-in UI from Clerk user or stored handoff; otherwise show Google/GitHub immediately.
   if (hasAccount && authedUser) {
     const email = authedUser.email ?? status?.account?.email;
     const name =

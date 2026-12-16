@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -26,6 +26,7 @@ export function SettingsScreen({
   onOpenAgents,
   onSignOut,
   onPrefill,
+  accountSlot,
 }: {
   state: RigState;
   hostLabel: string;
@@ -35,6 +36,8 @@ export function SettingsScreen({
   onSignOut: () => void;
   /** Jump to a thread with composer text (issue pick). */
   onPrefill?: (text: string) => void;
+  /** Optional Clerk account UI (desktop parity — never a launch gate). */
+  accountSlot?: ReactNode;
 }) {
   const [trackers, setTrackers] = useState<IssueTrackersStatus | null>(null);
   const [integrations, setIntegrations] = useState<DetectedIntegration[]>([]);
@@ -192,9 +195,11 @@ export function SettingsScreen({
           )}
         </Pressable>
 
-        <Text style={styles.section}>Account</Text>
+        {accountSlot}
+
+        <Text style={styles.section}>Session</Text>
         <Pressable style={[styles.btn, styles.btnSecondary]} onPress={onSignOut}>
-          <Text style={styles.btnText}>Sign out</Text>
+          <Text style={styles.btnText}>Disconnect from Mac</Text>
         </Pressable>
       </ScrollView>
 

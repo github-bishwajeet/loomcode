@@ -13,6 +13,7 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { request, type RigState } from "../connection";
 import type { Project, ProviderStatus, Thread } from "../types";
+import { Wordmark } from "../Wordmark";
 import { colors, styles } from "../theme";
 
 type Tab = "threads" | "agents" | "settings";
@@ -76,8 +77,9 @@ export function ThreadsHome({
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
       <View style={styles.header}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={styles.title}>Threads</Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+          <Wordmark width={72} height={28} />
+          <Text style={[styles.title, { fontSize: 18 }]}>Threads</Text>
           <Text style={[styles.sub, { marginBottom: 0 }]}>
             {state.server?.version ? `Rig ${state.server.version} · ` : ""}
             {hostLabel}
