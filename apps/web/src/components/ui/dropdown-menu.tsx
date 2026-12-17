@@ -1,10 +1,37 @@
 import { cn } from "cn";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
-import type * as React from "react";
+import * as React from "react";
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+/** Lets the trigger open the menu on a tap (see DropdownMenuTrigger). */
+const ToggleContext = React.createContext<(() => void) | null>(null);
+
+function DropdownMenu({
+  open: openProp,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+  const [own, setOwn] = React.useState(defaultOpen ?? false);
+  const open = openProp ?? own;
+  const change = React.useCallback(
+    (next: boolean) => {
+      if (openProp === undefined) setOwn(next);
+      onOpenChange?.(next);
+    },
+    [openProp, onOpenChange],
+  );
+  const toggle = React.useCallback(() => change(!open), [change, open]);
+  return (
+    <ToggleContext.Provider value={toggle}>
+      <DropdownMenuPrimitive.Root
+        data-slot="dropdown-menu"
+        open={open}
+        onOpenChange={change}
+        {...props}
+      />
+    </ToggleContext.Provider>
+  );
 }
 
 function DropdownMenuPortal({
@@ -13,10 +40,33 @@ function DropdownMenuPortal({
   return <DropdownMenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />;
 }
 
+/**
+ * Radix opens menus on pointer down. With a finger that's the start of a scroll as often as a
+ * tap, so touch and pen open on click instead, which the browser only sends for a real tap.
+ */
 function DropdownMenuTrigger({
+  onPointerDown,
+  onClick,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
-  return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
+  const toggle = React.useContext(ToggleContext);
+  const touch = React.useRef(false);
+  return (
+    <DropdownMenuPrimitive.Trigger
+      data-slot="dropdown-menu-trigger"
+      onPointerDown={(e) => {
+        onPointerDown?.(e);
+        touch.current = e.pointerType !== "mouse";
+        if (touch.current && toggle) e.preventDefault();
+      }}
+      onClick={(e) => {
+        onClick?.(e);
+        if (touch.current && toggle && !e.defaultPrevented) toggle();
+        touch.current = false;
+      }}
+      {...props}
+    />
+  );
 }
 
 function DropdownMenuContent({

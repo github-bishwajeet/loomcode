@@ -734,6 +734,8 @@ export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("media.get"), url: z.string().max(4096) }),
   /** Reach this Mac through the Rig relay when the phone is away from its Wi‑Fi. */
   z.object({ type: z.literal("pairing.setRelay"), enabled: z.boolean() }),
+  /** Keep this Mac awake while plugged in, so phones on the relay can reach it any time. */
+  z.object({ type: z.literal("pairing.setKeepAwake"), keepAwake: z.boolean() }),
   /** Rig account (Clerk): status / link after Google or GitHub sign-in / unlink. */
   z.object({ type: z.literal("account.status") }),
   z.object({
@@ -1026,7 +1028,14 @@ export type PairingStatus = {
   pairUrl?: string;
   bind: "loopback" | "lan";
   /** The relay for reaching this Mac away from its Wi‑Fi. Keys only go to paired clients. */
-  relay?: { enabled: boolean; connected: boolean; room?: string; secret?: string };
+  relay?: {
+    enabled: boolean;
+    connected: boolean;
+    /** Keeps this Mac from sleeping while plugged in (and always while an agent works). */
+    keepAwake?: boolean;
+    room?: string;
+    secret?: string;
+  };
   /** True when enable/disable needs a server restart to change the bind address. */
   restartRequired?: boolean;
 };

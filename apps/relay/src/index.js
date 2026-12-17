@@ -14,6 +14,7 @@
  * [channel u32 BE][payload] both ways, and text {"t":"open"|"close","ch"} manages channels.
  * Client protocol: text {"t":"waiting"} until the Mac is online, then {"t":"ready"}; binary
  * frames after that are passed through to the Mac on the client's channel.
+ * Either end may send the text "ping" at any time; the relay answers "pong".
  */
 import { DurableObject } from "cloudflare:workers";
 
@@ -40,6 +41,12 @@ async function sha256(text) {
 }
 
 export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    // Heartbeats from both ends, answered without waking the room.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
   async fetch(request) {
     const role = new URL(request.url).pathname.slice(1);
     const { 0: client, 1: server } = new WebSocketPair();

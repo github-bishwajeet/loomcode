@@ -44,6 +44,7 @@ import {
 import { createPr, githubStatus, push } from "./github.js";
 import { detectIntegrations } from "./integrations-detect.js";
 import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
+import { setRunningTurns, stopKeepAwake } from "./keep-awake.js";
 import { LocalModels } from "./local-models.js";
 import {
   loadPairing,
@@ -51,6 +52,7 @@ import {
   rotatePairingToken,
   setPairingEnabled,
   setRelayEnabled,
+  setRelayKeepAwake,
 } from "./pairing.js";
 import { isAuthFailure, rewriteAuthError } from "./providers/auth.js";
 import type { ProviderRegistry } from "./providers/registry.js";
@@ -592,6 +594,11 @@ export class Orchestrator {
         applyRelay();
         return this.pairingStatus(true);
       }
+      case "pairing.setKeepAwake": {
+        setRelayKeepAwake(cmd.keepAwake);
+        applyRelay();
+        return this.pairingStatus(true);
+      }
       case "account.status":
         return accountStatus();
       case "account.link": {
@@ -834,6 +841,7 @@ export class Orchestrator {
   async shutdown() {
     this.terminals.shutdown();
     this.local.stop();
+    stopKeepAwake();
     const turns = [...this.running.values()];
     for (const t of turns) t.abort.abort();
     if (turns.length) {
@@ -1169,6 +1177,7 @@ export class Orchestrator {
       startedAt: Date.now(),
     };
     this.running.set(threadId, turn);
+    setRunningTurns(this.running.size);
     turn.done = this.runTurn(
       adapter,
       threadId,
@@ -1384,6 +1393,7 @@ export class Orchestrator {
         };
       }
       this.running.delete(threadId);
+      setRunningTurns(this.running.size);
       if (this.store.getThread(threadId)) {
         // Append first so cost/token totals land before the idle upsert reaches the UI.
         this.append(threadId, completion);

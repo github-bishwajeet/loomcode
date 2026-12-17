@@ -186,7 +186,7 @@ export function SettingsPanel() {
             } catch {}
           }}
         >
-          <TabsList className="max-w-full justify-start overflow-x-auto [scrollbar-width:none]">
+          <TabsList className="max-w-full flex-nowrap justify-start overflow-x-auto [scrollbar-width:none]">
             <TabsTrigger value="general">General</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="account">Account</TabsTrigger>

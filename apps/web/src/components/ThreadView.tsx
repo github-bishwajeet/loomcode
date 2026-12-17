@@ -247,13 +247,21 @@ export function ThreadView({ thread }: { thread: Thread }) {
     const el = scroller.current;
     const inner = content.current;
     if (!el || !inner) return;
+    let height = el.clientHeight;
     const observer = new ResizeObserver(() => {
+      const shrunk = height - el.clientHeight;
+      height = el.clientHeight;
       if (pinned.current && !smoothScrolling.current && !userAway.current) {
         el.scrollTop = el.scrollHeight;
-        lastScrollTop.current = el.scrollTop;
+      } else if (shrunk > 0) {
+        // The keyboard opened or the composer grew: keep what was at the bottom in view, the
+        // way chat apps lift the conversation instead of covering it.
+        el.scrollTop += shrunk;
       }
+      lastScrollTop.current = el.scrollTop;
     });
     observer.observe(inner);
+    observer.observe(el);
     return () => observer.disconnect();
   }, []);
   // New thread / empty → treat as pinned so the button stays hidden.

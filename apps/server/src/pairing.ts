@@ -22,6 +22,8 @@ export type RelayConfig = {
   hostKey: string;
   /** Encrypts every message with the phone. Shared with paired phones only. */
   secret: string;
+  /** Keep this Mac from sleeping while plugged in, so phones can reach it. Default on. */
+  keepAwake?: boolean;
 };
 
 export function newRelayConfig(enabled: boolean): RelayConfig {
@@ -43,7 +45,13 @@ export type PairingStatus = {
   /** Deep link / QR payload the mobile app scans. */
   pairUrl?: string;
   bind: "loopback" | "lan";
-  relay?: { enabled: boolean; connected: boolean; room?: string; secret?: string };
+  relay?: {
+    enabled: boolean;
+    connected: boolean;
+    keepAwake: boolean;
+    room?: string;
+    secret?: string;
+  };
 };
 
 const pairingPath = () => join(dataDir(), "pairing.json");
@@ -162,11 +170,12 @@ export function pairingStatus(port: number, includeSecret: boolean): PairingStat
       ? {
           enabled: file.relay.enabled,
           connected: relayConnected(),
+          keepAwake: file.relay.keepAwake ?? true,
           ...(includeSecret && file.relay.enabled
             ? { room: file.relay.room, secret: file.relay.secret }
             : {}),
         }
-      : { enabled: false, connected: false },
+      : { enabled: false, connected: false, keepAwake: true },
   };
 }
 
@@ -192,13 +201,25 @@ export function setRelayEnabled(enabled: boolean): PairingFile {
   return next;
 }
 
+export function setRelayKeepAwake(keepAwake: boolean): PairingFile {
+  const cur = loadPairing();
+  const next = {
+    ...cur,
+    relay: { ...(cur.relay ?? newRelayConfig(false)), keepAwake },
+  };
+  savePairing(next);
+  return next;
+}
+
 /** New pairing code and new relay keys: every phone has to pair again. */
 export function rotatePairingToken(): PairingFile {
   const cur = loadPairing();
   const next = {
     ...cur,
     token: newToken(),
-    ...(cur.relay ? { relay: newRelayConfig(cur.relay.enabled) } : {}),
+    ...(cur.relay
+      ? { relay: { ...newRelayConfig(cur.relay.enabled), keepAwake: cur.relay.keepAwake } }
+      : {}),
   };
   savePairing(next);
   return next;

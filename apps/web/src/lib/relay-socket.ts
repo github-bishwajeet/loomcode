@@ -15,6 +15,8 @@ import {
  * apart from a direct connection. Until the Mac is online it sits in `waiting`; `onwaiting`
  * fires once so the caller can stop treating it as a pending attempt and keep it as a doorbell.
  */
+const HEARTBEAT_MS = 10_000;
+
 export class RelaySocket {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
@@ -47,6 +49,8 @@ export class RelaySocket {
 
   private ws: WebSocket;
   private session: RelaySession | null = null;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private lastHeard = Date.now();
   private nonce = randomBytes(32);
 
   constructor(
@@ -56,7 +60,9 @@ export class RelaySocket {
   ) {
     this.ws = new WebSocket(`${url}/client/${room}`);
     this.ws.binaryType = "arraybuffer";
+    this.ws.onopen = () => this.startHeartbeat();
     this.ws.onmessage = (e) => {
+      this.lastHeard = Date.now();
       if (typeof e.data === "string") this.control(e.data);
       else void this.data(new Uint8Array(e.data as ArrayBuffer));
     };
@@ -64,7 +70,25 @@ export class RelaySocket {
     this.ws.onerror = () => this.onerror?.();
   }
 
+  /**
+   * The relay answers "ping" with "pong". A socket that stays quiet is dead (the network changed
+   * or the phone slept), so it's closed and connection.ts connects again. After the app was in
+   * the background the timer fires late; that tick only pings and waits for an answer.
+   */
+  private startHeartbeat() {
+    let lastTick = Date.now();
+    this.heartbeat = setInterval(() => {
+      const now = Date.now();
+      // Back from the background: give the relay one ping (about 10 s) to answer.
+      if (now - lastTick > HEARTBEAT_MS * 2) this.lastHeard = now - HEARTBEAT_MS * 1.5;
+      lastTick = now;
+      if (now - this.lastHeard > HEARTBEAT_MS * 2.5) return this.close();
+      if (this.ws.readyState === WebSocket.OPEN) this.ws.send("ping");
+    }, HEARTBEAT_MS);
+  }
+
   private control(text: string) {
+    if (text === "pong") return;
     let msg: { t?: string };
     try {
       msg = JSON.parse(text);
@@ -126,6 +150,7 @@ export class RelaySocket {
   }
 
   private finish() {
+    clearInterval(this.heartbeat);
     if (this.readyState === 3) return;
     this.readyState = 3;
     this.onclose?.();

@@ -126,7 +126,7 @@ export function ActivityPanel() {
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-2xl px-6 py-10">
+      <div className="mx-auto max-w-2xl px-4 py-6 sm:px-6 sm:py-10">
         <div className="mb-6 flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold tracking-tight">Activity</h1>
@@ -343,34 +343,30 @@ function AppRow({
   return (
     <div className="group flex items-center gap-3 border-b px-3 py-2 last:border-b-0 hover:bg-muted/40">
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="truncate text-[13px]">{a.name}</span>
-            </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-md break-all font-mono text-[11px]">
-              {a.path}
-            </TooltipContent>
-          </Tooltip>
-          {a.processes > 1 && (
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              {a.processes} processes
-            </span>
-          )}
-        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className="truncate text-[13px]">{a.name}</div>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="max-w-md break-all font-mono text-[11px]">
+            {a.path}
+          </TooltipContent>
+        </Tooltip>
+        {a.processes > 1 && (
+          <div className="truncate text-[11px] text-muted-foreground">{a.processes} processes</div>
+        )}
       </div>
       <span
         className={cn(
-          "w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground",
+          "w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground",
           a.cpu >= 90 && "text-amber-600 dark:text-amber-400",
         )}
       >
         {a.cpu.toFixed(a.cpu < 10 ? 1 : 0)}%
       </span>
-      <span className="w-16 shrink-0 text-right text-xs tabular-nums">
+      <span className="w-14 shrink-0 text-right text-xs tabular-nums">
         {formatBytes(a.memoryBytes)}
       </span>
-      <div className="flex w-24 shrink-0 justify-end">
+      <div className="flex w-20 shrink-0 justify-end">
         {a.protected ? (
           <Tooltip>
             <TooltipTrigger asChild>

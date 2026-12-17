@@ -14,6 +14,7 @@ import {
   RelaySession,
   randomBytes,
 } from "@rigcode/contracts/relay";
+import { setRemoteAwake } from "./keep-awake.js";
 import { loadPairing } from "./pairing.js";
 
 type Attach = (peer: { send(data: string): void }) => {
@@ -29,6 +30,7 @@ type Channel = {
 };
 
 let current: RelayHost | null = null;
+const HEARTBEAT_MS = 15_000;
 
 /** Whether this Mac is online at the relay right now (for Settings). */
 export function relayConnected(): boolean {
@@ -42,6 +44,9 @@ export class RelayHost {
   private retryMs = 2_000;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  /** When the relay last sent anything; a quiet socket after a sleep is a dead one. */
+  private lastHeard = 0;
 
   get room() {
     return this.cfg.room;
@@ -63,6 +68,7 @@ export class RelayHost {
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
+    clearInterval(this.heartbeat);
     this.ws?.close();
     this.closeChannels();
     if (current === this) current = null;
@@ -78,13 +84,18 @@ export class RelayHost {
     const ws = new WebSocket(`${this.url}/host/${this.cfg.room}`);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify({ t: "auth", key: this.cfg.hostKey }));
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ t: "auth", key: this.cfg.hostKey }));
+      this.startHeartbeat(ws);
+    };
     ws.onmessage = (e) => {
+      this.lastHeard = Date.now();
       if (typeof e.data === "string") this.control(e.data);
       else void this.data(new Uint8Array(e.data as ArrayBuffer));
     };
     ws.onclose = (e) => {
       if (this.ws !== ws) return;
+      clearInterval(this.heartbeat);
       this.ws = null;
       if (this.connected) this.log(`disconnected (${e.code})`);
       this.connected = false;
@@ -99,7 +110,45 @@ export class RelayHost {
     ws.onerror = () => {};
   }
 
+  /**
+   * The relay answers "ping" with "pong" on its own. After the Mac sleeps or changes network the
+   * socket can look open while the relay has long dropped it, and phones then can't reach this
+   * Mac. No answer, or a timer that fired far too late (the Mac was asleep), means reconnect now.
+   */
+  private startHeartbeat(ws: WebSocket) {
+    clearInterval(this.heartbeat);
+    this.lastHeard = Date.now();
+    let lastTick = Date.now();
+    this.heartbeat = setInterval(() => {
+      const now = Date.now();
+      const slept = now - lastTick > HEARTBEAT_MS * 3;
+      lastTick = now;
+      if (this.ws !== ws) return clearInterval(this.heartbeat);
+      if (slept || now - this.lastHeard > HEARTBEAT_MS * 3) {
+        this.log(slept ? "reconnecting after sleep" : "no answer from the relay, reconnecting");
+        return this.reconnectNow(ws);
+      }
+      if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+    }, HEARTBEAT_MS);
+  }
+
+  private reconnectNow(ws: WebSocket) {
+    clearInterval(this.heartbeat);
+    ws.onclose = null;
+    ws.onmessage = null;
+    try {
+      ws.close();
+    } catch {}
+    this.ws = null;
+    this.connected = false;
+    this.closeChannels();
+    this.retryMs = 2_000;
+    clearTimeout(this.timer);
+    this.connect();
+  }
+
   private control(text: string) {
+    if (text === "pong") return;
     let msg: { t?: string; ch?: number };
     try {
       msg = JSON.parse(text);
@@ -186,6 +235,7 @@ export function installRelay(attach: Attach) {
 export function applyRelay() {
   const { enabled, relay } = loadPairing();
   const want = enabled && relay?.enabled && process.env.RIG_RELAY !== "off" ? relay : null;
+  setRemoteAwake(Boolean(want && (want.keepAwake ?? true)));
   if (!want || !attachFn) {
     current?.stop();
     return;

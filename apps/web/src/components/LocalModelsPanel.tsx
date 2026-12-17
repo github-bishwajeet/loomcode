@@ -129,7 +129,7 @@ export function LocalModelsPanel() {
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-2xl px-6 py-10">
+      <div className="mx-auto max-w-2xl px-4 py-6 sm:px-6 sm:py-10">
         <div className="mb-6 flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold tracking-tight">Local models</h1>
@@ -308,9 +308,9 @@ function StatusStrip({ status }: { status: LocalModelsStatus }) {
         <div className="flex items-center gap-1 text-muted-foreground">
           <HardDrive className="size-3" /> Free disk
         </div>
-        <div className="mt-0.5 font-medium">
+        <div className="mt-0.5 font-medium whitespace-nowrap">
           {formatBytes(disk.freeBytes)}
-          <span className="font-normal text-muted-foreground">
+          <span className="hidden font-normal text-muted-foreground sm:inline">
             {" "}
             of {formatBytes(disk.totalBytes)}
           </span>

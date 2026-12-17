@@ -1,7 +1,7 @@
 "use client";
 
 import type { PairingStatus } from "@rigcode/contracts";
-import { Copy, Globe, RefreshCw, Smartphone } from "lucide-react";
+import { Coffee, Copy, Globe, RefreshCw, Smartphone } from "lucide-react";
 import QRCode from "qrcode";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -14,7 +14,7 @@ import { request } from "../lib/connection";
 export function MobileSettings() {
   const [status, setStatus] = useState<PairingStatus | null>(null);
   const [qr, setQr] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"load" | "toggle" | "rotate" | "relay" | null>("load");
+  const [busy, setBusy] = useState<"load" | "toggle" | "rotate" | "relay" | "awake" | null>("load");
 
   const refresh = useCallback(async () => {
     try {
@@ -70,6 +70,17 @@ export function MobileSettings() {
         toast.success("Open Rig on your phone once on this Wi‑Fi; after that it works anywhere.");
       }
       await refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setKeepAwake = async (keepAwake: boolean) => {
+    setBusy("awake");
+    try {
+      setStatus(await request<PairingStatus>({ type: "pairing.setKeepAwake", keepAwake }));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -168,6 +179,27 @@ export function MobileSettings() {
             checked={status.relay?.enabled ?? false}
             disabled={busy === "relay"}
             onCheckedChange={(on) => void setRelay(on)}
+          />
+        </div>
+      )}
+
+      {status.enabled && status.relay?.enabled && (
+        <div className="flex items-start justify-between gap-6 px-4 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[13px] font-medium">
+              <Coffee className="size-3.5 text-muted-foreground" />
+              Keep this Mac awake
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              While plugged in, this Mac won't fall asleep, so your phone can reach it any time.
+              Agents that are working keep it awake on battery too. A closed lid still sleeps unless
+              a display is connected.
+            </p>
+          </div>
+          <Switch
+            checked={status.relay.keepAwake ?? true}
+            disabled={busy === "awake"}
+            onCheckedChange={(on) => void setKeepAwake(on)}
           />
         </div>
       )}

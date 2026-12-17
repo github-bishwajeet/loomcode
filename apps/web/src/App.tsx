@@ -33,6 +33,15 @@ import {
 import { cn } from "./lib/utils";
 import { type ConnStatus, hasBooted, useRig } from "./store";
 
+const VIEW_TITLES: Record<string, string> = {
+  agents: "Agents",
+  sync: "Sync",
+  usage: "Usage",
+  models: "Local models",
+  activity: "Activity",
+  settings: "Settings",
+};
+
 export function App() {
   return (
     <TooltipProvider delayDuration={400}>
@@ -130,9 +139,7 @@ function Main() {
               {view === "thread" ? (
                 <Wordmark className="h-3 text-foreground" />
               ) : (
-                <span className="text-sm font-medium capitalize">
-                  {view === "models" ? "Local models" : view}
-                </span>
+                <span className="truncate text-sm font-medium">{VIEW_TITLES[view] ?? view}</span>
               )}
             </div>
           )}
