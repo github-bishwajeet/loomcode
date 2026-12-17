@@ -193,10 +193,11 @@ export function runProviderInstall(
     const startLine = signingIn ? "Opening sign-in…" : "Starting…";
     onProgress({ status: "running", percent: 2, line: startLine });
     // login shell so PATH matches Terminal for this user.
-    const proc = spawn("/bin/zsh", ["-lc", cmd], {
-      env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const proc = spawn(
+      process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "/bin/zsh",
+      process.platform === "win32" ? ["/d", "/s", "/c", cmd] : ["-lc", cmd],
+      { env: process.env, stdio: ["ignore", "pipe", "pipe"] },
+    );
     active.set(providerId, { proc, providerId });
 
     let percent = 2;

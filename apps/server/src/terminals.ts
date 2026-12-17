@@ -70,8 +70,9 @@ export class Terminals {
       existing.pty.resize(cols, rows);
       return { ...existing.info, buffer: existing.buffer };
     }
-    const shell = process.env.SHELL || "/bin/zsh";
-    const pty = loadPty().spawn(shell, ["-l"], {
+    const win = process.platform === "win32";
+    const shell = win ? "powershell.exe" : process.env.SHELL || "/bin/zsh";
+    const pty = loadPty().spawn(shell, win ? ["-NoLogo"] : ["-l"], {
       name: "xterm-256color",
       cols,
       rows,

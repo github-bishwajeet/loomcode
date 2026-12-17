@@ -2,15 +2,58 @@
 
 # Rig
 
-A local-first desktop app for coding agents. Point it at a project folder, pick an agent, watch it
-work in real time, and approve file edits and commands before they run.
+**Every coding agent CLI in one app, and in your pocket.** Rig runs Claude Code, Codex, Gemini CLI,
+OpenCode and Cursor on your own machine, with their own sign-in. You see their edits as they
+happen and approve each change before it runs. You can also follow and approve from your phone.
 
-> Status: early preview. See [PLAN.md](PLAN.md) for the roadmap.
+<img src="docs/screenshot.webp" alt="Rig with threads on Claude Code, Cursor, Gemini, OpenCode and Codex in the sidebar and an agent reply open">
+
+- **One window for every agent.** Pick the agent and model per thread and switch whenever you like.
+  Rig drives the CLIs you already use, so your plans, limits and API keys stay the same.
+- **You stay in control.** Ask first mode pauses on every file edit and command. Diffs are
+  highlighted, and the Changes panel commits, pushes and opens pull requests.
+- **Agents in parallel.** Give a thread its own Git worktree so agents never edit the same files,
+  then merge it back with one click.
+- **Your phone as a remote.** The Android app shows the same threads. Approve edits and send
+  follow-ups from the couch while the agents run on your computer.
+- **Local and free.** Threads live in a SQLite file on your machine. Rig is open source and has no
+  paid tier.
+
+## Install
+
+**Mac (Apple Silicon)**, with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask github-bishwajeet/rig/rig
+```
+
+Or without Homebrew:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/github-bishwajeet/rigcode/main/scripts/install-mac.sh | sh
+```
+
+Both install into Applications and skip the "could not verify" prompt, which appears because Rig
+isn't notarized by Apple yet. Prefer a disk image? Download
+[Rig-macOS-arm64.dmg](https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-macOS-arm64.dmg),
+then open it once from **System Settings → Privacy & Security → Open Anyway**.
+
+**Windows (preview, x64):** download
+[Rig-windows-x64.zip](https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-windows-x64.zip),
+unzip it and run `Rig.exe`. This build is new and lightly tested, so please
+[report anything that breaks](https://github.com/github-bishwajeet/rigcode/issues).
+
+**Android:** install
+[Rig-android.apk](https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-android.apk),
+then sign in with the same Google or GitHub account as on your computer (or scan the pairing code
+in **Settings → Phone on Wi‑Fi**). The phone needs to be on the same Wi‑Fi as the computer.
+
+Rig updates itself in the background. Updates are usually a megabyte or two.
 
 ## Supported agents
 
-Rig drives the agent CLIs you already have, using their own sign-in. The **Agents** page in the app
-(and `bun run doctor`) shows what's installed and how to fix anything that isn't ready.
+On first launch a setup guide checks each agent, runs the install and sign-in commands for you,
+and turns each one green as soon as it works.
 
 | Agent           | Install                                        | Sign in                                         | Before each action        |
 | --------------- | ---------------------------------------------- | ----------------------------------------------- | ------------------------- |
@@ -23,112 +66,43 @@ Rig drives the agent CLIs you already have, using their own sign-in. The **Agent
 Cursor's headless mode can't ask before each action, so Rig runs it read-only unless you switch
 the thread to Auto-approve.
 
-## Quick start
+## Privacy
 
-Requirements: **Node 24** (22.13+ works), **Bun 1.3+**, and at least one agent from the table
-above signed in.
+Your threads, history and settings stay in `~/.rigcode` on your machine. Each agent talks to its
+own service exactly as it does in a terminal. Rig sends nothing else unless you opt in:
+
+- **Usage counts (off until you say yes):** once a day, a random install id, the Rig version, your
+  OS and which agents are ready. Never paths, prompts, code or account details. Toggle it in
+  **Settings → About**.
+- **Rig account (optional):** only used so your phone can find your computer.
+
+## Developing Rig
+
+Requirements: **Node 24** (22.13+ works), **Bun 1.3+**, and at least one agent signed in.
 
 ```sh
 nvm use          # switches to Node 24 (from .nvmrc)
 bun install
-bun dev          # server + UI with hot reload
+bun dev          # server + UI with hot reload, at http://127.0.0.1:5173
+bun dev:desktop  # the same inside the desktop window
 ```
 
-Open **http://127.0.0.1:5173**, add a project folder, and start chatting.
+Something not working? `bun run doctor` checks Node, SQLite, the data folder and every agent
+(`-- --live` also sends one tiny test prompt to Claude).
 
-Something not working? Run:
+**Packaging:** `bun run package:desktop` builds `Rig.app` and a `.dmg` in `apps/desktop/release/`.
+`RIG_PLATFORM=win32 RIG_ARCH=x64 bun run --cwd apps/desktop package` builds the Windows zip. The
+Claude binary isn't inside the app: Rig downloads it on first launch into `~/.rigcode/runtime/`,
+checks its SHA-256, and falls back to Anthropic's npm package if GitHub is unreachable.
 
-```sh
-bun run doctor            # checks Node, SQLite, data folder, and every agent
-bun run doctor -- --live  # also sends one tiny test prompt to Claude
-```
+**Phone app:** `apps/mobile` is a thin Expo shell that shows `apps/web` in a WebView. Build the APK
+with `node apps/mobile/scripts/build-android.mjs`. Accounts use Clerk: copy `.env.example` to
+`.env`, `apps/web/.env` and `apps/mobile/.env` and set the Clerk keys.
 
-## Desktop app
-
-Rig also runs as a native desktop app (macOS for now), like T3 Code: double-click to open, no
-terminal needed.
-
-```sh
-bun run package:desktop   # builds apps/desktop/release/Rig-darwin-arm64/Rig.app + a .dmg
-bun dev:desktop           # desktop window with hot reload while developing
-```
-
-Drag `Rig.app` into **Applications** (or open the `.dmg`). The app bundles its own server and reads your login shell's environment, so your agents' logins (including
-API key / Bedrock / Vertex settings) and CLIs on your PATH work when launched from the Dock. Logs:
-`~/.rigcode/logs/desktop.log`.
-
-### Mobile (preview)
-
-The Expo app in `apps/mobile` is a **remote console** for the desktop server — not a separate cloud
-Rig. Agents still run on your Mac. Download links live next to Mac on
-[jeetstack.com/rig](https://jeetstack.com/rig/) (`Rig-android.apk` / `Rig-ios.ipa` on each GitHub
-release). The phone checks the same `latest.json` feed as Mac and prompts when a newer build ships.
-
-**Preferred:** same **Rig account** (Google / GitHub via Clerk) on desktop and phone.
-
-1. Copy `.env.example` → `.env` / `apps/web/.env` / `apps/mobile/.env` and set Clerk keys (enable Google + GitHub SSO in the [Clerk](https://dashboard.clerk.com) dashboard).
-2. Mac: **Settings → Account** → sign in with Google or GitHub (LAN for the phone is turned on automatically; restart Rig if prompted).
-3. Phone (same Wi‑Fi): install Rig Mobile, sign in with the same account — Rig scans the LAN and connects.
-
-```sh
-cd apps/mobile
-bun install
-bun start          # or: bun run dev:mobile from the repo root (Expo Go / dev client)
-```
-
-**Release builds** (what the download buttons serve):
-
-```sh
-cd apps/mobile
-eas build --platform android --profile production   # APK
-eas build --platform ios --profile production        # IPA (needs Apple creds)
-# then, with the downloaded artifacts:
-node ../../scripts/attach-mobile-release.mjs --android ./Rig.apk --ios ./Rig.ipa
-```
-
-Dev with Expo Go still works for SDK 58. Production installs use the native builds above.
-
-The disk image is about 95 MB. The Claude binary (about 95 MB more) isn't in it: Rig downloads it
-the first time it opens, while the intro light circles the window with the progress, into
-`~/.rigcode/runtime/`. It checks the binary's SHA-256 before using it, and falls back to
-Anthropic's npm package if GitHub is unreachable. Other agents work while it downloads.
-
-The easiest way to install the latest release is this command in Terminal:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/github-bishwajeet/rigcode/main/scripts/install-mac.sh | sh
-```
-
-It downloads the `.dmg` from GitHub Releases, copies `Rig.app` into Applications and opens it.
-
-Rig is ad-hoc signed, not notarized yet. If you download the `.dmg` in a browser instead, macOS
-says it "could not verify Rig is free of malware" the first time, before Rig itself gets to run.
-To open it once:
-
-1. Try to open Rig, then click **Done** on the warning.
-2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
-   the Rig message (it shows for about an hour after the attempt). Confirm with your password.
-
-Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Rig.app`. After that, Rig opens
-normally. Notarized builds are planned.
-
-Rig keeps itself up to date. It checks GitHub for a new release a few seconds after it opens and
-every few hours after that, downloads it in the background, and installs it the next time you
-quit (or right away from **Restart to update** in the sidebar). Updates are small: the app is split
-into packs (Electron and Rig itself), and only packs that changed are downloaded, usually a
-megabyte or two. When a new version needs a newer Claude binary, that's downloaded before the
-update is offered. It falls back to the full disk image if anything goes wrong.
-
-To publish a release: `bun run package:desktop` (writes the DMG, the packs and `latest.json` to
-`apps/desktop/release/`), push the `vX.Y.Z` tag, then `node scripts/release.mjs --notes notes.md`.
-Packs that an earlier release already published are reused from there instead of uploaded again.
-The Claude binary goes into its own `claude-<version>` release (never marked latest), created the
-first time a Rig release uses that version.
-
-Once Rig is open, it walks you through the rest: a setup guide checks Git and every agent, runs
-install and sign-in commands in Terminal for you, and turns each step green as soon as it's done.
-If macOS blocks a project folder (Desktop, Documents, Downloads, external drives), Rig opens the
-right System Settings pane and adds the folder by itself once access is on.
+**Releasing:** build the desktop app (and the Windows zip), push the `vX.Y.Z` tag, then run
+`node scripts/release.mjs --notes notes.md`, and attach the APK with
+`node scripts/attach-mobile-release.mjs --android <apk> --tag vX.Y.Z`. Update packs that an earlier
+release already published are reused instead of uploaded again.
 
 ## Commands
 
@@ -163,7 +137,7 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 - **Worktrees:** a thread can get its own Git worktree on a `rig/…` branch, so agents working in
   parallel never touch each other's files or yours. The Changes panel commits there, merges the
   branch back into the branch it started from (never leaving your checkout half merged), and can
-  bring in new commits from that branch. Rig never pushes.
+  bring in new commits from that branch.
 - **Threads** can be renamed, archived, and searched by title or message text (⌘K).
 - **Ask first** mode (the default) pauses on every file edit or command for your approval.
   **Auto-approve** lets the agent run them without asking. Approval buttons come from the agent
@@ -181,6 +155,8 @@ apps/desktop (Electron) runs the same server in the background and shows the UI 
 
 ## Security
 
-The server only listens on `127.0.0.1` and rejects WebSocket connections from non-local web
-pages. Agents run with your user's permissions inside the project folder, so keep **Ask first**
-on for projects you care about. Codex in Ask first mode also runs inside its own workspace sandbox.
+The server listens on `127.0.0.1` and rejects WebSocket connections from non-local web pages.
+When phone pairing is on it also listens on your local network, and every connection from another
+device needs the pairing code or a sign-in to the same Rig account; repeated wrong codes lock that
+address out for five minutes. Agents run with your user's permissions inside the project folder,
+so keep **Ask first** on for projects you care about. Codex in Ask first mode also runs inside its own workspace sandbox.

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { spawnTarget } from "./win-spawn.js";
 
 /**
  * Places agent CLIs are commonly installed but that may be missing from PATH
@@ -46,7 +47,8 @@ export function findBinary(
   extraDirs = knownBinDirs(),
 ): string | null {
   const dirs = [...envPath.split(delimiter).filter(Boolean), ...extraDirs];
-  const exts = process.platform === "win32" ? ["", ".cmd", ".exe"] : [""];
+  // npm also writes an extensionless sh script next to each .cmd shim; Windows can't run it.
+  const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   for (const dir of dirs)
     for (const name of names)
       for (const ext of exts) {
@@ -61,10 +63,16 @@ export type RunResult = { ok: boolean; stdout: string; stderr: string; timedOut:
 /** Runs a short command (version / auth status). Never throws. */
 export function runQuick(cmd: string, args: string[], timeoutMs = 10_000): Promise<RunResult> {
   return new Promise((resolve) => {
+    const target = spawnTarget(cmd, args);
     execFile(
-      cmd,
-      args,
-      { timeout: timeoutMs, maxBuffer: 1024 * 1024, env: { ...process.env, NO_COLOR: "1" } },
+      target.command,
+      target.args,
+      {
+        windowsVerbatimArguments: target.windowsVerbatimArguments,
+        timeout: timeoutMs,
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, NO_COLOR: "1" },
+      },
       (err, stdout, stderr) =>
         resolve({
           ok: !err,

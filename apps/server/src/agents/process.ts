@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { spawnTarget } from "./win-spawn.js";
 
 /** Lines longer than this are dropped (protects memory from a runaway agent). */
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
@@ -42,7 +43,9 @@ export class AgentProcess {
   constructor(opts: AgentProcessOptions) {
     this.command = opts.command;
     const stdin = opts.stdin ?? "pipe";
-    this.child = spawn(opts.command, opts.args, {
+    const target = spawnTarget(opts.command, opts.args);
+    this.child = spawn(target.command, target.args, {
+      windowsVerbatimArguments: target.windowsVerbatimArguments,
       cwd: opts.cwd,
       env: opts.env ?? process.env,
       stdio: [stdin, "pipe", "pipe"],

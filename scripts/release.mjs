@@ -112,9 +112,8 @@ manifest.packs = manifest.packs.map((p) => {
   return p;
 });
 
-// The DMG is the full download (website button, first installs, updater fallback). The Loom name
-// keeps download links from before the rename working.
-for (const name of [`Rig-macOS-${arch}.dmg`, `Loom-macOS-${arch}.dmg`]) {
+// The DMG is the full download (website button, Homebrew, first installs, updater fallback).
+for (const name of [`Rig-macOS-${arch}.dmg`]) {
   copyFileSync(dmg, join(upload, name));
   files.push(join(upload, name));
 }

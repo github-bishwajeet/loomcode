@@ -10,6 +10,7 @@ import { desktop } from "./lib/desktop";
 import { RigClerkProvider } from "./lib/clerk";
 import "./lib/settings"; // applies the theme before the first paint
 import { installShortcuts } from "./lib/shortcuts";
+import { startUsageCounts } from "./lib/usage";
 import { get, set } from "./store";
 import "./index.css";
 
@@ -36,6 +37,7 @@ if (mobile) {
   });
 }
 connect();
+startUsageCounts();
 installAutoConnect();
 // A rigcode://pair link that opened the app (set by the shell before this ran).
 const pairLink = (window as unknown as { __rigPairLink?: string }).__rigPairLink;

@@ -24,6 +24,8 @@ export type Settings = {
   notify: boolean;
   /** A short sound with those notifications. */
   sound: boolean;
+  /** Daily anonymous "Rig was opened" count (lib/usage.ts). null = not asked yet. */
+  usagePing: boolean | null;
 };
 
 const KEY = "rig.settings";
@@ -36,6 +38,7 @@ const DEFAULTS: Settings = {
   readAloudRate: 0.96,
   notify: true,
   sound: false,
+  usagePing: null,
 };
 
 function load(): Settings {

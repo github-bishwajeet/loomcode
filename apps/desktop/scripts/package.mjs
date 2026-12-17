@@ -324,14 +324,18 @@ function resolveClaudeSdkDir(sdkName, cacheDir) {
   } catch {
     // Cross-build: host machine doesn't have the target OS optional dependency.
   }
-  const safe = sdkName.replace(/[/@]/g, "_");
+  // The binary must match the SDK the server talks to, not whatever npm has as latest.
+  const sdkVersion = JSON.parse(
+    readFileSync(join(serverDir, "node_modules/@anthropic-ai/claude-agent-sdk/package.json"), "utf8"),
+  ).version;
+  const safe = `${sdkName.replace(/[/@]/g, "_")}-${sdkVersion}`;
   const dest = join(cacheDir, "sdk", safe);
   if (existsSync(join(dest, "package.json"))) return dest;
-  step(`Fetching ${sdkName}`);
+  step(`Fetching ${sdkName}@${sdkVersion}`);
   const tmp = join(cacheDir, `sdk-pack-${safe}`);
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
-  execFileSync("npm", ["pack", sdkName, "--pack-destination", tmp], {
+  execFileSync("npm", ["pack", `${sdkName}@${sdkVersion}`, "--pack-destination", tmp], {
     cwd: tmp,
     stdio: "inherit",
   });

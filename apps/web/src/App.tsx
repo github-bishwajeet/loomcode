@@ -16,7 +16,7 @@ import { ThreadEmptyState } from "./components/ThreadEmptyState";
 import { UsagePanel } from "./components/UsagePanel";
 import { Wordmark } from "./components/Wordmark";
 import { MenuButton } from "./components/mobile/MenuButton";
-import { NoticeStack, ServerWarnings, StatusPill } from "./components/Notices";
+import { NoticeStack, ServerWarnings, StatusPill, UsageAsk } from "./components/Notices";
 import { PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
 import { useComputers } from "./lib/computers";
 import { desktop } from "./lib/desktop";
@@ -109,6 +109,7 @@ function Main() {
               )
             )}
             {!!server?.warnings.length && <ServerWarnings warnings={server.warnings} />}
+            <UsageAsk />
           </NoticeStack>
           {(view !== "thread" || !thread) && desktop && !narrow && (
             <div className="titlebar h-[52px] shrink-0" />

@@ -1,7 +1,10 @@
-import { AlertTriangle, WifiOff, X } from "lucide-react";
+import { AlertTriangle, BarChart3, WifiOff, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
+import { setSetting, useSettings } from "@/lib/settings";
+import { usageCountsAvailable } from "@/lib/usage";
 import { cn } from "@/lib/utils";
+import { useRig } from "@/store";
 
 /**
  * Status notices float just below the title bar, centered over the content, instead of full-width
@@ -119,5 +122,47 @@ export function ServerWarnings({ warnings }: { warnings: string[] }) {
         );
       })}
     </>
+  );
+}
+
+/** Asks once whether Rig may send its daily anonymous usage count. Either answer hides it. */
+export function UsageAsk() {
+  const asked = useSettings((s) => s.usagePing !== null);
+  // Not during first-run setup: only once someone has actually used Rig.
+  const used = useRig((s) => Object.keys(s.threads).length > 0);
+  if (!usageCountsAvailable || asked || !used) return null;
+  return (
+    <div
+      role="dialog"
+      aria-label="Share anonymous usage counts"
+      className="rig-notice pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border bg-popover/95 p-3 text-popover-foreground shadow-lg shadow-black/10 backdrop-blur-md"
+    >
+      <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <BarChart3 className="size-3.5" />
+      </span>
+      <div className="min-w-0 flex-1 text-xs leading-relaxed">
+        <div className="text-[13px] font-medium text-foreground">Help count Rig users?</div>
+        <div className="text-muted-foreground">
+          Once a day Rig would send a random id, its version, your OS and which agents are ready.
+          Never paths, prompts, code or accounts. You can change this in Settings.
+        </div>
+        <div className="mt-2 flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSetting("usagePing", true)}
+            className="h-6 rounded-md bg-primary px-2.5 font-medium text-primary-foreground transition-opacity hover:opacity-90"
+          >
+            Share counts
+          </button>
+          <button
+            type="button"
+            onClick={() => setSetting("usagePing", false)}
+            className="h-6 rounded-md px-2.5 font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            No thanks
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

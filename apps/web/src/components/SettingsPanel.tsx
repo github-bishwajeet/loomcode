@@ -33,6 +33,7 @@ import { MobileSettings } from "./MobileSettings";
 import { ComputersSettings, PhoneAccountSettings } from "./mobile/PhoneSettings";
 import { activeComputer } from "../lib/computers";
 import { mobile, nativeVersion } from "../lib/native";
+import { usageCountsAvailable } from "../lib/usage";
 import { ProviderIcon } from "./ProviderIcon";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -371,6 +372,17 @@ export function SettingsPanel() {
               >
                 {desktop?.updates ? <UpdateCheckButton /> : null}
               </Row>
+              {usageCountsAvailable && (
+                <Row
+                  label="Share anonymous usage counts"
+                  hint="Once a day: a random install id, the Rig version, your OS and which agents are ready. Never paths, prompts, code or accounts."
+                >
+                  <Switch
+                    checked={s.usagePing === true}
+                    onCheckedChange={(on) => setSetting("usagePing", on)}
+                  />
+                </Row>
+              )}
               {server?.dataDir && !mobile && (
                 <Row label="Data folder" hint={server.dataDir}>
                   {desktop?.revealData && (
