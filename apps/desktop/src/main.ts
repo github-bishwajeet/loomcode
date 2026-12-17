@@ -16,6 +16,11 @@ import { loadShellEnv } from "./shell-env";
 import { Updater, type UpdateState } from "./updater";
 
 const isDev = !app.isPackaged;
+/**
+ * The macOS window buttons, centred on the UI's 52px title bar (web: .titlebar, h-[52px]). Their
+ * right end stays left of the 84px the title bars leave free (web: .titlebar-mac-inset).
+ */
+const TRAFFIC_LIGHTS = { x: 16, y: 18 };
 const DEV_URL = process.env.RIG_DEV_URL ?? "http://127.0.0.1:5173";
 
 function isLoopbackHttpOrigin(url: string) {
@@ -237,7 +242,7 @@ function createWindow() {
     title: "Rig Beta",
     backgroundColor: "#0a0a0a",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    trafficLightPosition: { x: 14, y: 14 },
+    trafficLightPosition: TRAFFIC_LIGHTS,
     show: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
@@ -308,7 +313,7 @@ function openPopOutWindow(opts: {
     title: "Rig",
     backgroundColor: "#0a0a0a",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    trafficLightPosition: { x: 14, y: 14 },
+    trafficLightPosition: TRAFFIC_LIGHTS,
     show: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),

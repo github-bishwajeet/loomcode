@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { installAutoConnect, pairWithCode } from "./components/mobile/pair";
-import { connect, request } from "./lib/connection";
+import { connect, installPhoneReconnect, request } from "./lib/connection";
 import { savePaired, useComputers } from "./lib/computers";
 import { legacyPair, mobile, native, onNative } from "./lib/native";
 import { installOffline } from "./lib/offline";
@@ -14,6 +14,7 @@ import { get, set } from "./store";
 import "./index.css";
 
 if (desktop) document.documentElement.classList.add("desktop", `desktop-${desktop.platform}`);
+let reconnectNow: (() => void) | undefined;
 if (mobile) {
   document.documentElement.classList.add("mobile");
   // Upgrading from the old native screens: keep the Mac they paired with.
@@ -21,9 +22,10 @@ if (mobile) {
   if (legacy && !useComputers.getState().computers.length)
     savePaired({ hosts: [legacy.host], port: legacy.port, token: legacy.token, name: "Mac" });
   installOffline();
+  reconnectNow = installPhoneReconnect();
   // Android back: close the drawer, leave a page, open the drawer, then leave the app.
   onNative((event, data) => {
-    if (event === "resume" && get().status !== "connected") void connect();
+    if (event === "resume") reconnectNow?.();
     if (event === "pair" && typeof data === "string") pairWithCode(data);
     if (event !== "back") return;
     const s = get();

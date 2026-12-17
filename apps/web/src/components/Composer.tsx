@@ -498,7 +498,9 @@ export function Composer(props: {
                 <Paperclip className="size-3.5" />
               </InputGroupButton>
             </span>
-            <span className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 sm:flex-nowrap">
+            {/* One row at every width: the pickers shrink (and drop their labels on a phone) before the
+                send button would ever move. */}
+            <span className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1">
               <AgentModelPicker thread={thread} events={events} />
               <ModeToggle thread={thread} agent={agent} />
               {running && empty ? (

@@ -204,11 +204,12 @@ export function AgentModelPicker({
             "cursor-pointer outline-none",
             hero
               ? "inline-flex h-10 max-w-[min(20rem,85vw)] items-center gap-2 rounded-xl border border-border/70 bg-card/80 px-3.5 text-sm font-medium text-foreground shadow-sm transition-colors hover:bg-accent/60"
-              : cn(composerControl, "max-w-[min(16rem,55vw)]"),
+              : cn(composerControl, "min-w-0 shrink max-w-[min(16rem,55vw)]"),
           )}
         >
           <ProviderIcon id={thread.provider} size={hero ? 18 : 14} />
-          <span className="truncate">{agentName}</span>
+          {/* On a phone the icon names the agent; the model is what changes. */}
+          <span className={cn("truncate", !hero && modelLabel && "max-sm:hidden")}>{agentName}</span>
           {modelLabel && (
             <span className={cn("truncate", hero ? "text-muted-foreground" : "text-muted-foreground/80")}>
               {modelLabel}
@@ -319,9 +320,13 @@ export function ModeToggle({ thread, agent }: { thread: Thread; agent: string })
     <Popover open={open} onOpenChange={setOpen}>
       <Hint text={hint}>
         <PopoverTrigger asChild>
-          <button type="button" className={cn(composerControl, "cursor-pointer outline-none")}>
+          <button
+            type="button"
+            aria-label={modeToggleLabel(thread.mode, perTool)}
+            className={cn(composerControl, "cursor-pointer outline-none")}
+          >
             <ModeIcon mode={thread.mode} />
-            <span className="truncate">{modeToggleLabel(thread.mode, perTool)}</span>
+            <span className="truncate max-sm:hidden">{modeToggleLabel(thread.mode, perTool)}</span>
             <ChevronDown />
           </button>
         </PopoverTrigger>

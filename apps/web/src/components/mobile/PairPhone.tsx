@@ -1,4 +1,4 @@
-import { ClipboardPaste, Laptop, QrCode, RefreshCw, UserRound, Wifi, WifiOff } from "lucide-react";
+import { ClipboardPaste, Laptop, QrCode, RefreshCw, UserRound, Wifi } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,6 +8,7 @@ import { useComputers } from "@/lib/computers";
 import { reconnect } from "@/lib/connection";
 import { hasNative } from "@/lib/native";
 import { set, showToast, useRig } from "../../store";
+import { PillButton, StatusPill } from "../Notices";
 import { Wordmark } from "../Wordmark";
 import { findWithAccount, pairWithCode, scanAndPair } from "./pair";
 
@@ -127,15 +128,7 @@ export function PairPhone() {
   );
 }
 
-function Banner({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-200">
-      {children}
-    </div>
-  );
-}
-
-/** Phone app: why there's no live connection, and what to do about it. */
+/** Phone app: why there's no live connection, and what to do about it. Quiet while it retries. */
 export function PhoneStatus() {
   const status = useRig((s) => s.status);
   const paired = useComputers((s) => s.computers.find((c) => c.id === s.activeId));
@@ -143,33 +136,23 @@ export function PhoneStatus() {
   if (status === "connected") return null;
   if (!paired)
     return (
-      <Banner>
-        <WifiOff className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">
-          Not connected to your Mac. You can look around.
-        </span>
-        <Button size="xs" variant="outline" onClick={() => set({ view: "settings" })}>
-          Connect
-        </Button>
-      </Banner>
+      <StatusPill
+        action={<PillButton onClick={() => set({ view: "settings" })}>Connect</PillButton>}
+      >
+        Not connected to a Mac
+      </StatusPill>
     );
+  if (status === "connecting")
+    return <StatusPill busy>Connecting to {paired.name}…</StatusPill>;
   return (
-    <Banner>
-      {status === "connecting" ? (
-        <Spinner className="size-3.5 shrink-0" />
-      ) : (
-        <WifiOff className="size-3.5 shrink-0" />
-      )}
-      <span className="min-w-0 flex-1 truncate">
-        {status === "connecting"
-          ? `Connecting to ${paired.name}…`
-          : (problem ?? `Offline. Showing what ${paired.name} last sent.`)}
-      </span>
-      {status !== "connecting" && (
-        <Button size="xs" variant="outline" onClick={reconnect}>
+    <StatusPill
+      action={
+        <PillButton onClick={reconnect}>
           <RefreshCw /> Retry
-        </Button>
-      )}
-    </Banner>
+        </PillButton>
+      }
+    >
+      <span title={problem ?? undefined}>{paired.name} is offline · showing saved threads</span>
+    </StatusPill>
   );
 }

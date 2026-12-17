@@ -1,6 +1,8 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createNodeWebSocket } from "@hono/node-ws";
 import {
@@ -42,29 +44,81 @@ function isLoopbackHost(host: string): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
 }
 
+/** Where the connection really comes from. The Host header is the client's to choose. */
+function remoteAddress(c: Context): string {
+  try {
+    return getConnInfo(c).remote.address ?? "";
+  } catch {
+    return ""; // not a node socket (tests calling app.request): treated as remote
+  }
+}
+
+export function isLoopbackAddress(address: string): boolean {
+  return (
+    address === "127.0.0.1" ||
+    address === "::1" ||
+    address === "::ffff:127.0.0.1" ||
+    /^(::ffff:)?127\.\d+\.\d+\.\d+$/.test(address)
+  );
+}
+
 /**
- * Local desktop/web (loopback + allowed origin) needs no token.
- * LAN / mobile must present the pairing token, or a Clerk JWT for the linked account.
+ * Failed sign-ins per address. After {@link MAX_FAILURES} in {@link FAILURE_WINDOW_MS}, that
+ * address is refused for the rest of the window, so the pairing code can't be guessed on the LAN.
+ */
+const MAX_FAILURES = 10;
+const FAILURE_WINDOW_MS = 5 * 60_000;
+const failures = new Map<string, { count: number; since: number }>();
+
+export function isLockedOut(address: string, now = Date.now()): boolean {
+  const f = failures.get(address);
+  if (!f) return false;
+  if (now - f.since > FAILURE_WINDOW_MS) {
+    failures.delete(address);
+    return false;
+  }
+  return f.count >= MAX_FAILURES;
+}
+
+export function recordFailure(address: string, now = Date.now()) {
+  const f = failures.get(address);
+  if (!f || now - f.since > FAILURE_WINDOW_MS) failures.set(address, { count: 1, since: now });
+  else f.count++;
+  if (failures.size > 10_000) failures.clear(); // bounded; a flood only resets the counts
+}
+
+/** Compares secrets in constant time, so response timing doesn't leak how much matched. */
+export function sameSecret(a: string, b: string): boolean {
+  const x = createHash("sha256").update(a).digest();
+  const y = createHash("sha256").update(b).digest();
+  return timingSafeEqual(x, y) && a.length === b.length;
+}
+
+/**
+ * This machine's own desktop/web app (a loopback connection, to a loopback host, from an allowed
+ * origin) needs no token. Everything else, including LAN requests that claim a loopback Host,
+ * must present the pairing token or a Clerk JWT for the linked account.
  */
 export async function authorizeClient(c: Context): Promise<Response | null> {
-  const host = requestHost(c);
-  const loopback = isLoopbackHost(host);
+  const address = remoteAddress(c);
   const origin = c.req.header("origin");
-  if (loopback) {
+  if (isLoopbackAddress(address) && isLoopbackHost(requestHost(c))) {
     if (!isAllowedOrigin(origin)) return c.text("Forbidden origin", 403);
     return null;
   }
   const pairing = loadPairing();
   if (!pairing.enabled) return c.text("Mobile pairing is off", 403);
+  if (isLockedOut(address)) return c.text("Too many attempts. Try again in a few minutes.", 429);
   const token =
     c.req.query("token") ??
     c.req.query("clerkJwt") ??
     c.req.header("x-rig-token") ??
     c.req.header("authorization")?.replace(/^Bearer\s+/i, "") ??
     "";
-  if (!token) return c.text("Unauthorized", 401);
-  if (token === pairing.token) return null;
-  if (await clerkJwtMatchesLinkedAccount(token)) return null;
+  if (token && sameSecret(token, pairing.token)) return null;
+  // Only something shaped like a JWT is worth verifying.
+  if (token.split(".").length === 3 && (await clerkJwtMatchesLinkedAccount(token))) return null;
+  recordFailure(address);
   return c.text("Unauthorized", 401);
 }
 

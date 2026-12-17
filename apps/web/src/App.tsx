@@ -1,4 +1,3 @@
-import { AlertTriangle, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
@@ -17,11 +16,13 @@ import { ThreadEmptyState } from "./components/ThreadEmptyState";
 import { UsagePanel } from "./components/UsagePanel";
 import { Wordmark } from "./components/Wordmark";
 import { MenuButton } from "./components/mobile/MenuButton";
+import { NoticeStack, ServerWarnings, StatusPill } from "./components/Notices";
 import { PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
 import { useComputers } from "./lib/computers";
 import { desktop } from "./lib/desktop";
 import { mobile } from "./lib/native";
-import { useNarrow } from "./lib/narrow";
+import { useMacInset, useNarrow } from "./lib/narrow";
+import { cn } from "./lib/utils";
 import {
   applyPopOutSelection,
   bootPopOutParams,
@@ -56,6 +57,7 @@ function Main() {
   const [returning] = useState(() => hasBooted());
   const showStatus = useConnectionBanner(status) && !mobile;
   const narrow = useNarrow();
+  const macInset = useMacInset();
   const paired = useComputers((s) => s.activeId !== null);
 
   // Detached windows: select ?threadId= / ?groupId= once the snapshot is in, and clear
@@ -91,34 +93,35 @@ function Main() {
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
-      {mobile && <PhoneStatus />}
-      {showStatus && (
-        <div className="flex min-w-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
-          <WifiOff className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">
-            {status === "disconnected"
-              ? "Lost connection to the Rig server. Reconnecting…"
-              : "Connecting to Rig…"}
-          </span>
-        </div>
-      )}
-      {server?.warnings.map((w) => (
-        <div
-          key={w}
-          className="flex min-w-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200"
-        >
-          <AlertTriangle className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{w}</span>
-        </div>
-      ))}
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!popout && <SidebarFrame />}
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-          {(view !== "thread" || !thread) && desktop && (
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          <NoticeStack>
+            {mobile ? (
+              <PhoneStatus />
+            ) : (
+              showStatus && (
+                <StatusPill busy>
+                  {status === "disconnected"
+                    ? "Lost connection to Rig. Reconnecting…"
+                    : "Connecting to Rig…"}
+                </StatusPill>
+              )
+            )}
+            {!!server?.warnings.length && <ServerWarnings warnings={server.warnings} />}
+          </NoticeStack>
+          {(view !== "thread" || !thread) && desktop && !narrow && (
             <div className="titlebar h-[52px] shrink-0" />
           )}
+          {/* Narrow layout: one bar, which in the desktop app is also the title bar. */}
           {narrow && (view !== "thread" || !thread) && (
-            <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+            <div
+              className={cn(
+                "flex h-12 shrink-0 items-center gap-2 border-b px-3",
+                desktop && "titlebar h-[52px]",
+                macInset && "titlebar-mac-inset",
+              )}
+            >
               <MenuButton />
               {view === "thread" ? (
                 <Wordmark className="h-3 text-foreground" />

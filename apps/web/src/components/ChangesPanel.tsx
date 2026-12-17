@@ -28,6 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { suggestCommitMessage } from "@/lib/suggest-commit-message";
 import { request } from "../lib/connection";
+import { useMacInset } from "../lib/narrow";
 import { takeShipNow } from "../lib/shortcuts";
 import { showToast } from "../store";
 import { ActionButton } from "./ActionButton";
@@ -63,6 +64,7 @@ export function ChangesPanel({
   /** Suggested pull request title (the thread's). */
   defaultTitle?: string;
 }) {
+  const macInset = useMacInset();
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -229,7 +231,12 @@ export function ChangesPanel({
 
   return (
     <aside className="flex shrink-0 flex-col border-l bg-sidebar max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 md:w-[26rem] md:max-w-[45%]">
-      <div className="titlebar flex h-[52px] shrink-0 items-center gap-2 border-b px-3">
+      <div
+        className={cn(
+          "titlebar flex h-[52px] shrink-0 items-center gap-2 border-b px-3",
+          macInset && "titlebar-mac-inset",
+        )}
+      >
         <span className="text-sm font-medium">Changes</span>
         {status?.isRepo && (
           <span className="flex min-w-0 items-center gap-1 truncate font-mono text-xs text-muted-foreground">

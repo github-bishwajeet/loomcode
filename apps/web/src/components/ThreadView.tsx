@@ -53,7 +53,7 @@ import { revealFindMatch, ThreadFindBar, type FindMatch } from "./ThreadFind";
 import { ThreadIntegrations } from "./ThreadIntegrations";
 import { ThreadRail, type RailMark } from "./ThreadRail";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
-import { useNarrow } from "../lib/narrow";
+import { useMacInset, useNarrow } from "../lib/narrow";
 import { MenuButton } from "./mobile/MenuButton";
 
 const EMPTY: ThreadEvent[] = [];
@@ -76,6 +76,7 @@ function useAgentName(thread: Thread) {
 
 export function ThreadView({ thread }: { thread: Thread }) {
   const narrow = useNarrow();
+  const macInset = useMacInset();
   const events = useRig((s) => s.events[thread.id] ?? EMPTY);
   // Only whether text is streaming; the text itself is read by <LiveReply>, so a streaming reply
   // doesn't re-render the whole thread.
@@ -438,8 +439,13 @@ export function ThreadView({ thread }: { thread: Thread }) {
     <MediaGalleryProvider items={gallery}>
     <div className="flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="titlebar pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-background after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-gradient-to-b after:from-background after:via-background/45 after:to-transparent after:content-['']">
-          <div className="pointer-events-auto flex h-full items-center gap-2 px-3 md:px-5">
+        <header className="titlebar pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-background [.desktop_&]:h-[52px] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-gradient-to-b after:from-background after:via-background/45 after:to-transparent after:content-['']">
+          <div
+            className={cn(
+              "pointer-events-auto flex h-full items-center gap-2 px-3 md:px-5",
+              macInset && "titlebar-mac-inset",
+            )}
+          >
             <MenuButton />
             <div className="flex min-w-0 flex-1 items-center gap-1 text-xs">
               {project && (
@@ -501,7 +507,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
         />
 
         {thread.archivedAt && (
-          <div className="relative z-20 flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 pt-12 text-2xs text-muted-foreground">
+          <div className="relative z-20 flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 pt-12 text-2xs [.desktop_&]:pt-[52px] text-muted-foreground">
             This thread is archived. Sending a message brings it back.
             <Button
               variant="outline"
@@ -556,7 +562,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
           }}
           className={cn(
             "rig-scroll absolute inset-0",
-            !thread.archivedAt && "pt-12",
+            !thread.archivedAt && "pt-12 [.desktop_&]:pt-[52px]",
             events.length === 0 && !running && "flex flex-col",
           )}
         >

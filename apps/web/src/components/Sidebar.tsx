@@ -80,7 +80,7 @@ import { addThreadToGroup, ThreadGroupsSection } from "./ThreadGroupsSection";
 import { Wordmark } from "./Wordmark";
 
 /** Wide enough on macOS that the border toggle clears the traffic lights. */
-const SIDEBAR_COLLAPSED = desktop?.platform === "darwin" ? 80 : 48;
+const SIDEBAR_COLLAPSED = desktop?.platform === "darwin" ? 84 : 48;
 
 /** Keep enough room for the main pane; otherwise honor the preferred pixel width. */
 function fitSidebarWidth(
@@ -278,7 +278,7 @@ function WideSidebarFrame() {
         title={open ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "sidebar-toggle absolute top-[14px] right-0 z-50 flex size-8 translate-x-1/2 items-center justify-center",
+          "sidebar-toggle absolute top-[10px] right-0 z-50 flex size-8 translate-x-1/2 items-center justify-center",
           "outline-none hover:[&>span]:bg-sidebar-accent hover:[&>span]:text-foreground",
           "focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-ring/50",
         )}

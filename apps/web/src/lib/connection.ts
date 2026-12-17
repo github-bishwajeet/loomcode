@@ -57,6 +57,11 @@ export function serverUrl(path: string): string {
   return `${base}${path}${auth ? `${path.includes("?") ? "&" : "?"}${auth}` : ""}`;
 }
 
+/** Background retries run quietly: the store (and so the screen) only changes when this does. */
+function setProblem(problem: string | null) {
+  if (useComputers.getState().problem !== problem) useComputers.setState({ problem });
+}
+
 /** Phone app: opens a socket to every address the Mac had and keeps the first that answers. */
 async function openPaired(): Promise<WebSocket> {
   const c = activeComputer();
@@ -65,7 +70,7 @@ async function openPaired(): Promise<WebSocket> {
   if (!auth) {
     const jwt = await native("token", {}).catch(() => null);
     if (!jwt) {
-      useComputers.setState({ problem: "Sign in again in Settings to reach your Mac." });
+      setProblem("Sign in again in Settings to reach your Mac.");
       throw new Error("no account token");
     }
     auth = `clerkJwt=${encodeURIComponent(jwt)}`;
@@ -96,13 +101,13 @@ async function openPaired(): Promise<WebSocket> {
     if (winner.host !== c.lastHost) updateComputer(c.id, { lastHost: winner.host });
     phoneAuth = auth;
     phoneBase = `http://${winner.host}:${c.port}`;
-    useComputers.setState({ problem: null });
+    setProblem(null);
     return winner.socket;
   } catch (err) {
     for (const t of tries) t.socket.close();
-    useComputers.setState({
-      problem: `Can't reach ${c.name}. Check it's on the same Wi‑Fi, Rig is open there, and Wi‑Fi pairing is on in Settings → Mobile.`,
-    });
+    setProblem(
+      `Can't reach ${c.name}. Check it's on the same Wi‑Fi, Rig is open there, and Wi‑Fi pairing is on in Settings → Mobile.`,
+    );
     throw err;
   }
 }
@@ -111,6 +116,9 @@ async function openPaired(): Promise<WebSocket> {
 export function reconnect() {
   clearTimeout(retryTimer);
   retryMs = 500;
+  phoneRetry = 0;
+  attempting = false;
+  attemptGen++; // an attempt still in flight (e.g. to the Mac before a switch) is dropped
   const old = ws;
   ws = null;
   old?.close();
@@ -142,21 +150,35 @@ function flushDeferred() {
   for (const d of batch) sendCommand(d.command, d.resolve, d.reject);
 }
 
-export async function connect() {
+/**
+ * Connects to the server. `quiet` (the phone's background retries) leaves the status as it is
+ * until a connection works, so an offline phone doesn't redraw on every attempt.
+ */
+export async function connect(quiet = false) {
   clearTimeout(retryTimer);
   if (mobile && !activeComputer()) {
     // Nothing to connect to until a Mac is paired; the app stays usable offline.
     rejectInflight("Not connected to a Mac");
-    set({ status: "disconnected" });
+    if (get().status !== "disconnected") set({ status: "disconnected" });
     return;
   }
-  set({ status: get().status === "connected" ? "connected" : "connecting" });
+  if (attempting) return;
+  if (!quiet && get().status !== "connected") set({ status: "connecting" });
+  attempting = true;
+  const gen = attemptGen;
   let socket: WebSocket;
   try {
     socket = mobile ? await openPaired() : new WebSocket(await locateServer());
   } catch {
+    if (gen !== attemptGen) return;
+    attempting = false;
     return scheduleReconnect();
   }
+  if (gen !== attemptGen) {
+    socket.close();
+    return;
+  }
+  attempting = false;
   if (ws && ws !== socket) {
     socket.close(); // another attempt won
     return;
@@ -179,6 +201,7 @@ export async function connect() {
     rejectInflight("Disconnected from Rig server");
     queued.clear();
     set({ status: "disconnected", streaming: {}, thinking: {} });
+    phoneRetry = 0;
     scheduleReconnect();
   };
 }
@@ -255,15 +278,46 @@ function notifyAbout(e: ThreadEvent) {
   void notify(thread.title, body, () => selectThread(thread.id));
 }
 
+/**
+ * Phone retry schedule: a few quick tries after a drop, then every 30 s, then every minute. The
+ * app also tries at once when it comes back to the front or the network changes (see
+ * installPhoneReconnect), and not at all while it's in the background.
+ */
+const PHONE_RETRY_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
+let phoneRetry = 0;
+let attempting = false;
+let attemptGen = 0;
+
 function scheduleReconnect() {
+  clearTimeout(retryTimer);
   if (mobile) {
     // Offline on a phone: commands waiting for the socket get the offline answer instead.
     for (const d of deferred.splice(0)) offlineRequest(d.command).then(d.resolve, d.reject);
-    set({ status: "disconnected" });
-  } else if (get().status !== "connecting") set({ status: "disconnected" });
-  clearTimeout(retryTimer);
+    if (get().status !== "disconnected") set({ status: "disconnected" });
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const ms = PHONE_RETRY_MS[Math.min(phoneRetry++, PHONE_RETRY_MS.length - 1)] as number;
+    retryTimer = setTimeout(() => void connect(true), ms);
+    return;
+  }
+  if (get().status !== "connecting") set({ status: "disconnected" });
   retryTimer = setTimeout(connect, retryMs);
-  retryMs = Math.min(retryMs * 2, mobile ? 10_000 : 5000);
+  retryMs = Math.min(retryMs * 2, 5000);
+}
+
+/** Phone app: try right away when the app is back in front or the network comes back. */
+export function installPhoneReconnect() {
+  if (!mobile) return;
+  const now = () => {
+    if (get().status === "connected" || ws) return;
+    phoneRetry = 0;
+    void connect(true);
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") now();
+    else clearTimeout(retryTimer);
+  });
+  window.addEventListener("online", now);
+  return now;
 }
 
 export function request<T = unknown>(command: Command): Promise<T> {

@@ -143,13 +143,16 @@ body,
   -webkit-app-region: drag;
   user-select: none;
 }
-.desktop .titlebar button,
-.desktop .titlebar input,
-.desktop .sidebar-toggle {
+/* Anything you can click in a title bar, and everything that opens over one (menus, popovers,
+   dialogs, toasts, notices), is carved out of the drag region; otherwise the window takes the
+   click and starts moving instead. */
+.desktop .titlebar :is(button, input, textarea, select, a, label, [role="button"], [role="tab"], [role="slider"], [contenteditable="true"]),
+.desktop .sidebar-toggle,
+.desktop :is([data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-sonner-toaster], .rig-notice) {
   -webkit-app-region: no-drag;
 }
 .desktop-darwin .titlebar-mac-inset {
-  padding-left: 80px;
+  padding-left: 84px;
 }
 .desktop-darwin .titlebar {
   min-height: 44px;
