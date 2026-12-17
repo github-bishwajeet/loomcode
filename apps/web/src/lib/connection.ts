@@ -30,6 +30,16 @@ export function onInstallProgress(fn: (msg: InstallProgressMsg) => void) {
   return () => installListeners.delete(fn);
 }
 
+export type LocalProgressMsg = Extract<ServerMessage, { type: "local.progress" }>;
+const localListeners = new Set<(msg: LocalProgressMsg) => void>();
+/** Local model downloads and the Ollama install. */
+export function onLocalProgress(fn: (msg: LocalProgressMsg) => void) {
+  localListeners.add(fn);
+  return () => {
+    localListeners.delete(fn);
+  };
+}
+
 let ws: Sock | null = null;
 let retryMs = 500;
 let nextId = 0;
@@ -606,6 +616,9 @@ function onMessage(msg: ServerMessage) {
     }
     case "providers.installProgress":
       for (const fn of installListeners) fn(msg);
+      return;
+    case "local.progress":
+      for (const fn of localListeners) fn(msg);
       return;
     case "delta":
       queueDelta(msg.threadId, msg.text, msg.reasoning === true);

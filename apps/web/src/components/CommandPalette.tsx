@@ -2,8 +2,10 @@
 
 import {
   Bot,
+  Boxes,
   ChartColumn,
   FolderPlus,
+  Gauge,
   GitBranch,
   MessageSquare,
   MessageSquarePlus,
@@ -66,7 +68,9 @@ export function CommandPalette() {
 
   const close = () => setOpen(false);
 
-  const toggleView = (view: "agents" | "sync" | "usage" | "settings") => {
+  const toggleView = (
+    view: "agents" | "sync" | "usage" | "models" | "activity" | "settings",
+  ) => {
     const current = get().view;
     set({ view: current === view ? "thread" : view });
   };
@@ -168,6 +172,22 @@ export function CommandPalette() {
       Icon: ChartColumn,
       run: () => {
         toggleView("usage");
+      },
+    },
+    {
+      id: "models",
+      label: "Local models",
+      Icon: Boxes,
+      run: () => {
+        toggleView("models");
+      },
+    },
+    {
+      id: "activity",
+      label: "Activity",
+      Icon: Gauge,
+      run: () => {
+        toggleView("activity");
       },
     },
     {

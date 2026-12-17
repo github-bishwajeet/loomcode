@@ -61,7 +61,7 @@ function threadOrder() {
     );
 }
 
-function toggleView(view: "agents" | "sync" | "usage" | "settings") {
+function toggleView(view: "agents" | "sync" | "usage" | "models" | "activity" | "settings") {
   const current = get().view;
   set({ view: current === view ? "thread" : view });
 }

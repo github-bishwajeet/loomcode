@@ -24,6 +24,7 @@ import { JsonRpcPeer, RpcError } from "../agents/json-rpc.js";
 import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
 import { VERSION } from "../config.js";
+import { opencodeLocalModels, opencodeOllamaProvider } from "../local-models.js";
 import { cliDetector } from "./registry.js";
 import {
   type ApprovalRequest,
@@ -769,7 +770,17 @@ export const opencodeSpec: AcpSpec = {
       existing = obj(JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}"));
     } catch {}
     const permission = { ...obj(existing.permission), edit: "ask", bash: "ask", webfetch: "ask" };
-    return { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...existing, permission }) };
+    // Free local models from Rig's Local models panel (Ollama), unless the user configured their own.
+    const ollama = opencodeOllamaProvider();
+    const provider = obj(existing.provider);
+    const withLocal = ollama && !provider.ollama ? { ...provider, ollama } : existing.provider;
+    return {
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        ...existing,
+        permission,
+        ...(withLocal ? { provider: withLocal } : {}),
+      }),
+    };
   },
   minVersion: "1.19.0",
   install: "npm install -g opencode-ai",
@@ -780,13 +791,19 @@ export const opencodeSpec: AcpSpec = {
       ? `OpenCode couldn't reach its model provider. Run \`opencode auth login\` in Terminal, then try again.\n\n${m}`
       : m,
   listModels: async (bin) => {
-    const r = await runQuick(bin, ["models"], 20_000);
-    if (!r.ok) return [];
-    return r.stdout
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => /^[\w.-]+\/[\w.:/-]+$/.test(l))
-      .map((id) => ({ id, label: id }));
+    const [r, local] = await Promise.all([
+      runQuick(bin, ["models"], 20_000),
+      opencodeLocalModels().catch(() => []),
+    ]);
+    const listed = r.ok
+      ? r.stdout
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => /^[\w.-]+\/[\w.:/-]+$/.test(l))
+          .map((id) => ({ id, label: id }))
+      : [];
+    const ids = new Set(local.map((m) => m.id));
+    return [...local, ...listed.filter((m) => !ids.has(m.id))];
   },
 };
 

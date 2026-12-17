@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ActivityPanel } from "./components/ActivityPanel";
 import { AgentsPanel } from "./components/AgentsPanel";
+import { LocalModelsPanel } from "./components/LocalModelsPanel";
 import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmHost } from "./components/confirm";
 import { Intro } from "./components/Intro";
@@ -127,7 +129,9 @@ function Main() {
               {view === "thread" ? (
                 <Wordmark className="h-3 text-foreground" />
               ) : (
-                <span className="text-sm font-medium capitalize">{view}</span>
+                <span className="text-sm font-medium capitalize">
+                  {view === "models" ? "Local models" : view}
+                </span>
               )}
             </div>
           )}
@@ -137,6 +141,10 @@ function Main() {
             <SyncPanel />
           ) : view === "usage" ? (
             <UsagePanel />
+          ) : view === "models" ? (
+            <LocalModelsPanel />
+          ) : view === "activity" ? (
+            <ActivityPanel />
           ) : view === "settings" ? (
             <SettingsPanel />
           ) : thread ? (

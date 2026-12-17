@@ -16,6 +16,11 @@ happen and approve each change before it runs. You can also follow and approve f
   then merge it back with one click.
 - **Your phone as a remote, anywhere.** The Android app shows the same threads. Approve edits and
   send follow-ups from the couch or the train while the agents run on your computer.
+- **Free models that run on your computer.** Local models installs a short list of open models
+  (Qwen, Llama, gpt-oss, Devstral) through [Ollama](https://ollama.com), shows the disk and memory
+  each needs, and offers them in OpenCode. No account and nothing leaves your machine.
+- **Activity.** Live CPU, memory and disk, the apps using the most, and suggestions with a Quit
+  button. Rig only quits your own apps, never system processes or itself.
 - **Local and free.** Threads live in a SQLite file on your machine. Rig is open source and has no
   paid tier.
 
@@ -77,6 +82,8 @@ own service exactly as it does in a terminal. Rig sends nothing else unless you 
   OS and which agents are ready. Never paths, prompts, code or account details. Toggle it in
   **Settings → About**.
 - **Rig account (optional):** only used so your phone can find your computer.
+- **Local models:** downloaded from Ollama's library, which checks each file's sha256. Prompts go
+  to Ollama on your own machine only.
 - **Relay (off until you turn it on):** when the phone is away from your Wi‑Fi, its messages go
   through `relay.jeetstack.com` (`apps/relay`). They (chat images included) are end-to-end encrypted with a
   key only your computer and your paired phones have, so the relay can't read or change them.

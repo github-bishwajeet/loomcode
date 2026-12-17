@@ -86,7 +86,9 @@ import {
   handoffResult,
   listSubagents,
 } from "./wave-agents.js";
+import { quitProcesses, systemStats } from "./activity.js";
 import { detectIntegrations } from "./integrations-detect.js";
+import { LocalModels } from "./local-models.js";
 import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
 import { listForges, listIssues, listPrStacks, listRepos } from "./wave-git.js";
 import {
@@ -179,7 +181,12 @@ export class Orchestrator {
     this.maxRunning = opts.maxRunning ?? envNumber("RIG_MAX_RUNNING_TURNS", 8);
     this.worktreeRoot = opts.worktreeRoot ?? join(dataDir(), "worktrees");
     this.terminals = new Terminals(broadcast);
+    this.local = new LocalModels(broadcast, () => {
+      void this.providers.refresh().then((providers) => broadcast({ type: "providers", providers }));
+    });
   }
+
+  private local: LocalModels;
 
   private terminals: Terminals;
 
@@ -560,6 +567,40 @@ export class Orchestrator {
       }
       case "media.get":
         return mediaOverSocket(cmd.url);
+      case "local.status":
+        return this.local.status();
+      case "local.installRuntime":
+        try {
+          await this.local.installRuntime();
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+        this.local.onChangeNow();
+        return this.local.status();
+      case "local.pull":
+        try {
+          await this.local.pull(cmd.model);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+        return { ok: true as const };
+      case "local.cancel":
+        this.local.cancel(cmd.model);
+        return { ok: true as const };
+      case "local.delete":
+        try {
+          await this.local.remove(cmd.model);
+        } catch (err) {
+          throw new UserError((err as Error).message);
+        }
+        return this.local.status();
+      case "local.unload":
+        await this.local.unload(cmd.model);
+        return { ok: true as const };
+      case "system.stats":
+        return systemStats();
+      case "system.quit":
+        return quitProcesses(cmd.pids, cmd.force === true);
       case "pairing.setRelay": {
         setRelayEnabled(cmd.enabled);
         applyRelay();
@@ -806,6 +847,7 @@ export class Orchestrator {
   /** Aborts every running turn and waits briefly for them to settle (dev reload must not hang). */
   async shutdown() {
     this.terminals.shutdown();
+    this.local.stop();
     const turns = [...this.running.values()];
     for (const t of turns) t.abort.abort();
     if (turns.length) {

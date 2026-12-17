@@ -3,12 +3,14 @@ import {
   Archive,
   ArchiveRestore,
   Bot,
+  Boxes,
   ChartColumn,
   ChevronRight,
   FolderMinus,
   FolderOpen,
   FolderPlus,
   FolderSync,
+  Gauge,
   GitBranch,
   Layers,
   MoreHorizontal,
@@ -239,6 +241,12 @@ function WideSidebarFrame() {
             </IconButton>
             <IconButton label="Usage (⌘U)" side="right" onClick={() => set({ view: "usage" })}>
               <ChartColumn className="size-4" />
+            </IconButton>
+            <IconButton label="Local models" side="right" onClick={() => set({ view: "models" })}>
+              <Boxes className="size-4" />
+            </IconButton>
+            <IconButton label="Activity" side="right" onClick={() => set({ view: "activity" })}>
+              <Gauge className="size-4" />
             </IconButton>
             <IconButton label="Settings (⌘,)" side="right" onClick={() => set({ view: "settings" })}>
               <Settings className="size-4" />
@@ -481,6 +489,28 @@ export function Sidebar() {
         >
           <ChartColumn /> Usage
           <Kbd className="ml-auto opacity-50">⌘U</Kbd>
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "models" })}
+          title="Free models that run on this computer"
+          className={cn(
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
+            view === "models" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <Boxes /> Local models
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "activity" })}
+          title="CPU, memory and busy apps"
+          className={cn(
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
+            view === "activity" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <Gauge /> Activity
         </Button>
         <Button
           variant="ghost"

@@ -238,6 +238,95 @@ export const UsageProviderRow = z.object({
 export type UsageProviderRow = z.infer<typeof UsageProviderRow>;
 
 /** Aggregated spend/tokens across all Rig threads for a time window. */
+// ---------- Local models and Activity ----------
+
+/** An Ollama model name such as `qwen3:8b`. */
+export const LocalModelName = z
+  .string()
+  .max(120)
+  .regex(/^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?$/);
+
+export interface LocalCatalogModel {
+  /** Ollama tag, e.g. `qwen3:8b`. */
+  id: string;
+  name: string;
+  /** Who made it. */
+  maker: string;
+  /** One line on what it's good at. */
+  blurb: string;
+  /** Download size in bytes (approximate until installed). */
+  sizeBytes: number;
+  /** Memory it needs to run comfortably, in bytes. */
+  memoryBytes: number;
+  /** Highlighted as a good first pick for this machine. */
+  recommended?: boolean;
+  license: string;
+  /** Model page on ollama.com. */
+  url: string;
+}
+
+export interface LocalInstalledModel {
+  id: string;
+  sizeBytes: number;
+  /** Loaded in memory right now. */
+  loadedBytes: number | null;
+  inCatalog: boolean;
+}
+
+export interface LocalModelsStatus {
+  runtime: {
+    installed: boolean;
+    running: boolean;
+    version: string | null;
+    /** How Rig would install it, or null when it can't do it here. */
+    installCommand: string | null;
+    downloadUrl: string;
+  };
+  catalog: LocalCatalogModel[];
+  installed: LocalInstalledModel[];
+  /** Model downloads in flight. */
+  pulling: { id: string; completed: number; total: number; status: string }[];
+  disk: { freeBytes: number; totalBytes: number; modelsBytes: number };
+  memoryBytes: number;
+  /** Agents that can use these models in Rig. */
+  agents: { opencode: boolean };
+}
+
+export interface ActivityApp {
+  /** Display name (app bundle name or process name). */
+  name: string;
+  /** Root process ids to signal when quitting. */
+  pids: number[];
+  processes: number;
+  cpu: number;
+  memoryBytes: number;
+  /** Can't be quit from Rig (system process, another user, or Rig itself). */
+  protected: boolean;
+  /** Path of the main executable, for the tooltip. */
+  path: string;
+}
+
+export interface ActivitySuggestion {
+  id: string;
+  level: "info" | "warning";
+  title: string;
+  detail: string;
+  action:
+    | { kind: "quit"; label: string; pids: number[]; name: string }
+    | { kind: "unload"; label: string; model: string }
+    | null;
+}
+
+export interface SystemStats {
+  at: number;
+  platform: string;
+  cpu: { percent: number; cores: number; model: string; load: number[] };
+  memory: { totalBytes: number; usedBytes: number; swapUsedBytes: number; swapTotalBytes: number };
+  disk: { freeBytes: number; totalBytes: number };
+  apps: ActivityApp[];
+  suggestions: ActivitySuggestion[];
+}
+
 export const UsageSummary = z.object({
   range: UsageRange,
   since: z.number(),
@@ -543,6 +632,24 @@ export const Command = z.discriminatedUnion("type", [
   }),
   /** Checks the tools Rig itself needs (Git). Returns SystemCheck[]. */
   z.object({ type: z.literal("system.check") }),
+  /** Local models (Ollama): runtime state, catalog and installed models. Returns LocalModelsStatus. */
+  z.object({ type: z.literal("local.status") }),
+  /** Installs the Ollama runtime (Homebrew on macOS, winget on Windows). */
+  z.object({ type: z.literal("local.installRuntime") }),
+  /** Downloads a catalog model. Progress arrives as `local.progress`. */
+  z.object({ type: z.literal("local.pull"), model: LocalModelName }),
+  z.object({ type: z.literal("local.cancel"), model: LocalModelName }),
+  z.object({ type: z.literal("local.delete"), model: LocalModelName }),
+  /** Frees the memory a loaded model holds without deleting it. */
+  z.object({ type: z.literal("local.unload"), model: LocalModelName }),
+  /** CPU, memory, disk and the busiest apps. Returns SystemStats. */
+  z.object({ type: z.literal("system.stats") }),
+  /** Quits apps from Activity. Only the user's own, unprotected processes. */
+  z.object({
+    type: z.literal("system.quit"),
+    pids: z.array(z.number().int().positive()).min(1).max(64),
+    force: z.boolean().optional(),
+  }),
   /** Aggregated cost/token usage across threads. Returns UsageSummary. */
   z.object({
     type: z.literal("usage.summary"),
@@ -841,6 +948,16 @@ export type ServerMessage =
       /** 0–100; omit or null while indeterminate. */
       percent?: number | null;
       /** Latest installer line for the UI. */
+      line?: string;
+      error?: string;
+    }
+  /** Live progress while a local model downloads. */
+  | {
+      type: "local.progress";
+      model: string;
+      status: "running" | "done" | "error" | "cancelled";
+      completed: number;
+      total: number;
       line?: string;
       error?: string;
     }
