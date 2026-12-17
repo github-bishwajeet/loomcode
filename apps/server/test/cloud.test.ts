@@ -43,6 +43,17 @@ describe("secrets stay home", () => {
     expect(looksSecret("x.txt", "token: ghp_0123456789abcdefghijklmnopqrstuvwxyzAB")).toBe(true);
     expect(looksSecret("x.txt", "-----BEGIN OPENSSH PRIVATE KEY-----")).toBe(true);
     expect(looksSecret("x.txt", "just some notes")).toBe(false);
+    // Assembled here so no key-shaped text sits in the repo (GitHub's push protection).
+    const fill = "x".repeat(40);
+    for (const key of [
+      `lin_${"api"}_${fill}`,
+      `ATA${"TT"}3x${fill}`,
+      `h${"f"}_${fill}`,
+      `xa${"pp"}-1-A0123456789-${fill}`,
+      `sk_${"test"}_${fill}`,
+    ])
+      expect(redactSecrets(`my key is ${key} ok`)).toBe("my key is [removed by Rig] ok");
+    expect(redactSecrets("the lin_api_… prefix")).toBe("the lin_api_… prefix");
   });
 
   it("drops only the files whose changes add a secret", () => {
@@ -68,7 +79,7 @@ describe("secrets stay home", () => {
   });
 
   it("redacts credentials quoted in transcripts", () => {
-    expect(redactSecrets("cat .env → AKIAABCDEFGHIJKLMNOP done")).toBe(
+    expect(redactSecrets(`cat .env → ${"AKIA"}${"Q".repeat(16)} done`)).toBe(
       "cat .env → [removed by Rig] done",
     );
   });
