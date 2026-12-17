@@ -1,5 +1,6 @@
 import type {
   Command,
+  PairingStatus,
   ServerLocation,
   ServerMessage,
   ThreadEvent,
@@ -10,7 +11,14 @@ import { activeComputer, updateComputer, useComputers } from "./computers";
 import { mobile, native } from "./native";
 import { draftsOf, drainQueue, isDraftId, offlineRequest, syncDrafts } from "./offline";
 import { applyPopOutSelection, bootPopOutParams } from "./pop-out-params";
+import { RelaySocket } from "./relay-socket";
 import { notify } from "./settings";
+
+/** A direct WebSocket, or the relay's look-alike when the phone is away from the Mac's Wi‑Fi. */
+type Sock = WebSocket | RelaySocket;
+const OPEN = 1;
+/** `lastHost` value meaning the relay answered last time. */
+const VIA_RELAY = "relay";
 
 export type InstallProgressMsg = Extract<ServerMessage, { type: "providers.installProgress" }>;
 const installListeners = new Set<(msg: InstallProgressMsg) => void>();
@@ -21,7 +29,7 @@ export function onInstallProgress(fn: (msg: InstallProgressMsg) => void) {
   return () => installListeners.delete(fn);
 }
 
-let ws: WebSocket | null = null;
+let ws: Sock | null = null;
 let retryMs = 500;
 let nextId = 0;
 const loading = new Set<string>();
@@ -51,7 +59,8 @@ let phoneBase = "";
 export function serverUrl(path: string): string {
   if (!mobile || !path.startsWith("/")) return path;
   const c = activeComputer();
-  const base = phoneBase || (c ? `http://${c.lastHost ?? c.hosts[0]}:${c.port}` : "");
+  const lan = c?.lastHost && c.lastHost !== VIA_RELAY ? c.lastHost : c?.hosts[0];
+  const base = phoneBase || (c && lan ? `http://${lan}:${c.port}` : "");
   const auth = phoneAuth || (c?.token ? `token=${encodeURIComponent(c.token)}` : "");
   if (!base) return path;
   return `${base}${path}${auth ? `${path.includes("?") ? "&" : "?"}${auth}` : ""}`;
@@ -62,53 +71,143 @@ function setProblem(problem: string | null) {
   if (useComputers.getState().problem !== problem) useComputers.setState({ problem });
 }
 
-/** Phone app: opens a socket to every address the Mac had and keeps the first that answers. */
-async function openPaired(): Promise<WebSocket> {
+/** The relay connection kept open while the Mac is offline; it opens the moment the Mac is back. */
+let doorbell: RelaySocket | null = null;
+
+function ringDoorbell(socket: RelaySocket) {
+  doorbell?.close();
+  doorbell = socket;
+  socket.onopen = () => {
+    if (doorbell !== socket) return;
+    doorbell = null;
+    if (ws) return socket.close();
+    attemptGen++; // whatever attempt is in flight loses to this one
+    attempting = false;
+    const c = activeComputer();
+    if (c && c.lastHost !== VIA_RELAY) updateComputer(c.id, { lastHost: VIA_RELAY });
+    setProblem(null);
+    adoptSocket(socket);
+  };
+  socket.onclose = () => {
+    if (doorbell === socket) doorbell = null;
+  };
+}
+
+/**
+ * Phone app: opens a socket to every address the Mac had and keeps the first that answers. The
+ * relay joins the race a moment later (at once if it won last time or every address failed), so
+ * at home the direct connection wins.
+ */
+async function openPaired(): Promise<Sock> {
   const c = activeComputer();
   if (!c) throw new Error("No Mac paired");
   let auth = c.token ? `token=${encodeURIComponent(c.token)}` : "";
-  if (!auth) {
+  if (!auth && c.hosts.length) {
     const jwt = await native("token", {}).catch(() => null);
-    if (!jwt) {
+    if (jwt) auth = `clerkJwt=${encodeURIComponent(jwt)}`;
+    else if (!c.relay) {
       setProblem("Sign in again in Settings to reach your Mac.");
       throw new Error("no account token");
     }
-    auth = `clerkJwt=${encodeURIComponent(jwt)}`;
   }
-  const hosts = [...new Set([c.lastHost, ...c.hosts].filter((h): h is string => !!h))];
-  const tries = hosts.map((host) => {
-    const socket = new WebSocket(`ws://${host}:${c.port}/ws?${auth}`);
-    return { host, socket };
-  });
+  const hosts = auth
+    ? [...new Set([c.lastHost, ...c.hosts].filter((h): h is string => !!h && h !== VIA_RELAY))]
+    : [];
+  const tries: { host: string; socket: Sock }[] = hosts.map((host) => ({
+    host,
+    socket: new WebSocket(`ws://${host}:${c.port}/ws?${auth}`),
+  }));
+  let relay: RelaySocket | null = null;
+  let relayTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const winner = await new Promise<{ host: string; socket: WebSocket }>((resolve, reject) => {
+    const winner = await new Promise<{ host: string; socket: Sock }>((resolve, reject) => {
       let failed = 0;
-      const timer = setTimeout(() => reject(new Error("timeout")), 5000);
+      let relayDone = !c.relay;
+      const timer = setTimeout(() => reject(new Error("timeout")), 6000);
+      const settleIfAllFailed = () => {
+        if (failed === tries.length && relayDone) {
+          clearTimeout(timer);
+          reject(new Error("unreachable"));
+        }
+      };
+      const startRelay = () => {
+        clearTimeout(relayTimer);
+        if (relay || !c.relay) return;
+        const r = new RelaySocket(c.relay.room, c.relay.secret);
+        relay = r;
+        r.onopen = () => {
+          clearTimeout(timer);
+          resolve({ host: VIA_RELAY, socket: r });
+        };
+        // The Mac isn't online at the relay: nothing more to wait for there right now.
+        r.onwaiting = () => {
+          relayDone = true;
+          settleIfAllFailed();
+        };
+        r.onclose = () => {
+          relayDone = true;
+          settleIfAllFailed();
+        };
+      };
       for (const t of tries) {
         t.socket.onopen = () => {
           clearTimeout(timer);
           resolve(t);
         };
         t.socket.onerror = () => {
-          if (++failed === tries.length) {
-            clearTimeout(timer);
-            reject(new Error("unreachable"));
-          }
+          if (++failed === tries.length) startRelay();
+          settleIfAllFailed();
         };
       }
+      if (c.relay) {
+        if (c.lastHost === VIA_RELAY || !tries.length) startRelay();
+        else relayTimer = setTimeout(startRelay, 1500);
+      }
+      settleIfAllFailed();
     });
-    for (const t of tries) if (t !== winner) t.socket.close();
+    clearTimeout(relayTimer);
+    for (const t of tries) if (t.socket !== winner.socket) t.socket.close();
+    if (relay && relay !== winner.socket) (relay as RelaySocket).close();
     if (winner.host !== c.lastHost) updateComputer(c.id, { lastHost: winner.host });
-    phoneAuth = auth;
-    phoneBase = `http://${winner.host}:${c.port}`;
+    phoneAuth = winner.host === VIA_RELAY ? phoneAuth : auth;
+    if (winner.host !== VIA_RELAY) phoneBase = `http://${winner.host}:${c.port}`;
     setProblem(null);
     return winner.socket;
   } catch (err) {
+    clearTimeout(relayTimer);
     for (const t of tries) t.socket.close();
+    const r = relay as RelaySocket | null;
+    // Mac offline but reachable through the relay once it's back: keep listening for it.
+    if (r?.waiting) ringDoorbell(r);
+    else r?.close();
     setProblem(
-      `Can't reach ${c.name}. Check it's on the same Wi‑Fi, Rig is open there, and Wi‑Fi pairing is on in Settings → Mobile.`,
+      c.relay
+        ? `Can't reach ${c.name}. Check Rig is open there; it connects as soon as it's back.`
+        : `Can't reach ${c.name}. Check it's on the same Wi‑Fi, Rig is open there, and Wi‑Fi pairing is on in Settings → Mobile.`,
     );
     throw err;
+  }
+}
+
+/**
+ * Connected: remember every address the Mac has (its Tailscale one too) and its relay keys, so
+ * the phone can still reach it after leaving this Wi‑Fi.
+ */
+async function learnMac() {
+  const c = activeComputer();
+  if (!c) return;
+  try {
+    const status = await request<PairingStatus>({ type: "pairing.status" });
+    const hosts = [...new Set([...status.hosts, ...c.hosts])].slice(0, 8);
+    const r = status.relay;
+    const relay = r?.enabled && r.room && r.secret ? { room: r.room, secret: r.secret } : undefined;
+    const same =
+      hosts.join() === c.hosts.join() &&
+      relay?.room === c.relay?.room &&
+      relay?.secret === c.relay?.secret;
+    if (!same) updateComputer(c.id, { hosts, relay });
+  } catch {
+    // An older Rig on the Mac: keep what we have.
   }
 }
 
@@ -122,6 +221,8 @@ export function reconnect() {
   const old = ws;
   ws = null;
   old?.close();
+  doorbell?.close();
+  doorbell = null;
   rejectInflight("Disconnected from Rig server");
   set({ status: "disconnected", streaming: {}, thinking: {} });
   void connect();
@@ -135,7 +236,7 @@ function rejectInflight(message: string) {
 
 function sendCommand(command: Command, resolve: (v: unknown) => void, reject: (e: Error) => void) {
   const socket = ws;
-  if (!socket || socket.readyState !== WebSocket.OPEN) {
+  if (!socket || socket.readyState !== OPEN) {
     deferred.push({ command, resolve, reject });
     return;
   }
@@ -145,7 +246,7 @@ function sendCommand(command: Command, resolve: (v: unknown) => void, reject: (e
 }
 
 function flushDeferred() {
-  if (!ws || ws.readyState !== WebSocket.OPEN || !deferred.length) return;
+  if (!ws || ws.readyState !== OPEN || !deferred.length) return;
   const batch = deferred.splice(0);
   for (const d of batch) sendCommand(d.command, d.resolve, d.reject);
 }
@@ -166,7 +267,7 @@ export async function connect(quiet = false) {
   if (!quiet && get().status !== "connected") set({ status: "connecting" });
   attempting = true;
   const gen = attemptGen;
-  let socket: WebSocket;
+  let socket: Sock;
   try {
     socket = mobile ? await openPaired() : new WebSocket(await locateServer());
   } catch {
@@ -183,17 +284,25 @@ export async function connect(quiet = false) {
     socket.close(); // another attempt won
     return;
   }
+  adoptSocket(socket);
+}
+
+/** Makes `socket` the connection: wires its events and sends what was waiting. */
+function adoptSocket(socket: Sock) {
   ws = socket;
+  doorbell?.close();
+  doorbell = null;
   const opened = () => {
     if (ws !== socket) return;
     flushDeferred();
+    if (mobile) void learnMac();
   };
   socket.onopen = opened;
   socket.onerror = null;
-  if (socket.readyState === WebSocket.OPEN) opened();
-  socket.onmessage = (e) => {
+  if (socket.readyState === OPEN) opened();
+  socket.onmessage = (e: { data: unknown }) => {
     if (ws !== socket) return;
-    onMessage(JSON.parse(e.data) as ServerMessage);
+    onMessage(JSON.parse(String(e.data)) as ServerMessage);
   };
   socket.onclose = () => {
     if (ws !== socket) return;
@@ -322,7 +431,7 @@ export function installPhoneReconnect() {
 
 export function request<T = unknown>(command: Command): Promise<T> {
   // Phone app with no Mac reachable: answer from what's saved on the phone.
-  if (mobile && get().status === "disconnected" && (!ws || ws.readyState !== WebSocket.OPEN))
+  if (mobile && get().status === "disconnected" && (!ws || ws.readyState !== OPEN))
     return offlineRequest(command) as Promise<T>;
   return new Promise<T>((resolve, reject) => {
     sendCommand(command, resolve as (v: unknown) => void, reject);

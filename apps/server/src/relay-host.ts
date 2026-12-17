@@ -1,0 +1,195 @@
+/**
+ * The Mac's side of the Rig relay (apps/relay). When turned on in Settings, Rig keeps one
+ * outbound WebSocket to the relay. Each phone that connects through it gets a channel; the
+ * phone and this Mac agree on fresh keys (packages/contracts/src/relay.ts) and only then is the
+ * phone attached like any other client. Frames that don't decrypt end that channel.
+ */
+import {
+  ACK,
+  DATA,
+  frame,
+  fromBase64Url,
+  HELLO,
+  RELAY_URL,
+  RelaySession,
+  randomBytes,
+} from "@rigcode/contracts/relay";
+import { loadPairing } from "./pairing.js";
+
+type Attach = (peer: { send(data: string): void }) => {
+  message(data: string): Promise<void>;
+  close(): void;
+};
+
+type Channel = {
+  session: RelaySession | null;
+  client: ReturnType<Attach> | null;
+  hostNonce: Uint8Array;
+  clientNonce: Uint8Array | null;
+};
+
+let current: RelayHost | null = null;
+
+/** Whether this Mac is online at the relay right now (for Settings). */
+export function relayConnected(): boolean {
+  return current?.connected ?? false;
+}
+
+export class RelayHost {
+  connected = false;
+  private ws: WebSocket | null = null;
+  private channels = new Map<number, Channel>();
+  private retryMs = 2_000;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private stopped = false;
+
+  get room() {
+    return this.cfg.room;
+  }
+
+  constructor(
+    private cfg: { room: string; hostKey: string; secret: string },
+    private attach: Attach,
+    private log: (m: string) => void = (m) => console.log(`[rig:relay] ${m}`),
+    private url = RELAY_URL,
+  ) {}
+
+  start() {
+    current?.stop();
+    current = this;
+    this.connect();
+  }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.ws?.close();
+    this.closeChannels();
+    if (current === this) current = null;
+  }
+
+  private closeChannels() {
+    for (const ch of this.channels.values()) ch.client?.close();
+    this.channels.clear();
+  }
+
+  private connect() {
+    if (this.stopped) return;
+    const ws = new WebSocket(`${this.url}/host/${this.cfg.room}`);
+    ws.binaryType = "arraybuffer";
+    this.ws = ws;
+    ws.onopen = () => ws.send(JSON.stringify({ t: "auth", key: this.cfg.hostKey }));
+    ws.onmessage = (e) => {
+      if (typeof e.data === "string") this.control(e.data);
+      else void this.data(new Uint8Array(e.data as ArrayBuffer));
+    };
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (this.connected) this.log(`disconnected (${e.code})`);
+      this.connected = false;
+      this.closeChannels();
+      if (e.code === 4403) {
+        this.log("the relay rejected this Mac's key; turn the relay off and on to get new keys");
+        return;
+      }
+      this.timer = setTimeout(() => this.connect(), this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 2, 60_000);
+    };
+    ws.onerror = () => {};
+  }
+
+  private control(text: string) {
+    let msg: { t?: string; ch?: number };
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (msg.t === "ready") {
+      this.connected = true;
+      this.retryMs = 2_000;
+      this.log("online");
+    } else if (msg.t === "open" && typeof msg.ch === "number") {
+      this.channels.get(msg.ch)?.client?.close();
+      this.channels.set(msg.ch, {
+        session: null,
+        client: null,
+        hostNonce: randomBytes(32),
+        clientNonce: null,
+      });
+    } else if (msg.t === "close" && typeof msg.ch === "number") {
+      this.channels.get(msg.ch)?.client?.close();
+      this.channels.delete(msg.ch);
+    }
+  }
+
+  private send(ch: number, payload: Uint8Array) {
+    const out = new Uint8Array(payload.length + 4);
+    new DataView(out.buffer).setUint32(0, ch);
+    out.set(payload, 4);
+    this.ws?.send(out);
+  }
+
+  private drop(ch: number) {
+    this.channels.get(ch)?.client?.close();
+    this.channels.delete(ch);
+    this.ws?.send(JSON.stringify({ t: "close", ch }));
+  }
+
+  private async data(buf: Uint8Array) {
+    if (buf.length < 5) return;
+    const ch = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(0);
+    const payload = buf.subarray(4);
+    const c = this.channels.get(ch);
+    if (!c) return;
+    try {
+      if (payload[0] === HELLO && !c.clientNonce) {
+        c.clientNonce = payload.slice(1);
+        c.session = await RelaySession.create(
+          fromBase64Url(this.cfg.secret),
+          c.clientNonce,
+          c.hostNonce,
+          "host",
+        );
+        this.send(ch, frame(ACK, c.hostNonce));
+        return;
+      }
+      if (payload[0] !== DATA || !c.session) throw new Error("unexpected frame");
+      const text = await c.session.open(payload);
+      if (this.channels.get(ch) !== c) return;
+      if (!c.client) {
+        // The first frame decrypted, so the phone has the secret: it's one of ours.
+        const session = c.session;
+        c.client = this.attach({
+          send: (data) => void session.seal(data).then((f) => this.send(ch, f)),
+        });
+        return; // the first frame is only the phone's hello
+      }
+      await c.client.message(text);
+    } catch {
+      // Wrong key, tampering or a protocol error: this phone has to start over.
+      this.drop(ch);
+    }
+  }
+}
+
+let attachFn: Attach | null = null;
+
+/** Called once at startup with how to attach a client; starts the relay if it's turned on. */
+export function installRelay(attach: Attach) {
+  attachFn = attach;
+  applyRelay();
+}
+
+/** Starts, restarts or stops the relay connection to match pairing.json. */
+export function applyRelay() {
+  const { enabled, relay } = loadPairing();
+  const want = enabled && relay?.enabled && process.env.RIG_RELAY !== "off" ? relay : null;
+  if (!want || !attachFn) {
+    current?.stop();
+    return;
+  }
+  if (current && current.room === want.room) return;
+  new RelayHost(want, attachFn, undefined, process.env.RIG_RELAY_URL || RELAY_URL).start();
+}

@@ -14,8 +14,8 @@ happen and approve each change before it runs. You can also follow and approve f
   highlighted, and the Changes panel commits, pushes and opens pull requests.
 - **Agents in parallel.** Give a thread its own Git worktree so agents never edit the same files,
   then merge it back with one click.
-- **Your phone as a remote.** The Android app shows the same threads. Approve edits and send
-  follow-ups from the couch while the agents run on your computer.
+- **Your phone as a remote, anywhere.** The Android app shows the same threads. Approve edits and
+  send follow-ups from the couch or the train while the agents run on your computer.
 - **Local and free.** Threads live in a SQLite file on your machine. Rig is open source and has no
   paid tier.
 
@@ -46,7 +46,9 @@ unzip it and run `Rig.exe`. This build is new and lightly tested, so please
 **Android:** install
 [Rig-android.apk](https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-android.apk),
 then sign in with the same Google or GitHub account as on your computer (or scan the pairing code
-in **Settings → Phone on Wi‑Fi**). The phone needs to be on the same Wi‑Fi as the computer.
+in **Settings → Phone on Wi‑Fi**) while both are on the same Wi‑Fi. To keep using it away from
+home, turn on **Reach this Mac away from Wi‑Fi** in the same settings, or put both devices on
+[Tailscale](https://tailscale.com), which Rig picks up by itself.
 
 Rig updates itself in the background. Updates are usually a megabyte or two.
 
@@ -75,6 +77,9 @@ own service exactly as it does in a terminal. Rig sends nothing else unless you 
   OS and which agents are ready. Never paths, prompts, code or account details. Toggle it in
   **Settings → About**.
 - **Rig account (optional):** only used so your phone can find your computer.
+- **Relay (off until you turn it on):** when the phone is away from your Wi‑Fi, its messages go
+  through `relay.jeetstack.com` (`apps/relay`). They are end-to-end encrypted with a key only your
+  computer and your paired phones have, so the relay can't read or change them.
 
 ## Developing Rig
 

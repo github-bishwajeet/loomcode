@@ -625,6 +625,8 @@ export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pairing.status") }),
   z.object({ type: z.literal("pairing.setEnabled"), enabled: z.boolean() }),
   z.object({ type: z.literal("pairing.rotateToken") }),
+  /** Reach this Mac through the Rig relay when the phone is away from its Wi‑Fi. */
+  z.object({ type: z.literal("pairing.setRelay"), enabled: z.boolean() }),
   /** Rig account (Clerk): status / link after Google or GitHub sign-in / unlink. */
   z.object({ type: z.literal("account.status") }),
   z.object({
@@ -906,6 +908,8 @@ export type PairingStatus = {
   hosts: string[];
   pairUrl?: string;
   bind: "loopback" | "lan";
+  /** The relay for reaching this Mac away from its Wi‑Fi. Keys only go to paired clients. */
+  relay?: { enabled: boolean; connected: boolean; room?: string; secret?: string };
   /** True when enable/disable needs a server restart to change the bind address. */
   restartRequired?: boolean;
 };

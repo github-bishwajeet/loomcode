@@ -34,7 +34,9 @@ import {
   pairingStatus as readPairingStatus,
   rotatePairingToken,
   setPairingEnabled,
+  setRelayEnabled,
 } from "./pairing.js";
+import { applyRelay } from "./relay-host.js";
 import {
   abortMerge,
   compareBranches,
@@ -544,6 +546,7 @@ export class Orchestrator {
       case "pairing.setEnabled": {
         const before = loadPairing().enabled;
         setPairingEnabled(cmd.enabled);
+        applyRelay();
         const onLan = this.bindHost !== "127.0.0.1";
         return {
           ...this.pairingStatus(true),
@@ -552,6 +555,12 @@ export class Orchestrator {
       }
       case "pairing.rotateToken": {
         rotatePairingToken();
+        applyRelay();
+        return this.pairingStatus(true);
+      }
+      case "pairing.setRelay": {
+        setRelayEnabled(cmd.enabled);
+        applyRelay();
         return this.pairingStatus(true);
       }
       case "account.status":

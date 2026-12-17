@@ -1,0 +1,14 @@
+# Rig relay: lets the phone reach a Mac that isn't on the same Wi-Fi. Deploy: bunx wrangler deploy
+name = "rig-relay"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = false
+routes = [{ pattern = "relay.jeetstack.com", custom_domain = true }]
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

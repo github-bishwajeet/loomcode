@@ -1,7 +1,7 @@
 "use client";
 
 import type { PairingStatus } from "@rigcode/contracts";
-import { Copy, RefreshCw, Smartphone } from "lucide-react";
+import { Copy, Globe, RefreshCw, Smartphone } from "lucide-react";
 import QRCode from "qrcode";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -14,7 +14,7 @@ import { request } from "../lib/connection";
 export function MobileSettings() {
   const [status, setStatus] = useState<PairingStatus | null>(null);
   const [qr, setQr] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"load" | "toggle" | "rotate" | null>("load");
+  const [busy, setBusy] = useState<"load" | "toggle" | "rotate" | "relay" | null>("load");
 
   const refresh = useCallback(async () => {
     try {
@@ -53,6 +53,23 @@ export function MobileSettings() {
       } else {
         toast.success(enabled ? "Phone pairing on" : "Phone pairing off");
       }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setRelay = async (enabled: boolean) => {
+    setBusy("relay");
+    try {
+      setStatus(await request<PairingStatus>({ type: "pairing.setRelay", enabled }));
+      if (enabled) {
+        // Connecting to the relay takes a moment; show "Online" once it has.
+        setTimeout(() => void refresh(), 2500);
+        toast.success("Open Rig on your phone once on this Wi‑Fi; after that it works anywhere.");
+      }
+      await refresh();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -123,6 +140,38 @@ export function MobileSettings() {
           onCheckedChange={(on) => void setEnabled(on)}
         />
       </div>
+
+      {status.enabled && (
+        <div className="flex items-start justify-between gap-6 px-4 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[13px] font-medium">
+              <Globe className="size-3.5 text-muted-foreground" />
+              Reach this Mac away from Wi‑Fi
+              {status.relay?.enabled && (
+                <span
+                  className={
+                    status.relay.connected
+                      ? "rounded-full bg-emerald-500/12 px-1.5 py-px text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                      : "rounded-full bg-muted px-1.5 py-px text-[10px] font-medium text-muted-foreground"
+                  }
+                >
+                  {status.relay.connected ? "Online" : "Connecting"}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Paired phones connect through the Rig relay when they aren't on this Wi‑Fi. Messages
+              are end-to-end encrypted, so the relay can't read them. Chat images only load on Wi‑Fi
+              for now.
+            </p>
+          </div>
+          <Switch
+            checked={status.relay?.enabled ?? false}
+            disabled={busy === "relay"}
+            onCheckedChange={(on) => void setRelay(on)}
+          />
+        </div>
+      )}
 
       <div className="space-y-3 px-4 py-3">
         <div className="text-[13px] font-medium">This Mac on the network</div>

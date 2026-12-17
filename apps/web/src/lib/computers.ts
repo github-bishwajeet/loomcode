@@ -8,8 +8,10 @@ export type Computer = {
   port: number;
   /** Pairing code from the Mac. Empty when it was found through the account (Clerk JWT instead). */
   token: string;
-  /** Address that answered last time; tried first. */
+  /** Address that answered last time; tried first. "relay" when the relay did. */
   lastHost?: string;
+  /** Rig relay room and key, for reaching the Mac away from its Wi‑Fi. */
+  relay?: { room: string; secret: string };
   pairedAt: number;
 };
 
@@ -79,7 +81,17 @@ export function parsePairCode(raw: string): PairCode | null {
   const port = Number(q.get("port") ?? q.get("p") ?? 4580);
   const token = q.get("token") ?? q.get("t") ?? "";
   if (!hosts.length || !Number.isInteger(port) || port <= 0 || port > 65535 || !token) return null;
-  return { hosts, port, token, name: (q.get("name") ?? q.get("n") ?? "").slice(0, 60) || "Mac" };
+  const room = q.get("relay") ?? "";
+  const secret = q.get("key") ?? "";
+  const relay =
+    /^[\w-]{22,64}$/.test(room) && /^[\w-]{43,}$/.test(secret) ? { room, secret } : undefined;
+  return {
+    hosts,
+    port,
+    token,
+    name: (q.get("name") ?? q.get("n") ?? "").slice(0, 60) || "Mac",
+    ...(relay ? { relay } : {}),
+  };
 }
 
 /** Adds (or refreshes) a Mac and makes it the one the app uses. */
@@ -91,6 +103,7 @@ export function savePaired(p: PairCode): Computer {
     ...p,
     name: p.name === "Mac" && same ? same.name : p.name,
     token: p.token || same?.token || "",
+    relay: p.relay ?? same?.relay,
     id: same?.id ?? crypto.randomUUID(),
     pairedAt: Date.now(),
   };

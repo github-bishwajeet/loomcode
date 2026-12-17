@@ -11,6 +11,7 @@ loadRigEnv();
 loadIssueTrackersIntoEnv();
 import { formatChecks, runChecks } from "./doctor.js";
 import { createHttpApp } from "./http.js";
+import { installRelay } from "./relay-host.js";
 import {
   findFreePort,
   killOrphanedAgents,
@@ -107,7 +108,7 @@ const info: ServerInfo = {
 };
 
 let orchestrator!: Orchestrator;
-const { app, injectWebSocket, broadcast } = createHttpApp({
+const { app, injectWebSocket, broadcast, attachClient } = createHttpApp({
   store,
   getOrchestrator: () => orchestrator,
   info,
@@ -137,6 +138,7 @@ if (port !== DEFAULT_PORT) log(`Port ${DEFAULT_PORT} is busy, using ${port} inst
 
 const server = createAdaptorServer({ fetch: app.fetch });
 injectWebSocket(server);
+installRelay(attachClient);
 await new Promise<void>((resolve, reject) => {
   let retries = 5;
   server.on("error", async (err: NodeJS.ErrnoException) => {

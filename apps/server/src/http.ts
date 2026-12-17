@@ -131,7 +131,55 @@ export function createHttpApp(opts: {
 }) {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
-  const clients = new Set<WSContext>();
+  const clients = new Set<{ send(data: string): void }>();
+
+  /**
+   * One connected app: gets the snapshot, then its commands are answered. Used for WebSockets
+   * here and for phones coming in through the relay (relay-host.ts).
+   */
+  const attachClient = (peer: { send(data: string): void }) => {
+    clients.add(peer);
+    const snapshot: ServerMessage = {
+      type: "snapshot",
+      projects: opts.store.listProjects(),
+      threads: opts.store.listThreads(),
+      providers: opts.getProviders?.() ?? [],
+      server: opts.info,
+    };
+    peer.send(JSON.stringify(snapshot));
+    return {
+      async message(data: string) {
+        let id = "unknown";
+        try {
+          const raw: unknown = JSON.parse(data);
+          // Answer with the request's id even when the command is invalid, so the caller isn't left waiting.
+          const rawId = (raw as { id?: unknown } | null)?.id;
+          if (typeof rawId === "string") id = rawId;
+          const parsed = ClientMessage.safeParse(raw);
+          if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            throw new UserError(
+              `Invalid command${issue?.path.length ? ` (${issue.path.join(".")})` : ""}: ${issue?.message}`,
+            );
+          }
+          id = parsed.data.id;
+          const result = await opts.getOrchestrator().handle(parsed.data.command);
+          peer.send(JSON.stringify({ type: "ack", id, ok: true, result } satisfies ServerMessage));
+        } catch (err) {
+          if (!(err instanceof UserError)) console.error("[rig] command failed:", err);
+          const error = err instanceof Error ? err.message : String(err);
+          const code = err instanceof UserError ? err.code : undefined;
+          peer.send(
+            JSON.stringify({ type: "ack", id, ok: false, error, code } satisfies ServerMessage),
+          );
+        }
+      },
+      close() {
+        clients.delete(peer);
+      },
+    };
+  };
+  const sessions = new WeakMap<WSContext, ReturnType<typeof attachClient>>();
 
   const broadcast = (msg: ServerMessage) => {
     const data = JSON.stringify(msg);
@@ -214,44 +262,14 @@ export function createHttpApp(opts: {
     "/ws",
     upgradeWebSocket(() => ({
       onOpen(_evt, ws) {
-        clients.add(ws);
-        const msg: ServerMessage = {
-          type: "snapshot",
-          projects: opts.store.listProjects(),
-          threads: opts.store.listThreads(),
-          providers: opts.getProviders?.() ?? [],
-          server: opts.info,
-        };
-        ws.send(JSON.stringify(msg));
+        sessions.set(ws, attachClient({ send: (data) => ws.send(data) }));
       },
       async onMessage(evt, ws) {
-        let id = "unknown";
-        try {
-          const raw: unknown = JSON.parse(String(evt.data));
-          // Answer with the request's id even when the command is invalid, so the caller isn't left waiting.
-          const rawId = (raw as { id?: unknown } | null)?.id;
-          if (typeof rawId === "string") id = rawId;
-          const parsed = ClientMessage.safeParse(raw);
-          if (!parsed.success) {
-            const issue = parsed.error.issues[0];
-            throw new UserError(
-              `Invalid command${issue?.path.length ? ` (${issue.path.join(".")})` : ""}: ${issue?.message}`,
-            );
-          }
-          id = parsed.data.id;
-          const result = await opts.getOrchestrator().handle(parsed.data.command);
-          ws.send(JSON.stringify({ type: "ack", id, ok: true, result } satisfies ServerMessage));
-        } catch (err) {
-          if (!(err instanceof UserError)) console.error("[rig] command failed:", err);
-          const error = err instanceof Error ? err.message : String(err);
-          const code = err instanceof UserError ? err.code : undefined;
-          ws.send(
-            JSON.stringify({ type: "ack", id, ok: false, error, code } satisfies ServerMessage),
-          );
-        }
+        await sessions.get(ws)?.message(String(evt.data));
       },
       onClose(_evt, ws) {
-        clients.delete(ws);
+        sessions.get(ws)?.close();
+        sessions.delete(ws);
       },
     })),
   );
@@ -263,5 +281,5 @@ export function createHttpApp(opts: {
     app.get("*", serveStatic({ path: `${WEB_DIST}/index.html` }));
   }
 
-  return { app, injectWebSocket, broadcast };
+  return { app, injectWebSocket, broadcast, attachClient };
 }
