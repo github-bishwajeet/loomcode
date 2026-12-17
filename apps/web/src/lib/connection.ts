@@ -8,10 +8,10 @@ import type {
 } from "@rigcode/contracts";
 import { get, mergeEvents, selectThread, set, showToast } from "../store";
 import { activeComputer, updateComputer, useComputers } from "./computers";
+import { useRelayed } from "./media-src";
 import { mobile, native } from "./native";
 import { draftsOf, drainQueue, isDraftId, offlineRequest, syncDrafts } from "./offline";
 import { applyPopOutSelection, bootPopOutParams } from "./pop-out-params";
-import { useRelayed } from "./media-src";
 import { RelaySocket } from "./relay-socket";
 import { notify } from "./settings";
 

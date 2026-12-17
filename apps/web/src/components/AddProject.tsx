@@ -64,7 +64,11 @@ export function AddProject({ autoFocus, onDone }: { autoFocus?: boolean; onDone?
   };
 
   const accessGuide = blocked && (
-    <FolderAccess path={blocked} onAdded={(p) => void opened(p)} onCancel={() => setBlocked(null)} />
+    <FolderAccess
+      path={blocked}
+      onAdded={(p) => void opened(p)}
+      onCancel={() => setBlocked(null)}
+    />
   );
 
   /** Browser has no native picker — create ~/Documents/<name> instead. */

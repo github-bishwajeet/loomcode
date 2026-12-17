@@ -11,14 +11,14 @@ import type {
   RelayStatusResult,
   RemoteEnvironment,
 } from "@rigcode/contracts";
-import { dataDir, DEFAULT_PORT } from "./config.js";
 import { findBinary, runQuick } from "./agents/detect.js";
+import { DEFAULT_PORT, dataDir } from "./config.js";
 import {
   budgetForRefresh,
-  lanEnvironmentId,
-  scanLanPeers,
   type LanPeerHit,
   type LanScanOptions,
+  lanEnvironmentId,
+  scanLanPeers,
 } from "./lan-scan.js";
 import { lanHosts } from "./pairing.js";
 
@@ -26,14 +26,14 @@ export {
   DAEMON_LABEL,
   DAEMON_PLIST_NAME,
   DAEMON_SYSTEMD_UNIT,
-  hostDaemon,
-  hostDaemonGenerate,
-  hostDaemonInstall,
-  resolveDaemonProgram,
   type HostDaemonExec,
   type HostDaemonFs,
   type HostDaemonOptions,
   type HostDaemonPlatform,
+  hostDaemon,
+  hostDaemonGenerate,
+  hostDaemonInstall,
+  resolveDaemonProgram,
 } from "./host-daemon.js";
 
 export type HostServiceContext = {
@@ -117,7 +117,10 @@ function hostStatus(ctx: HostServiceContext, listHosts?: () => string[]): HostSe
 }
 
 /** Local host status for this Rig server process (not a separate always-on daemon). */
-export function hostService(ctx: HostServiceContext, opts: HostServiceOptions = {}): HostServiceResult {
+export function hostService(
+  ctx: HostServiceContext,
+  opts: HostServiceOptions = {},
+): HostServiceResult {
   void opts.refresh;
   return {
     status: hostStatus(ctx, opts.lanHosts),
@@ -148,8 +151,7 @@ export async function probeTailscale(): Promise<{ host: string; online: boolean 
     const host = ips.find((ip) => !ip.includes(":")) ?? ips[0];
     if (!host) return null;
     const backend = json.BackendState ?? "";
-    const online =
-      json.Self?.Online === true || backend === "Running" || (r.ok && Boolean(host));
+    const online = json.Self?.Online === true || backend === "Running" || (r.ok && Boolean(host));
     return { host, online };
   } catch {
     return null;
@@ -280,7 +282,7 @@ export async function listEnvironments(
 // ---------- Relay discovery (config file + Tailscale Funnel/Serve; no hosted Connect) ----------
 
 const RELAY_UNAVAILABLE_DETAIL =
-  "No relay endpoint configured or detected. Add ~/.rigcode/relay.json with { \"url\", \"token\"? }, " +
+  'No relay endpoint configured or detected. Add ~/.rigcode/relay.json with { "url", "token"? }, ' +
   "or enable Tailscale Funnel/Serve. A Rig-hosted public Connect service is not available yet.";
 
 /** Optional override path for `relay.json` (tests). */
@@ -452,8 +454,7 @@ export async function probeTailscaleRelay(): Promise<RelayEndpoint[]> {
     // Prefer Funnel labeling when the command or output mentions Funnel.
     const useSource: RelayEndpointSource =
       source === "tailscale_serve" && looksLikeFunnelText(blob) ? "tailscale_funnel" : source;
-    const useLabel =
-      useSource === "tailscale_funnel" ? "Tailscale Funnel" : label;
+    const useLabel = useSource === "tailscale_funnel" ? "Tailscale Funnel" : label;
     for (const url of extractTailscaleRelayUrls(blob)) {
       if (seen.has(url)) continue;
       seen.add(url);
@@ -481,10 +482,7 @@ export async function probeTailscaleRelay(): Promise<RelayEndpoint[]> {
 
 /** Resolve configured + detected relay endpoints (soft-fail). */
 export async function resolveRelayEndpoints(
-  opts: {
-    configPath?: string;
-    probeTailscaleRelay?: TailscaleRelayProbe;
-  } = {},
+  opts: { configPath?: string; probeTailscaleRelay?: TailscaleRelayProbe } = {},
 ): Promise<RelayResolution> {
   const endpoints: RelayEndpoint[] = [];
   const cfg = loadRelayConfig(opts.configPath ?? RELAY_FILE());

@@ -146,8 +146,7 @@ export function GitHubSection(props: {
     if (agentRunning) return "Available when the agent finishes";
     if (!branch) return "Check out a branch first";
     if (status.detached) return "Check out a branch (HEAD is detached)";
-    if (hasPending && !ship!.canCommit)
-      return "Resolve conflicts or add a commit message to ship";
+    if (hasPending && !ship!.canCommit) return "Resolve conflicts or add a commit message to ship";
     if (!willCommit && !needsPush && !canPr) return "Nothing to ship";
     if (canPr)
       return gh!.gh === "ready"
@@ -202,6 +201,7 @@ export function GitHubSection(props: {
   }, []);
 
   // ⌘⇧↩ when Changes was closed: ship (or explain) once GitHub status is ready.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry the queued ship when GitHub status refreshes
   useEffect(() => {
     if (!ghReady) return;
     if (!takeShipNow()) return;

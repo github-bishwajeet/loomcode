@@ -2,9 +2,10 @@
  * Persist Linear / Jira credentials under ~/.rigcode and mirror them into process.env
  * so wave-git issues.list (and other soft paths) keep working without shell exports.
  */
-import type { IssueTrackersStatus } from "@rigcode/contracts";
+
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { IssueTrackersStatus } from "@rigcode/contracts";
 import { dataDir } from "./config.js";
 
 const FILE = "issue-trackers.json";

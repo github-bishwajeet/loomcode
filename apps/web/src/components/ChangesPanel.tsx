@@ -25,8 +25,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 import { suggestCommitMessage } from "@/lib/suggest-commit-message";
+import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
 import { useMacInset } from "../lib/narrow";
 import { takeShipNow } from "../lib/shortcuts";
@@ -132,6 +132,7 @@ export function ChangesPanel({
 
   // Prefill until the user edits (thread title, merge, or a short file summary).
   const fileKey = files.map((f) => `${f.kind}:${f.path}`).join("|");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refill the suggestion when the changed files change
   useEffect(() => {
     if (editedMessage.current || !status) return;
     const next = suggestCommitMessage(
@@ -271,10 +272,7 @@ export function ChangesPanel({
                 threadId,
               })
                 .then((r) =>
-                  showToast(
-                    r.opened ? `Opened ${r.url}` : `Preview ready · ${r.url}`,
-                    "info",
-                  ),
+                  showToast(r.opened ? `Opened ${r.url}` : `Preview ready · ${r.url}`, "info"),
                 )
                 .catch((e) => showToast((e as Error).message));
             }}

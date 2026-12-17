@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import { useEffect, useRef, type RefObject } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -40,11 +40,15 @@ export function ThreadFindBar({
 
   const q = query.trim();
   const total = matches.length;
-  const label =
-    !q ? "" : total === 0 ? "No results" : `${Math.min(matchIndex + 1, total)}/${total}`;
+  const label = !q
+    ? ""
+    : total === 0
+      ? "No results"
+      : `${Math.min(matchIndex + 1, total)}/${total}`;
   const none = Boolean(q) && total === 0;
 
   return (
+    // biome-ignore lint/a11y/useSemanticElements: the search element is missing in older WebViews
     <div
       role="search"
       className="pointer-events-auto absolute top-14 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-border/70 bg-popover/95 p-1.5 pl-2.5 shadow-xl shadow-black/20 backdrop-blur-md"
@@ -106,7 +110,13 @@ export function ThreadFindBar({
       >
         <ChevronDown className="size-3.5" />
       </Button>
-      <Button type="button" size="icon-xs" variant="ghost" aria-label="Close find" onClick={onClose}>
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost"
+        aria-label="Close find"
+        onClick={onClose}
+      >
         <X className="size-3.5" />
       </Button>
     </div>

@@ -5,6 +5,7 @@ import {
   type Thread,
   type ThreadEvent,
 } from "@rigcode/contracts";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
   Brain,
@@ -21,7 +22,6 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -36,25 +36,25 @@ import { cn } from "@/lib/utils";
 import { loadThread, request, run } from "../lib/connection";
 import { desktop } from "../lib/desktop";
 import { collectThreadMedia, extractMediaFromText } from "../lib/media";
+import { useMacInset, useNarrow } from "../lib/narrow";
 import { linkifyPaths } from "../lib/pathify";
 import { isPopOutWindow, popOutThread } from "../lib/pop-out";
-import { set, showToast, useRig } from "../store";
 import { armShipNow, SHIP_EVENT, SHIP_NOW_EVENT, TOGGLE_CHANGES_EVENT } from "../lib/shortcuts";
+import { set, showToast, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
 import { IconButton } from "./IconButton";
 import { Markdown } from "./Markdown";
 import { MediaGalleryProvider, MediaGrid } from "./MediaGallery";
+import { MenuButton } from "./mobile/MenuButton";
 import { ProviderIcon } from "./ProviderIcon";
 import { RenameInput } from "./RenameInput";
 import { TerminalPanel } from "./TerminalPanel";
 import { AgentModelPicker, Hint } from "./ThreadControls";
-import { revealFindMatch, ThreadFindBar, type FindMatch } from "./ThreadFind";
+import { type FindMatch, revealFindMatch, ThreadFindBar } from "./ThreadFind";
 import { ThreadIntegrations } from "./ThreadIntegrations";
-import { ThreadRail, type RailMark } from "./ThreadRail";
+import { type RailMark, ThreadRail } from "./ThreadRail";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
-import { useMacInset, useNarrow } from "../lib/narrow";
-import { MenuButton } from "./mobile/MenuButton";
 
 const EMPTY: ThreadEvent[] = [];
 
@@ -213,6 +213,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   };
 
   // Stick to bottom only when thread content changes — never on every render (that fights scroll).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stick to the bottom when content changes, as the comment above says
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -256,6 +257,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     return () => observer.disconnect();
   }, []);
   // New thread / empty → treat as pinned so the button stays hidden.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset scroll state when the thread changes
   useEffect(() => {
     smoothScrolling.current = false;
     userAway.current = false;
@@ -365,6 +367,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     return () => window.removeEventListener("rig:toggle-terminal", onToggle);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: jumpFind reads refs; rebind only when find opens or closes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -400,6 +403,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   }, [findOpen]);
 
   // Reset find when switching threads.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset find when the thread changes
   useEffect(() => {
     setFindOpen(false);
     setFindQuery("");
@@ -437,287 +441,287 @@ export function ThreadView({ thread }: { thread: Thread }) {
 
   return (
     <MediaGalleryProvider items={gallery}>
-    <div className="flex min-h-0 flex-1">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="titlebar pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-background [.desktop_&]:h-[52px] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-gradient-to-b after:from-background after:via-background/45 after:to-transparent after:content-['']">
-          <div
-            className={cn(
-              "pointer-events-auto flex h-full items-center gap-2 px-3 md:px-5",
-              macInset && "titlebar-mac-inset",
-            )}
-          >
-            <MenuButton />
-            <div className="flex min-w-0 flex-1 items-center gap-1 text-xs">
-              {project && (
-                <>
-                  <span className="truncate text-foreground/55" title={project.path}>
-                    {project.name}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground/45" aria-hidden>
-                    /
-                  </span>
-                </>
+      <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="titlebar pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-background [.desktop_&]:h-[52px] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-gradient-to-b after:from-background after:via-background/45 after:to-transparent after:content-['']">
+            <div
+              className={cn(
+                "pointer-events-auto flex h-full items-center gap-2 px-3 md:px-5",
+                macInset && "titlebar-mac-inset",
               )}
-              {renaming ? (
-                <RenameInput
-                  thread={thread}
-                  onDone={() => setRenaming(false)}
-                  className="h-6 min-w-0 flex-1 text-xs font-medium text-foreground/70"
-                />
-              ) : (
-                <button
-                  type="button"
-                  title="Click to rename"
-                  onClick={() => setRenaming(true)}
-                  className="min-w-0 truncate rounded-sm text-left font-medium text-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-                >
-                  {thread.title}
-                </button>
+            >
+              <MenuButton />
+              <div className="flex min-w-0 flex-1 items-center gap-1 text-xs">
+                {project && (
+                  <>
+                    <span className="truncate text-foreground/55" title={project.path}>
+                      {project.name}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground/45" aria-hidden>
+                      /
+                    </span>
+                  </>
+                )}
+                {renaming ? (
+                  <RenameInput
+                    thread={thread}
+                    onDone={() => setRenaming(false)}
+                    className="h-6 min-w-0 flex-1 text-xs font-medium text-foreground/70"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    title="Click to rename"
+                    onClick={() => setRenaming(true)}
+                    className="min-w-0 truncate rounded-sm text-left font-medium text-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+                  >
+                    {thread.title}
+                  </button>
+                )}
+              </div>
+              {!isPopOutWindow() && !narrow && (
+                <Hint text={desktop?.popOut ? "Open in a separate window" : "Desktop only"}>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Pop out thread"
+                    className="shrink-0 text-muted-foreground"
+                    onClick={() => void popOutThread({ threadId: thread.id })}
+                  >
+                    <PanelTopOpen className="size-3.5" />
+                  </Button>
+                </Hint>
               )}
             </div>
-            {!isPopOutWindow() && !narrow && (
-              <Hint text={desktop?.popOut ? "Open in a separate window" : "Desktop only"}>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Pop out thread"
-                  className="shrink-0 text-muted-foreground"
-                  onClick={() => void popOutThread({ threadId: thread.id })}
-                >
-                  <PanelTopOpen className="size-3.5" />
-                </Button>
-              </Hint>
-            )}
-          </div>
-        </header>
+          </header>
 
-        <ThreadFindBar
-          open={findOpen}
-          query={findQuery}
-          matchIndex={findIndex}
-          matches={findMatches}
-          inputRef={findInputRef}
-          onQueryChange={(q) => {
-            setFindQuery(q);
-            setFindIndex(0);
-          }}
-          onClose={() => setFindOpen(false)}
-          onNext={() => jumpFind(findIndexRef.current + 1)}
-          onPrev={() => jumpFind(findIndexRef.current - 1)}
-        />
+          <ThreadFindBar
+            open={findOpen}
+            query={findQuery}
+            matchIndex={findIndex}
+            matches={findMatches}
+            inputRef={findInputRef}
+            onQueryChange={(q) => {
+              setFindQuery(q);
+              setFindIndex(0);
+            }}
+            onClose={() => setFindOpen(false)}
+            onNext={() => jumpFind(findIndexRef.current + 1)}
+            onPrev={() => jumpFind(findIndexRef.current - 1)}
+          />
 
-        {thread.archivedAt && (
-          <div className="relative z-20 flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 pt-12 text-2xs [.desktop_&]:pt-[52px] text-muted-foreground">
-            This thread is archived. Sending a message brings it back.
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() =>
-                void run({ type: "thread.setArchived", threadId: thread.id, archived: false })
-              }
-            >
-              Unarchive
-            </Button>
-          </div>
-        )}
-        <div className="relative min-h-0 flex-1">
-        <ThreadRail
-          marks={railMarks}
-          scrollerRef={scroller}
-          onNavigate={() => {
-            setPinned(false);
-          }}
-        />
-        <ThreadIntegrations projectId={thread.projectId} />
-        <div
-          ref={scroller}
-          onWheel={(e) => {
-            // Only user gestures unpin — content growth must not flash the Latest button.
-            if (e.deltaY < 0) userAway.current = true;
-          }}
-          onPointerDown={(e) => {
-            // Trackpad / touch drag on the scrollbar or content.
-            if (e.pointerType === "touch" || e.pointerType === "pen") userAway.current = true;
-          }}
-          onScroll={(e) => {
-            if (smoothScrolling.current) return;
-            const el = e.currentTarget;
-            const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-            const nearBottom = dist < 120;
-            lastScrollTop.current = el.scrollTop;
-
-            if (nearBottom) {
-              userAway.current = false;
-              pinned.current = true;
-              setAtBottom((prev) => (prev ? prev : true));
-              return;
-            }
-
-            // Far from bottom: only show Latest if the user scrolled away (not content resize).
-            if (userAway.current) {
-              pinned.current = false;
-              setAtBottom((prev) => (prev ? false : prev));
-            }
-            // else: still "pinned" while new rows measure taller — keep button hidden
-          }}
-          className={cn(
-            "rig-scroll absolute inset-0",
-            !thread.archivedAt && "pt-12 [.desktop_&]:pt-[52px]",
-            events.length === 0 && !running && "flex flex-col",
-          )}
-        >
-          <div
-            ref={content}
-            className={cn(
-              "mx-auto w-full min-w-0 max-w-[46rem] px-5 py-6 text-sm",
-              events.length === 0 && !running && "my-auto",
-            )}
-          >
-            {events.length === 0 && !running && (
-              <div className="flex flex-col items-center gap-3 text-center">
-                <AgentModelPicker thread={thread} events={events} variant="hero" />
-                <p className="text-muted-foreground">
-                  Ask {agent} to do something in {project?.name}.
-                </p>
-              </div>
-            )}
-            {items.length > 0 ? (
-              <div
-                className="relative w-full"
-                style={{ height: virtualizer.getTotalSize() }}
+          {thread.archivedAt && (
+            <div className="relative z-20 flex items-center gap-3 border-b bg-muted/40 px-5 py-1.5 pt-12 text-2xs [.desktop_&]:pt-[52px] text-muted-foreground">
+              This thread is archived. Sending a message brings it back.
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() =>
+                  void run({ type: "thread.setArchived", threadId: thread.id, archived: false })
+                }
               >
-                {virtualizer.getVirtualItems().map((row) => {
-                  const item = items[row.index];
-                  if (!item) return null;
-                  return (
-                    <div
-                      key={row.key}
-                      data-index={row.index}
-                      ref={virtualizer.measureElement}
-                      className="absolute top-0 left-0 w-full pb-4"
-                      style={{ transform: `translateY(${row.start}px)` }}
-                    >
-                      {item.kind === "tools" ? (
-                        <div data-seq={item.seq} className="group/msg">
-                          <ToolGroup
-                            steps={item.steps}
-                            cwd={cwd}
-                            live={running && row.index === items.length - 1}
-                          />
-                          {item.done ? <TurnDoneLine done={item.done} /> : null}
-                        </div>
-                      ) : (
-                        <div data-seq={item.event.seq} className="group/msg rounded-lg empty:hidden">
-                          <EventItem
-                            event={item.event}
-                            resolved={resolved}
-                            running={running}
-                            threadId={thread.id}
-                            agent={agent}
-                            cwd={cwd}
-                            done={item.done}
-                          />
-                          {item.done && item.event.type !== "assistant.text" ? (
-                            <TurnDoneLine done={item.done} />
-                          ) : null}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-            {streaming && <LiveReply threadId={thread.id} cwd={cwd} />}
-            {running && !streaming && (
-              <Activity thread={thread} agent={agent} events={events} results={results} />
-            )}
-          </div>
-        </div>
-        <div
-          className={cn(
-            "pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center transition-[opacity,transform] duration-200 ease-out",
-            atBottom || (events.length === 0 && !running)
-              ? "translate-y-2 opacity-0"
-              : "translate-y-0 opacity-100",
+                Unarchive
+              </Button>
+            </div>
           )}
-          aria-hidden={atBottom || (events.length === 0 && !running)}
-        >
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={atBottom}
-            onClick={scrollToBottom}
-            className={cn(
-              "pointer-events-auto h-8 gap-1.5 rounded-full border bg-background/90 px-3 text-xs shadow-md backdrop-blur-sm",
-              (atBottom || (events.length === 0 && !running)) && "pointer-events-none",
-            )}
-            aria-label="Scroll to bottom"
-          >
-            <ArrowDown className="size-3.5" />
-            Latest
-          </Button>
-        </div>
-        </div>
+          <div className="relative min-h-0 flex-1">
+            <ThreadRail
+              marks={railMarks}
+              scrollerRef={scroller}
+              onNavigate={() => {
+                setPinned(false);
+              }}
+            />
+            <ThreadIntegrations projectId={thread.projectId} />
+            <div
+              ref={scroller}
+              onWheel={(e) => {
+                // Only user gestures unpin — content growth must not flash the Latest button.
+                if (e.deltaY < 0) userAway.current = true;
+              }}
+              onPointerDown={(e) => {
+                // Trackpad / touch drag on the scrollbar or content.
+                if (e.pointerType === "touch" || e.pointerType === "pen") userAway.current = true;
+              }}
+              onScroll={(e) => {
+                if (smoothScrolling.current) return;
+                const el = e.currentTarget;
+                const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+                const nearBottom = dist < 120;
+                lastScrollTop.current = el.scrollTop;
 
-        <Composer
-          thread={thread}
-          agent={agent}
-          events={events}
-          footer={
-            <>
-              <Hint text="A shell in this thread's folder (⌘J)">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={showTerminal}
-                  onClick={toggleTerminal}
-                  className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-                >
-                  <SquareTerminal className="size-3.5" />
-                  <span className="hidden sm:inline">Terminal</span>
-                </Button>
-              </Hint>
-              <Hint text="Show changed files and commit (⌘⇧E)">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={showChanges}
-                  onClick={toggleChanges}
-                  className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-                >
-                  <GitBranch className="size-3.5" />
-                  <span className="hidden sm:inline">Changes</span>
-                  {changeCount ? (
-                    <Badge variant="secondary" className="h-4 min-w-4 px-1 text-3xs">
-                      {changeCount}
-                    </Badge>
-                  ) : null}
-                </Button>
-              </Hint>
-            </>
-          }
-        />
-        {showTerminal && (
-          <TerminalPanel
+                if (nearBottom) {
+                  userAway.current = false;
+                  pinned.current = true;
+                  setAtBottom((prev) => (prev ? prev : true));
+                  return;
+                }
+
+                // Far from bottom: only show Latest if the user scrolled away (not content resize).
+                if (userAway.current) {
+                  pinned.current = false;
+                  setAtBottom((prev) => (prev ? false : prev));
+                }
+                // else: still "pinned" while new rows measure taller — keep button hidden
+              }}
+              className={cn(
+                "rig-scroll absolute inset-0",
+                !thread.archivedAt && "pt-12 [.desktop_&]:pt-[52px]",
+                events.length === 0 && !running && "flex flex-col",
+              )}
+            >
+              <div
+                ref={content}
+                className={cn(
+                  "mx-auto w-full min-w-0 max-w-[46rem] px-5 py-6 text-sm",
+                  events.length === 0 && !running && "my-auto",
+                )}
+              >
+                {events.length === 0 && !running && (
+                  <div className="flex flex-col items-center gap-3 text-center">
+                    <AgentModelPicker thread={thread} events={events} variant="hero" />
+                    <p className="text-muted-foreground">
+                      Ask {agent} to do something in {project?.name}.
+                    </p>
+                  </div>
+                )}
+                {items.length > 0 ? (
+                  <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+                    {virtualizer.getVirtualItems().map((row) => {
+                      const item = items[row.index];
+                      if (!item) return null;
+                      return (
+                        <div
+                          key={row.key}
+                          data-index={row.index}
+                          ref={virtualizer.measureElement}
+                          className="absolute top-0 left-0 w-full pb-4"
+                          style={{ transform: `translateY(${row.start}px)` }}
+                        >
+                          {item.kind === "tools" ? (
+                            <div data-seq={item.seq} className="group/msg">
+                              <ToolGroup
+                                steps={item.steps}
+                                cwd={cwd}
+                                live={running && row.index === items.length - 1}
+                              />
+                              {item.done ? <TurnDoneLine done={item.done} /> : null}
+                            </div>
+                          ) : (
+                            <div
+                              data-seq={item.event.seq}
+                              className="group/msg rounded-lg empty:hidden"
+                            >
+                              <EventItem
+                                event={item.event}
+                                resolved={resolved}
+                                running={running}
+                                threadId={thread.id}
+                                agent={agent}
+                                cwd={cwd}
+                                done={item.done}
+                              />
+                              {item.done && item.event.type !== "assistant.text" ? (
+                                <TurnDoneLine done={item.done} />
+                              ) : null}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                {streaming && <LiveReply threadId={thread.id} cwd={cwd} />}
+                {running && !streaming && (
+                  <Activity thread={thread} agent={agent} events={events} results={results} />
+                )}
+              </div>
+            </div>
+            <div
+              className={cn(
+                "pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center transition-[opacity,transform] duration-200 ease-out",
+                atBottom || (events.length === 0 && !running)
+                  ? "translate-y-2 opacity-0"
+                  : "translate-y-0 opacity-100",
+              )}
+              aria-hidden={atBottom || (events.length === 0 && !running)}
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={atBottom}
+                onClick={scrollToBottom}
+                className={cn(
+                  "pointer-events-auto h-8 gap-1.5 rounded-full border bg-background/90 px-3 text-xs shadow-md backdrop-blur-sm",
+                  (atBottom || (events.length === 0 && !running)) && "pointer-events-none",
+                )}
+                aria-label="Scroll to bottom"
+              >
+                <ArrowDown className="size-3.5" />
+                Latest
+              </Button>
+            </div>
+          </div>
+
+          <Composer
+            thread={thread}
+            agent={agent}
+            events={events}
+            footer={
+              <>
+                <Hint text="A shell in this thread's folder (⌘J)">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={showTerminal}
+                    onClick={toggleTerminal}
+                    className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                  >
+                    <SquareTerminal className="size-3.5" />
+                    <span className="hidden sm:inline">Terminal</span>
+                  </Button>
+                </Hint>
+                <Hint text="Show changed files and commit (⌘⇧E)">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={showChanges}
+                    onClick={toggleChanges}
+                    className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                  >
+                    <GitBranch className="size-3.5" />
+                    <span className="hidden sm:inline">Changes</span>
+                    {changeCount ? (
+                      <Badge variant="secondary" className="h-4 min-w-4 px-1 text-3xs">
+                        {changeCount}
+                      </Badge>
+                    ) : null}
+                  </Button>
+                </Hint>
+              </>
+            }
+          />
+          {showTerminal && (
+            <TerminalPanel
+              projectId={thread.projectId}
+              threadId={thread.id}
+              onClose={toggleTerminal}
+            />
+          )}
+        </div>
+        {showChanges && (
+          <ChangesPanel
+            key={thread.worktree?.path ?? thread.projectId}
             projectId={thread.projectId}
-            threadId={thread.id}
-            onClose={toggleTerminal}
+            threadId={thread.worktree ? thread.id : undefined}
+            agentRunning={folderBusy}
+            onClose={toggleChanges}
+            onCount={setChangeCount}
+            defaultTitle={thread.title === "New thread" ? "" : thread.title}
           />
         )}
       </div>
-      {showChanges && (
-        <ChangesPanel
-          key={thread.worktree?.path ?? thread.projectId}
-          projectId={thread.projectId}
-          threadId={thread.worktree ? thread.id : undefined}
-          agentRunning={folderBusy}
-          onClose={toggleChanges}
-          onCount={setChangeCount}
-          defaultTitle={thread.title === "New thread" ? "" : thread.title}
-        />
-      )}
-    </div>
     </MediaGalleryProvider>
   );
 }
@@ -740,7 +744,9 @@ function findInThread(items: Item[], query: string): FindMatch[] {
       const hay = item.steps
         .map((s) => {
           const input =
-            s.input && typeof s.input === "object" ? JSON.stringify(s.input) : String(s.input ?? "");
+            s.input && typeof s.input === "object"
+              ? JSON.stringify(s.input)
+              : String(s.input ?? "");
           return `${s.name}\n${input}\n${s.result?.content ?? ""}`;
         })
         .join("\n")
@@ -905,9 +911,7 @@ function Activity(props: {
         if (!p?.ready) {
           setHealthIssue(p?.detail ?? `${agent} isn't ready right now`);
         } else if (noAgentOutput && !thinking.trim()) {
-          setHealthIssue(
-            `${agent} hasn't responded yet — Stop and try again if it looks stuck`,
-          );
+          setHealthIssue(`${agent} hasn't responded yet — Stop and try again if it looks stuck`);
         } else {
           setHealthIssue(null);
         }
@@ -946,10 +950,7 @@ function Activity(props: {
       </div>
       {overdue && (healthChecking || liveIssue) && (
         <div
-          className={cn(
-            "text-2xs",
-            liveIssue ? "text-amber-300/90" : "text-muted-foreground/70",
-          )}
+          className={cn("text-2xs", liveIssue ? "text-amber-300/90" : "text-muted-foreground/70")}
         >
           {liveIssue ?? "Checking connection…"}
         </div>
@@ -1012,15 +1013,7 @@ function plainAssistantText(text: string): string {
     .trim();
 }
 
-function AssistantMessage({
-  text,
-  cwd,
-  done,
-}: {
-  text: string;
-  cwd?: string;
-  done?: TurnDone;
-}) {
+function AssistantMessage({ text, cwd, done }: { text: string; cwd?: string; done?: TurnDone }) {
   const media = useMemo(() => extractMediaFromText(text, cwd), [text, cwd]);
   const [copied, setCopied] = useState(false);
   const [reading, setReading] = useState(false);
@@ -1088,7 +1081,11 @@ function AssistantMessage({
             onClick={() => void copy()}
             className="text-muted-foreground hover:text-foreground"
           >
-            {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+            {copied ? (
+              <Check className="size-3.5 text-emerald-400" />
+            ) : (
+              <Copy className="size-3.5" />
+            )}
           </IconButton>
           <IconButton
             label={reading ? "Stop reading" : "Read aloud"}
@@ -1208,8 +1205,7 @@ const EventItem = memo(function EventItem(props: {
       if (e.outcome === "success") return null;
       if (e.outcome === "error") {
         const msg = e.message ?? "Unknown error";
-        const authish =
-          /sign[- ]?in|auth|login|not signed|api key|unauthorized|401|403/i.test(msg);
+        const authish = /sign[- ]?in|auth|login|not signed|api key|unauthorized|401|403/i.test(msg);
         return (
           <Alert variant="destructive">
             <CircleAlert />

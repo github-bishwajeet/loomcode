@@ -290,10 +290,11 @@ function buildPopOutUrl(opts: { threadId?: string; groupId?: string }): string {
  * Open (or focus) a detached BrowserWindow for a thread and/or group.
  * Loads the same app with `?popout=1&threadId=&groupId=` so the UI can focus that thread.
  */
-function openPopOutWindow(opts: {
-  threadId?: string;
-  groupId?: string;
-}): { ok: boolean; reused?: boolean; error?: string } {
+function openPopOutWindow(opts: { threadId?: string; groupId?: string }): {
+  ok: boolean;
+  reused?: boolean;
+  error?: string;
+} {
   const key = popOutKey(opts);
   if (!key) return { ok: false, error: "threadId or groupId is required" };
 
@@ -602,9 +603,7 @@ if (!app.requestSingleInstanceLock()) {
 
   ipcMain.handle("rig:pop-out", (_e, raw: unknown) => {
     const opts =
-      raw && typeof raw === "object"
-        ? (raw as { threadId?: unknown; groupId?: unknown })
-        : {};
+      raw && typeof raw === "object" ? (raw as { threadId?: unknown; groupId?: unknown }) : {};
     const threadId = typeof opts.threadId === "string" ? opts.threadId : undefined;
     const groupId = typeof opts.groupId === "string" ? opts.groupId : undefined;
     return openPopOutWindow({ threadId, groupId });

@@ -165,7 +165,12 @@ describe("parseGhIssueList", () => {
             url: "https://github.com/acme/app/issues/42",
             state: "OPEN",
           },
-          { number: 7, title: "Done", url: "https://github.com/acme/app/issues/7", state: "CLOSED" },
+          {
+            number: 7,
+            title: "Done",
+            url: "https://github.com/acme/app/issues/7",
+            state: "CLOSED",
+          },
           { title: "no number" },
           { number: 0, title: "invalid" },
         ]),
@@ -244,7 +249,9 @@ describe("listLinearIssues", () => {
   it("returns null when no API key (skip silently)", async () => {
     expect(await listLinearIssues({}, { env: {} })).toBeNull();
     const fetch = vi.fn();
-    expect(await listLinearIssues({ query: "x" }, { env: { LINEAR_API_KEY: "" }, fetch })).toBeNull();
+    expect(
+      await listLinearIssues({ query: "x" }, { env: { LINEAR_API_KEY: "" }, fetch }),
+    ).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });
 

@@ -15,7 +15,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { activeComputer } from "../lib/computers";
 import { desktop, type UpdateState } from "../lib/desktop";
+import { mobile, nativeVersion } from "../lib/native";
 import { displayName } from "../lib/providers";
 import {
   notificationsAllowed,
@@ -24,16 +26,14 @@ import {
   type UserMessageSide,
   useSettings,
 } from "../lib/settings";
-import { listSpeechVoices, speakText } from "../lib/speech";
 import { SHORTCUTS } from "../lib/shortcuts";
+import { listSpeechVoices, speakText } from "../lib/speech";
+import { usageCountsAvailable } from "../lib/usage";
 import { useRig } from "../store";
 import { AccountSettings } from "./AccountSettings";
 import { IntegrationsSettings } from "./IntegrationsSettings";
 import { MobileSettings } from "./MobileSettings";
 import { ComputersSettings, PhoneAccountSettings } from "./mobile/PhoneSettings";
-import { activeComputer } from "../lib/computers";
-import { mobile, nativeVersion } from "../lib/native";
-import { usageCountsAvailable } from "../lib/usage";
 import { ProviderIcon } from "./ProviderIcon";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -249,28 +249,28 @@ export function SettingsPanel() {
             </Section>
 
             {!mobile && (
-            <Section title="Notifications">
-              <Row
-                label="Notify me"
-                hint="When an agent finishes or needs your approval while Rig isn't the app in front."
-              >
-                <Switch
-                  checked={s.notify}
-                  onCheckedChange={async (on) => {
-                    if (on && !(await notificationsAllowed()))
-                      toast.error("Notifications are turned off for Rig in System Settings.");
-                    setSetting("notify", on);
-                  }}
-                />
-              </Row>
-              <Row label="Play a sound" hint="A short chime with each notification.">
-                <Switch
-                  checked={s.sound}
-                  disabled={!s.notify}
-                  onCheckedChange={(on) => setSetting("sound", on)}
-                />
-              </Row>
-            </Section>
+              <Section title="Notifications">
+                <Row
+                  label="Notify me"
+                  hint="When an agent finishes or needs your approval while Rig isn't the app in front."
+                >
+                  <Switch
+                    checked={s.notify}
+                    onCheckedChange={async (on) => {
+                      if (on && !(await notificationsAllowed()))
+                        toast.error("Notifications are turned off for Rig in System Settings.");
+                      setSetting("notify", on);
+                    }}
+                  />
+                </Row>
+                <Row label="Play a sound" hint="A short chime with each notification.">
+                  <Switch
+                    checked={s.sound}
+                    disabled={!s.notify}
+                    onCheckedChange={(on) => setSetting("sound", on)}
+                  />
+                </Row>
+              </Section>
             )}
           </TabsContent>
 
@@ -386,7 +386,11 @@ export function SettingsPanel() {
               {server?.dataDir && !mobile && (
                 <Row label="Data folder" hint={server.dataDir}>
                   {desktop?.revealData && (
-                    <Button variant="outline" size="sm" onClick={() => void desktop?.revealData?.()}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void desktop?.revealData?.()}
+                    >
                       <FolderOpen /> Show in Finder
                     </Button>
                   )}

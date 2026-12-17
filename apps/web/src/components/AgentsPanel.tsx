@@ -78,7 +78,9 @@ function isRunnableFix(fix: string | null | undefined): fix is string {
 function isInAppInstall(fix: string | null | undefined): fix is string {
   if (!fix) return false;
   return (
-    /^npm install -g (@openai\/codex|@google\/gemini-cli|opencode-ai)(@latest)?$/.test(fix.trim()) ||
+    /^npm install -g (@openai\/codex|@google\/gemini-cli|opencode-ai)(@latest)?$/.test(
+      fix.trim(),
+    ) ||
     /^npm install -g @earendil-works\/pi-coding-agent(@latest)?( pi-acp(@latest)?)?$/.test(
       fix.trim(),
     ) ||
@@ -350,7 +352,12 @@ export function AgentRow({ p, onDone }: { p: ProviderStatus; onDone?: () => void
     }
 
     // Non-shell allowlisted steps: run in-app with progress.
-    if (action === "Install" || action === "Sign in" || action === "Update" || isInAppSetup(p.fix)) {
+    if (
+      action === "Install" ||
+      action === "Sign in" ||
+      action === "Update" ||
+      isInAppSetup(p.fix)
+    ) {
       setInstall({
         percent: 2,
         line: signingIn ? "Opening sign-in…" : "Starting…",

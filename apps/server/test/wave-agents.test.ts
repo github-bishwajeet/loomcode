@@ -113,9 +113,9 @@ describe("thread.handoff + subagents.list", () => {
       text: "Pick up the redirect URI fix",
     });
 
-    expect(o.sent.some((m) => m.type === "thread.upserted" && m.thread.id === result.threadId)).toBe(
-      true,
-    );
+    expect(
+      o.sent.some((m) => m.type === "thread.upserted" && m.thread.id === result.threadId),
+    ).toBe(true);
     expect(o.sent.some((m) => m.type === "event" && m.event.threadId === result.threadId)).toBe(
       true,
     );
@@ -127,9 +127,7 @@ describe("thread.handoff + subagents.list", () => {
 
     expect(listed.implemented).toBe(true);
     expect(listed.subagents).toHaveLength(1);
-    expect(listed.subagents[0]).toEqual(
-      toSubagentDescriptor(child as Thread),
-    );
+    expect(listed.subagents[0]).toEqual(toSubagentDescriptor(child as Thread));
 
     // Empty for a thread with no children.
     expect(await o.orch.handle({ type: "subagents.list", threadId: result.threadId })).toEqual({
@@ -186,8 +184,8 @@ describe("thread.handoff + subagents.list", () => {
     const child = o.store.getThread(result.threadId);
     expect(child).toBeDefined();
     expect(child?.parentThreadId).toBeNull();
-    await expect(
-      o.orch.handle({ type: "subagents.list", threadId: source.id }),
-    ).rejects.toThrow(/not found/i);
+    await expect(o.orch.handle({ type: "subagents.list", threadId: source.id })).rejects.toThrow(
+      /not found/i,
+    );
   });
 });

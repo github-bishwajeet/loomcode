@@ -502,7 +502,7 @@ export const THINKING_WORDS: readonly string[] = [
   "wording",
   "writing",
   "typing",
-  "authoring"
+  "authoring",
 ];
 
 /** Pick a status word from elapsed seconds (changes every 3s). */

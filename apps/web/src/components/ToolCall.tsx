@@ -175,57 +175,59 @@ function ToolRow({
   );
   return (
     <div>
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="group/row flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
-        <span className="shrink-0">{running ? <Spinner className="size-3.5" /> : icon(name)}</span>
-        <span className={cn("shrink-0", running && "rig-shimmer")}>{verb(name, !running)}</span>
-        <span className="truncate font-mono text-2xs text-muted-foreground/80">
-          {summary(name, input, cwd)}
-        </span>
-        {result?.isError && <span className="shrink-0 text-2xs text-red-400">failed</span>}
-        <ChevronRight
-          size={12}
-          className={cn(
-            "ml-auto shrink-0 opacity-0 transition group-hover/row:opacity-100",
-            open && "rotate-90 opacity-100",
-          )}
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="mt-1 mb-2 ml-6 space-y-2">
-          <ToolPreview name={name} input={input} />
-          {result && !(isEdit && !result.isError) && (
-            (() => {
-              const nested = extractMediaFromText(result.content || "", cwd);
-              if (nested.length || /!\[.*\]\(\/__rig\/attachments\//.test(result.content)) {
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger className="group/row flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+          <span className="shrink-0">
+            {running ? <Spinner className="size-3.5" /> : icon(name)}
+          </span>
+          <span className={cn("shrink-0", running && "rig-shimmer")}>{verb(name, !running)}</span>
+          <span className="truncate font-mono text-2xs text-muted-foreground/80">
+            {summary(name, input, cwd)}
+          </span>
+          {result?.isError && <span className="shrink-0 text-2xs text-red-400">failed</span>}
+          <ChevronRight
+            size={12}
+            className={cn(
+              "ml-auto shrink-0 opacity-0 transition group-hover/row:opacity-100",
+              open && "rotate-90 opacity-100",
+            )}
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="mt-1 mb-2 ml-6 space-y-2">
+            <ToolPreview name={name} input={input} />
+            {result &&
+              !(isEdit && !result.isError) &&
+              (() => {
+                const nested = extractMediaFromText(result.content || "", cwd);
+                if (nested.length || /!\[.*\]\(\/__rig\/attachments\//.test(result.content)) {
+                  return (
+                    <div
+                      className={cn(
+                        "max-h-80 overflow-auto rounded-md border bg-background p-2 text-xs",
+                        result.isError ? "text-destructive" : "text-muted-foreground",
+                      )}
+                    >
+                      <Markdown text={result.content || "(no output)"} cwd={cwd} />
+                    </div>
+                  );
+                }
                 return (
-                  <div
+                  <pre
                     className={cn(
-                      "max-h-80 overflow-auto rounded-md border bg-background p-2 text-xs",
+                      "max-h-80 overflow-auto rounded-md border bg-background p-2 font-mono text-xs whitespace-pre-wrap",
                       result.isError ? "text-destructive" : "text-muted-foreground",
                     )}
                   >
-                    <Markdown text={result.content || "(no output)"} cwd={cwd} />
-                  </div>
+                    {result.content || "(no output)"}
+                  </pre>
                 );
-              }
-              return (
-                <pre
-                  className={cn(
-                    "max-h-80 overflow-auto rounded-md border bg-background p-2 font-mono text-xs whitespace-pre-wrap",
-                    result.isError ? "text-destructive" : "text-muted-foreground",
-                  )}
-                >
-                  {result.content || "(no output)"}
-                </pre>
-              );
-            })()
-          )}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
-    {/* Always show media outside the fold so Cursor Read/generateImage previews aren't hidden. */}
-    <MediaGrid items={media} />
+              })()}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+      {/* Always show media outside the fold so Cursor Read/generateImage previews aren't hidden. */}
+      <MediaGrid items={media} />
     </div>
   );
 }
@@ -241,31 +243,29 @@ export function ToolGroup({ steps, cwd, live }: { steps: ToolStep[]; cwd: string
   const failed = steps.filter((s) => s.result?.isError).length;
   return (
     <div>
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="group/grp flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
-        <span>{groupSummary(steps)}</span>
-        {failed > 0 && (
-          <span className="text-2xs text-muted-foreground">{failed} failed</span>
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger className="group/grp flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+          <span>{groupSummary(steps)}</span>
+          {failed > 0 && <span className="text-2xs text-muted-foreground">{failed} failed</span>}
+          <ChevronRight
+            size={12}
+            className={cn("shrink-0 transition-transform", open && "rotate-90")}
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="mt-0.5 ml-1.5 border-l pl-1.5">
+            {steps.map((s) => (
+              <ToolRow key={s.id} step={s} cwd={cwd} showMedia={false} />
+            ))}
+          </div>
+        </CollapsibleContent>
+        {!open && current && (
+          <div className="ml-1.5 border-l pl-1.5">
+            <ToolRow step={current} cwd={cwd} showMedia={false} />
+          </div>
         )}
-        <ChevronRight
-          size={12}
-          className={cn("shrink-0 transition-transform", open && "rotate-90")}
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="mt-0.5 ml-1.5 border-l pl-1.5">
-          {steps.map((s) => (
-            <ToolRow key={s.id} step={s} cwd={cwd} showMedia={false} />
-          ))}
-        </div>
-      </CollapsibleContent>
-      {!open && current && (
-        <div className="ml-1.5 border-l pl-1.5">
-          <ToolRow step={current} cwd={cwd} showMedia={false} />
-        </div>
-      )}
-    </Collapsible>
-    <MediaGrid items={media} />
+      </Collapsible>
+      <MediaGrid items={media} />
     </div>
   );
 }

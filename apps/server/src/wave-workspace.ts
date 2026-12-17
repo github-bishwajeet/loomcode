@@ -5,8 +5,8 @@ import { join } from "node:path";
 import type {
   BrowserPreviewResult,
   BrowserPreviewSession,
-  DeviceTarget,
   DevicesListResult,
+  DeviceTarget,
   DictationStatusResult,
   ThreadGroupDeleteResult,
   ThreadGroupMutationResult,
@@ -414,7 +414,9 @@ export function parseAdbDevicesL(stdout: string): DeviceTarget[] {
     const product = props.product?.replace(/_/g, " ").trim();
     const label = (model || product || serial).slice(0, 200);
     const isEmulator =
-      serial.startsWith("emulator-") || /emulator/i.test(props.device ?? "") || /sdk_gphone/i.test(props.product ?? "");
+      serial.startsWith("emulator-") ||
+      /emulator/i.test(props.device ?? "") ||
+      /sdk_gphone/i.test(props.product ?? "");
     out.push({
       id: serial.slice(0, 128),
       label,

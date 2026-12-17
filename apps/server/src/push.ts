@@ -47,10 +47,7 @@ export function pushUnregister(store: Store, opts: { deviceId: string }): PushUn
  * Local would-send simulation — builds a payload preview per registered device.
  * `sent` is always false; no network calls.
  */
-export function pushTest(
-  store: Store,
-  opts?: { title?: string; body?: string },
-): PushTestResult {
+export function pushTest(store: Store, opts?: { title?: string; body?: string }): PushTestResult {
   const title = (opts?.title?.trim() || "Rig").slice(0, 200);
   const body = (opts?.body?.trim() || "Test notification (local only — not delivered).").slice(
     0,

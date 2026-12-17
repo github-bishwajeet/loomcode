@@ -1,9 +1,8 @@
-import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Linking from "expo-linking";
+import { Platform } from "react-native";
 
-const LATEST =
-  "https://github.com/github-bishwajeet/rigcode/releases/latest/download/latest.json";
+const LATEST = "https://github.com/github-bishwajeet/rigcode/releases/latest/download/latest.json";
 
 type MobileAsset = {
   version: string;
@@ -21,11 +20,7 @@ type Manifest = {
 };
 
 function currentVersion(): string {
-  return (
-    Constants.expoConfig?.version ??
-    Constants.nativeAppVersion ??
-    "0.0.0"
-  );
+  return Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? "0.0.0";
 }
 
 /** Semver-ish compare: positive if a > b. */
@@ -53,8 +48,7 @@ export async function checkMobileUpdate(): Promise<{
     const res = await fetch(LATEST, { headers: { Accept: "application/json" } });
     if (!res.ok) return { available: false };
     const manifest = (await res.json()) as Manifest;
-    const asset =
-      Platform.OS === "ios" ? manifest.mobile?.ios : manifest.mobile?.android;
+    const asset = Platform.OS === "ios" ? manifest.mobile?.ios : manifest.mobile?.android;
     if (!asset?.url || !asset.version) return { available: false };
     if (cmp(asset.version, currentVersion()) <= 0) return { available: false };
     return { available: true, version: asset.version, url: asset.url };

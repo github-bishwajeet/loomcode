@@ -1,5 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { DiscoveredSession } from "./types.js";
 import { clip, existsDir, existsFile, home, listDirs, mtimeMs } from "./util.js";
 
@@ -18,7 +18,8 @@ function decodeMeta(value: string): Record<string, unknown> | null {
 
 function blobText(data: unknown): string {
   if (typeof data === "string") return data;
-  if (data instanceof Uint8Array || Buffer.isBuffer(data)) return Buffer.from(data).toString("utf8");
+  if (data instanceof Uint8Array || Buffer.isBuffer(data))
+    return Buffer.from(data).toString("utf8");
   return "";
 }
 

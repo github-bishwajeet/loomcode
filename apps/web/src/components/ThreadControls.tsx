@@ -209,9 +209,16 @@ export function AgentModelPicker({
         >
           <ProviderIcon id={thread.provider} size={hero ? 18 : 14} />
           {/* On a phone the icon names the agent; the model is what changes. */}
-          <span className={cn("truncate", !hero && modelLabel && "max-sm:hidden")}>{agentName}</span>
+          <span className={cn("truncate", !hero && modelLabel && "max-sm:hidden")}>
+            {agentName}
+          </span>
           {modelLabel && (
-            <span className={cn("truncate", hero ? "text-muted-foreground" : "text-muted-foreground/80")}>
+            <span
+              className={cn(
+                "truncate",
+                hero ? "text-muted-foreground" : "text-muted-foreground/80",
+              )}
+            >
               {modelLabel}
             </span>
           )}
@@ -241,9 +248,7 @@ export function AgentModelPicker({
                 >
                   <ProviderIcon id={p.id} size={14} />
                   <span className="truncate">{displayName(p, p.id)}</span>
-                  {!p.ready && (
-                    <span className="text-xs text-muted-foreground">needs setup</span>
-                  )}
+                  {!p.ready && <span className="text-xs text-muted-foreground">needs setup</span>}
                   {!canSwitchAgent && p.id !== thread.provider && p.ready && (
                     <span className="text-xs text-muted-foreground">handoff</span>
                   )}
@@ -347,7 +352,9 @@ export function ModeToggle({ thread, agent }: { thread: Thread; agent: string })
                   <ModeIcon mode={mode} />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span>{modeToggleLabel(mode, perTool)}</span>
-                    <span className="text-xs text-muted-foreground">{APPROVAL_MODE_HINTS[mode]}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {APPROVAL_MODE_HINTS[mode]}
+                    </span>
                   </span>
                   {thread.mode === mode && <Check className="ml-auto shrink-0" />}
                 </CommandItem>

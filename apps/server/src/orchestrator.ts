@@ -14,14 +14,8 @@ import {
   type SyncSource,
   type Thread,
 } from "@rigcode/contracts";
-import { dataDir } from "./config.js";
-import { systemChecks } from "./doctor.js";
-import { mediaOverSocket, saveImages, searchFiles } from "./files.js";
-import {
-  accountStatus,
-  clearAccount,
-  linkAccount,
-} from "./account.js";
+import { accountStatus, clearAccount, linkAccount } from "./account.js";
+import { quitProcesses, systemStats } from "./activity.js";
 import {
   deleteClerkAccount,
   listAccountSessions,
@@ -29,14 +23,9 @@ import {
   setAccountPassword,
   updateAccountProfile,
 } from "./clerk-auth.js";
-import {
-  loadPairing,
-  pairingStatus as readPairingStatus,
-  rotatePairingToken,
-  setPairingEnabled,
-  setRelayEnabled,
-} from "./pairing.js";
-import { applyRelay } from "./relay-host.js";
+import { dataDir } from "./config.js";
+import { systemChecks } from "./doctor.js";
+import { mediaOverSocket, saveImages, searchFiles } from "./files.js";
 import {
   abortMerge,
   compareBranches,
@@ -53,6 +42,16 @@ import {
   updateFromBase,
 } from "./git.js";
 import { createPr, githubStatus, push } from "./github.js";
+import { detectIntegrations } from "./integrations-detect.js";
+import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
+import { LocalModels } from "./local-models.js";
+import {
+  loadPairing,
+  pairingStatus as readPairingStatus,
+  rotatePairingToken,
+  setPairingEnabled,
+  setRelayEnabled,
+} from "./pairing.js";
 import { isAuthFailure, rewriteAuthError } from "./providers/auth.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type {
@@ -61,14 +60,8 @@ import type {
   ApprovalRequest,
   TurnInput,
 } from "./providers/types.js";
-import { historyCountLabel, loadImportedHistory } from "./sync/history.js";
-import { DEFAULT_TITLE, type Store } from "./store.js";
-import {
-  pushRegister,
-  pushStatus,
-  pushTest,
-  pushUnregister,
-} from "./push.js";
+import { pushRegister, pushStatus, pushTest, pushUnregister } from "./push.js";
+import { applyRelay } from "./relay-host.js";
 import {
   environmentsFingerprint,
   hostDaemon,
@@ -80,16 +73,10 @@ import {
   relayRegister,
   relayStatus,
 } from "./remote.js";
+import { DEFAULT_TITLE, type Store } from "./store.js";
+import { historyCountLabel, loadImportedHistory } from "./sync/history.js";
 import { Terminals } from "./terminals.js";
-import {
-  buildHandoffSeed,
-  handoffResult,
-  listSubagents,
-} from "./wave-agents.js";
-import { quitProcesses, systemStats } from "./activity.js";
-import { detectIntegrations } from "./integrations-detect.js";
-import { LocalModels } from "./local-models.js";
-import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
+import { buildHandoffSeed, handoffResult, listSubagents } from "./wave-agents.js";
 import { listForges, listIssues, listPrStacks, listRepos } from "./wave-git.js";
 import {
   browserPreview,
@@ -176,13 +163,14 @@ export class Orchestrator {
   ) {
     this.idleTimeoutMs = opts.idleTimeoutMs ?? envNumber("RIG_AGENT_IDLE_TIMEOUT_MS", 30 * 60_000);
     this.firstOutputTimeoutMs =
-      opts.firstOutputTimeoutMs ??
-      envNumber("RIG_AGENT_FIRST_OUTPUT_TIMEOUT_MS", 5 * 60_000);
+      opts.firstOutputTimeoutMs ?? envNumber("RIG_AGENT_FIRST_OUTPUT_TIMEOUT_MS", 5 * 60_000);
     this.maxRunning = opts.maxRunning ?? envNumber("RIG_MAX_RUNNING_TURNS", 8);
     this.worktreeRoot = opts.worktreeRoot ?? join(dataDir(), "worktrees");
     this.terminals = new Terminals(broadcast);
     this.local = new LocalModels(broadcast, () => {
-      void this.providers.refresh().then((providers) => broadcast({ type: "providers", providers }));
+      void this.providers
+        .refresh()
+        .then((providers) => broadcast({ type: "providers", providers }));
     });
   }
 
@@ -260,12 +248,7 @@ export class Orchestrator {
           toProvider: cmd.toProvider,
           summary: summary ?? undefined,
         });
-        const thread = this.store.createThread(
-          from.projectId,
-          cmd.toProvider,
-          null,
-          from.id,
-        );
+        const thread = this.store.createThread(from.projectId, cmd.toProvider, null, from.id);
         // Copy approval mode so the handoff target feels continuous.
         let next = this.store.updateThread(
           thread.id,
@@ -426,7 +409,10 @@ export class Orchestrator {
         const status = this.providers.status(cmd.providerId);
         if (!status?.tokenUpdate)
           throw new UserError("This agent doesn't support updating a token from Rig.");
-        if (cmd.providerId === "claude" && status.tokenUpdate.envKey === "AWS_BEARER_TOKEN_BEDROCK") {
+        if (
+          cmd.providerId === "claude" &&
+          status.tokenUpdate.envKey === "AWS_BEARER_TOKEN_BEDROCK"
+        ) {
           const { updateClaudeBedrockToken } = await import("./providers/claude.js");
           try {
             await updateClaudeBedrockToken(cmd.token);

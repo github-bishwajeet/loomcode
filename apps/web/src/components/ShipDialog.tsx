@@ -47,7 +47,11 @@ export function ShipDialog(props: {
           : "Ship pull request";
     }
     if (props.pr) {
-      return props.pr.viaBrowser ? "Push and open GitHub" : draft ? "Ship draft PR" : "Ship pull request";
+      return props.pr.viaBrowser
+        ? "Push and open GitHub"
+        : draft
+          ? "Ship draft PR"
+          : "Ship pull request";
     }
     return "Commit and push";
   })();
@@ -81,7 +85,11 @@ export function ShipDialog(props: {
           )}
           {props.pr && (
             <>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Pull request title" />
+              <Input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Pull request title"
+              />
               <Textarea
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
@@ -121,9 +129,7 @@ export function ShipDialog(props: {
                 commit: props.pending
                   ? { message: message.trim(), paths: props.pending.paths }
                   : null,
-                pr: props.pr
-                  ? { title: title.trim(), body, base: base.trim(), draft }
-                  : null,
+                pr: props.pr ? { title: title.trim(), body, base: base.trim(), draft } : null,
               })
             }
           >

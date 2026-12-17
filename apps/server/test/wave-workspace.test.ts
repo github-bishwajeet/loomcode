@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Store } from "../src/store.js";
 import {
   BUILTIN_WORKFLOWS,
   browserPreview,
@@ -21,7 +22,6 @@ import {
   setWorkflowsFileForTests,
   threadPopOut,
 } from "../src/wave-workspace.js";
-import { Store } from "../src/store.js";
 
 afterEach(() => {
   resetBrowserPreviewForTests();

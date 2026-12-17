@@ -1,6 +1,6 @@
 import { createClerkClient, verifyToken } from "@clerk/backend";
 import type { AccountDevice, AccountSessionsResult } from "@rigcode/contracts";
-import { clearAccount, loadAccount, linkAccount } from "./account.js";
+import { clearAccount, linkAccount, loadAccount } from "./account.js";
 
 function clerkClient() {
   const secretKey = process.env.CLERK_SECRET_KEY?.trim();
@@ -68,7 +68,12 @@ async function requireLinkedClerkUser(clerkJwt?: string | null) {
     }
     // Expired / unreadable JWT — continue with the linked account below.
   }
-  return { account, userId: account.userId, sessionId: null as string | null, clerk: clerkClient() };
+  return {
+    account,
+    userId: account.userId,
+    sessionId: null as string | null,
+    clerk: clerkClient(),
+  };
 }
 
 /**
@@ -96,9 +101,7 @@ export async function fetchClerkUser(userId: string): Promise<{
       user.emailAddresses[0]?.emailAddress ??
       null;
     const name =
-      [user.firstName, user.lastName].filter(Boolean).join(" ").trim() ||
-      user.username ||
-      null;
+      [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.username || null;
     return { email, name, imageUrl: user.imageUrl ?? null };
   } catch {
     return null;
@@ -106,7 +109,9 @@ export async function fetchClerkUser(userId: string): Promise<{
 }
 
 /** Active devices for the linked Clerk user (Backend API — avoids FAPI 403s). */
-export async function listAccountSessions(clerkJwt?: string | null): Promise<AccountSessionsResult> {
+export async function listAccountSessions(
+  clerkJwt?: string | null,
+): Promise<AccountSessionsResult> {
   const { clerk, userId, sessionId } = await requireLinkedClerkUser(clerkJwt);
   try {
     const [user, listed] = await Promise.all([

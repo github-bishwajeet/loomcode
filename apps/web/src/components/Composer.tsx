@@ -15,9 +15,9 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
+import { request, run } from "../lib/connection";
 import { mobile } from "../lib/native";
 import { isDraftId } from "../lib/offline";
-import { request, run } from "../lib/connection";
 import { createThread } from "../lib/providers";
 import { FOCUS_COMPOSER_EVENT, PREFILL_COMPOSER_EVENT } from "../lib/shortcuts";
 import { get, type Queued, selectThread, set, showToast, useRig } from "../store";

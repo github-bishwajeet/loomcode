@@ -12,14 +12,7 @@ import { scanOpencode } from "./opencode.js";
 import { scanT3 } from "./t3.js";
 import type { DiscoveredSession } from "./types.js";
 
-export const SYNC_SOURCES: SyncSource[] = [
-  "claude",
-  "codex",
-  "cursor",
-  "t3",
-  "opencode",
-  "gemini",
-];
+export const SYNC_SOURCES: SyncSource[] = ["claude", "codex", "cursor", "t3", "opencode", "gemini"];
 
 const SCANNERS: Record<SyncSource, () => DiscoveredSession[]> = {
   claude: scanClaude,

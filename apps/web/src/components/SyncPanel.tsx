@@ -6,7 +6,7 @@ import type {
   SyncSource,
 } from "@rigcode/contracts";
 import { FolderInput, LayoutGrid, RefreshCw, Sparkles } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
@@ -259,16 +259,12 @@ function SourceChip({
       onClick={onClick}
       className={cn(
         "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
-        active
-          ? "bg-accent text-accent-foreground"
-          : "text-muted-foreground hover:text-foreground",
+        active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground",
       )}
     >
       {icon}
       {label}
-      {typeof count === "number" && (
-        <span className="tabular-nums opacity-60">{count}</span>
-      )}
+      {typeof count === "number" && <span className="tabular-nums opacity-60">{count}</span>}
     </button>
   );
 }

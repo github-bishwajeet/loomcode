@@ -162,6 +162,7 @@ function WideSidebarFrame() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: listeners read refs; attach once
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       if (!dragging.current) return;
@@ -259,6 +260,7 @@ function WideSidebarFrame() {
         </div>
 
         {open && (
+          // biome-ignore lint/a11y/useSemanticElements: draggable splitter needs a focusable separator role
           <div
             role="separator"
             aria-orientation="vertical"

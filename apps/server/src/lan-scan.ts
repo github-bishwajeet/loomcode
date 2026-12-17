@@ -14,7 +14,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { APP_ID, dataDir, DEFAULT_PORT } from "./config.js";
+import { APP_ID, DEFAULT_PORT, dataDir } from "./config.js";
 import { lanHosts } from "./pairing.js";
 
 export type DiscoverPayload = {
@@ -92,7 +92,18 @@ export function subnetHostOrder(ip: string): string[] {
     if (last < 1 || last > 254 || last === selfLast || ordered.includes(last)) return;
     ordered.push(last);
   };
-  for (const last of [1, 2, 50, 100, 150, 200, selfLast - 1, selfLast + 1, selfLast - 2, selfLast + 2]) {
+  for (const last of [
+    1,
+    2,
+    50,
+    100,
+    150,
+    200,
+    selfLast - 1,
+    selfLast + 1,
+    selfLast - 2,
+    selfLast + 2,
+  ]) {
     push(last);
   }
   for (let last = 1; last <= 254; last++) push(last);
@@ -121,7 +132,10 @@ export function saveKnownLanPeers(hits: LanPeerHit[]): void {
   try {
     mkdirSync(dataDir(), { recursive: true });
     const prev = loadKnownLanPeers();
-    const map = new Map<string, { host: string; port: number; name?: string; lastSeenAt?: number }>();
+    const map = new Map<
+      string,
+      { host: string; port: number; name?: string; lastSeenAt?: number }
+    >();
     for (const p of prev) map.set(`${p.host}:${p.port}`, { ...p });
     const now = Date.now();
     for (const h of hits) {

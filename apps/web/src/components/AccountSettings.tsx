@@ -14,14 +14,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { request } from "../lib/connection";
 import { clerkEnabled, clerkWebHostedSignInUrl } from "../lib/clerk";
 import {
+  type ClerkHandoffUser,
   clearStoredClerkHandoff,
   getStoredClerkHandoff,
   subscribeClerkHandoff,
-  type ClerkHandoffUser,
 } from "../lib/clerk-handoff";
+import { request } from "../lib/connection";
 import { desktop } from "../lib/desktop";
 
 type Busy =
@@ -173,7 +173,8 @@ function AccountSettingsLive() {
   const authedUser = user
     ? {
         id: user.id,
-        email: user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null,
+        email:
+          user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null,
         name: user.fullName ?? user.username ?? null,
         imageUrl: user.imageUrl ?? null,
         provider: user.externalAccounts[0]?.provider ?? null,
@@ -242,6 +243,7 @@ function AccountSettingsLive() {
     });
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: link once per signed-in user id, not on every identity object
   useEffect(() => {
     if (!isLoaded) return;
     const identity = authedUser;

@@ -5,12 +5,12 @@ Command palette: **⌘⇧P** / **Ctrl⇧P**.
 
 ## High-value thread actions (Wave 6)
 
-| Action | Shortcut | Notes |
-| ------ | -------- | ----- |
-| Focus composer | ⌘L / Ctrl+L | Works in the desktop app. In a normal browser tab the OS/browser often steals ⌘L for the address bar — use the command palette instead. |
-| Toggle Changes | ⌘⇧E / Ctrl⇧E | Diff, commit, Ship. Avoids ⌘⇧C (DevTools inspect). |
-| Ship | ⌘⇧↩ / Ctrl⇧Enter | Opens Changes if needed, then commit / push / PR (same as the Ship button). |
-| Toggle terminal | ⌘J / Ctrl+J | Per-thread; also in the command palette. |
+| Action          | Shortcut         | Notes                                                                                                                                   |
+| --------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Focus composer  | ⌘L / Ctrl+L      | Works in the desktop app. In a normal browser tab the OS/browser often steals ⌘L for the address bar — use the command palette instead. |
+| Toggle Changes  | ⌘⇧E / Ctrl⇧E     | Diff, commit, Ship. Avoids ⌘⇧C (DevTools inspect).                                                                                      |
+| Ship            | ⌘⇧↩ / Ctrl⇧Enter | Opens Changes if needed, then commit / push / PR (same as the Ship button).                                                             |
+| Toggle terminal | ⌘J / Ctrl+J      | Per-thread; also in the command palette.                                                                                                |
 
 ## How to verify
 
@@ -24,9 +24,9 @@ Command palette: **⌘⇧P** / **Ctrl⇧P**.
 
 ## Already wired elsewhere
 
-| Action | Shortcut | Where |
-| ------ | -------- | ----- |
-| Search threads | ⌘K | Sidebar |
-| Find in thread | ⌘F | ThreadView (`⌘G` / `⌘⇧G` next/prev while find is open) |
-| Command palette | ⌘⇧P | `CommandPalette` |
-| Sidebar / new thread / stop / views | see Settings | `installShortcuts()` |
+| Action                              | Shortcut     | Where                                                  |
+| ----------------------------------- | ------------ | ------------------------------------------------------ |
+| Search threads                      | ⌘K           | Sidebar                                                |
+| Find in thread                      | ⌘F           | ThreadView (`⌘G` / `⌘⇧G` next/prev while find is open) |
+| Command palette                     | ⌘⇧P          | `CommandPalette`                                       |
+| Sidebar / new thread / stop / views | see Settings | `installShortcuts()`                                   |

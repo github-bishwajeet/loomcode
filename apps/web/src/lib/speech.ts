@@ -3,19 +3,20 @@
  * Browser defaults are often compact/robotic; local Enhanced/Premium voices sound closer to human.
  */
 
-const NATURAL =
-  /\b(natural|neural|premium|enhanced|siri|super|quality|wavenet|neural2|studio)\b/i;
+const NATURAL = /\b(natural|neural|premium|enhanced|siri|super|quality|wavenet|neural2|studio)\b/i;
 const ENGLISH = /^en([-_]|$)/i;
 /** Common macOS / Windows voices that tend to sound less synthetic. */
 const FRIENDLY =
   /\b(samantha|alex|zoe|karen|moira|daniel|fiona|veena|raveena|tanya|aria|jenny|guy|sara|michelle|aaron|nicky|evan|noelle|kathy|susan|victoria|fred|tom|david|zira|mark)\b/i;
-const AVOID = /\b(compact|novelty|whisper|zarvox|trinoids|boing|bubbles|bad\s*news|good\s*news|cellos|organ|bells)\b/i;
+const AVOID =
+  /\b(compact|novelty|whisper|zarvox|trinoids|boing|bubbles|bad\s*news|good\s*news|cellos|organ|bells)\b/i;
 
 function scoreVoice(v: SpeechSynthesisVoice, preferLang: string): number {
   let score = 0;
   const lang = v.lang || "";
   if (ENGLISH.test(lang)) score += 40;
-  if (preferLang && lang.toLowerCase().startsWith(preferLang.slice(0, 2).toLowerCase())) score += 20;
+  if (preferLang && lang.toLowerCase().startsWith(preferLang.slice(0, 2).toLowerCase()))
+    score += 20;
   if (v.localService) score += 30; // on-device voices usually sound better than remote compact ones
   if (NATURAL.test(v.name)) score += 50;
   if (FRIENDLY.test(v.name)) score += 25;

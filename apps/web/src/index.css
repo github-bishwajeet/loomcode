@@ -146,9 +146,31 @@ body,
 /* Anything you can click in a title bar, and everything that opens over one (menus, popovers,
    dialogs, toasts, notices), is carved out of the drag region; otherwise the window takes the
    click and starts moving instead. */
-.desktop .titlebar :is(button, input, textarea, select, a, label, [role="button"], [role="tab"], [role="slider"], [contenteditable="true"]),
+.desktop
+  .titlebar
+  :is(
+    button,
+    input,
+    textarea,
+    select,
+    a,
+    label,
+    [role="button"],
+    [role="tab"],
+    [role="slider"],
+    [contenteditable="true"]
+  ),
 .desktop .sidebar-toggle,
-.desktop :is([data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-sonner-toaster], .rig-notice) {
+.desktop
+  :is(
+    [data-radix-popper-content-wrapper],
+    [role="dialog"],
+    [role="alertdialog"],
+    [role="menu"],
+    [role="listbox"],
+    [data-sonner-toaster],
+    .rig-notice
+  ) {
   -webkit-app-region: no-drag;
 }
 .desktop-darwin .titlebar-mac-inset {

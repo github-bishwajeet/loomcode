@@ -761,18 +761,16 @@ describe("Wave 3 remote foundations", () => {
       },
     ]);
 
-    expect(
-      await o.orch.handle({ type: "push.unregister", deviceId: reg.device.id }),
-    ).toEqual({
+    expect(await o.orch.handle({ type: "push.unregister", deviceId: reg.device.id })).toEqual({
       deviceId: reg.device.id,
       deleted: true,
       implemented: true,
     });
     expect(await o.orch.handle({ type: "push.status" })).toMatchObject({ devices: [] });
 
-    await expect(
-      o.orch.handle({ type: "push.unregister", deviceId: "missing" }),
-    ).rejects.toThrow(/not found/i);
+    await expect(o.orch.handle({ type: "push.unregister", deviceId: "missing" })).rejects.toThrow(
+      /not found/i,
+    );
   });
 });
 
@@ -802,7 +800,7 @@ describe("Wave 4 thread groups", () => {
 
     const listed = (await o.orch.handle({ type: "threadGroups.list" })) as {
       implemented: true;
-      groups: typeof created.group[];
+      groups: (typeof created.group)[];
     };
     expect(listed.implemented).toBe(true);
     expect(listed.groups).toHaveLength(1);
@@ -1030,7 +1028,11 @@ describe("Wave 5 git universe", () => {
     const { execFileSync } = await import("node:child_process");
     const { basename } = await import("node:path");
     const sh = (...args: string[]) =>
-      execFileSync("git", args, { cwd: o.dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      execFileSync("git", args, {
+        cwd: o.dir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
     sh("init", "-q");
     sh("remote", "add", "origin", "https://github.com/acme/app.git");
     sh("remote", "add", "gitlab", "git@gitlab.com:acme/app.git");

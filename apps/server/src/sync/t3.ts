@@ -1,6 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { ProviderId } from "@rigcode/contracts";
 import type { DiscoveredSession } from "./types.js";
 import { clip, existsDir, existsFile, home, mtimeMs } from "./util.js";
@@ -222,7 +222,7 @@ export function scanT3(): DiscoveredSession[] {
         if (t.archived_at) continue;
         const project = projectById.get(t.project_id);
         const rt = runtimeByThread.get(t.thread_id);
-        let cwd = rt?.cwd || t.worktree_path || project?.workspace_root || "";
+        const cwd = rt?.cwd || t.worktree_path || project?.workspace_root || "";
         if (!cwd) continue;
 
         let provider = mapT3Provider(rt?.provider);

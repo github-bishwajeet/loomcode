@@ -193,9 +193,7 @@ export class Store {
   /** Fill zeroed lifetime totals from event history (Claude costs are session-cumulative). */
   private backfillUsage() {
     const ids = this.db
-      .prepare(
-        "SELECT id FROM threads WHERE COALESCE(cost_usd, 0) = 0 AND COALESCE(tokens, 0) = 0",
-      )
+      .prepare("SELECT id FROM threads WHERE COALESCE(cost_usd, 0) = 0 AND COALESCE(tokens, 0) = 0")
       .all() as { id: string }[];
     for (const { id } of ids) {
       const rows = this.db
@@ -298,9 +296,9 @@ export class Store {
 
   /** Any Rig thread that already resumed this foreign session id. */
   findThreadBySessionId(sessionId: string): Thread | undefined {
-    const row = this.db.prepare("SELECT * FROM threads WHERE session_id = ? LIMIT 1").get(sessionId) as
-      | ThreadRow
-      | undefined;
+    const row = this.db
+      .prepare("SELECT * FROM threads WHERE session_id = ? LIMIT 1")
+      .get(sessionId) as ThreadRow | undefined;
     return row ? toThread(row) : undefined;
   }
 
@@ -332,9 +330,7 @@ export class Store {
   listChildThreads(parentThreadId: string): Thread[] {
     return (
       this.db
-        .prepare(
-          "SELECT * FROM threads WHERE parent_thread_id = ? ORDER BY created_at ASC, id ASC",
-        )
+        .prepare("SELECT * FROM threads WHERE parent_thread_id = ? ORDER BY created_at ASC, id ASC")
         .all(parentThreadId) as ThreadRow[]
     ).map(toThread);
   }
@@ -400,9 +396,7 @@ export class Store {
 
   getThreadGroup(id: string): ThreadGroup | undefined {
     const row = this.db
-      .prepare(
-        "SELECT id, name, popped_out AS poppedOut FROM thread_groups WHERE id = ?",
-      )
+      .prepare("SELECT id, name, popped_out AS poppedOut FROM thread_groups WHERE id = ?")
       .get(id) as { id: string; name: string; poppedOut: number } | undefined;
     return row ? this.toThreadGroup(row) : undefined;
   }
@@ -462,9 +456,7 @@ export class Store {
     const now = Date.now();
     this.tx(() => {
       this.db
-        .prepare(
-          "UPDATE thread_groups SET name = ?, popped_out = ?, updated_at = ? WHERE id = ?",
-        )
+        .prepare("UPDATE thread_groups SET name = ?, popped_out = ?, updated_at = ? WHERE id = ?")
         .run(nextName, nextPopped, now, id);
       if (nextMembers !== undefined) this.replaceGroupMembers(id, nextMembers);
     });
@@ -563,11 +555,7 @@ export class Store {
     return result.changes > 0;
   }
 
-  private toThreadGroup(row: {
-    id: string;
-    name: string;
-    poppedOut: number;
-  }): ThreadGroup {
+  private toThreadGroup(row: { id: string; name: string; poppedOut: number }): ThreadGroup {
     const members = this.db
       .prepare(
         "SELECT thread_id AS threadId FROM thread_group_members WHERE group_id = ? ORDER BY position, thread_id",
@@ -601,7 +589,9 @@ export class Store {
     const insert = this.db.prepare(
       "INSERT INTO thread_group_members (group_id, thread_id, position) VALUES (?, ?, ?)",
     );
-    threadIds.forEach((threadId, position) => insert.run(groupId, threadId, position));
+    threadIds.forEach((threadId, position) => {
+      insert.run(groupId, threadId, position);
+    });
   }
 
   // ----- events -----

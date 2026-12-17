@@ -6,10 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "scheme": [
-      "ai.rigcode.mobile",
-      "rigcode"
-    ],
+    "scheme": ["ai.rigcode.mobile", "rigcode"],
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
@@ -42,10 +39,7 @@
       "intentFilters": [
         {
           "action": "VIEW",
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ],
+          "category": ["BROWSABLE", "DEFAULT"],
           "data": [
             {
               "scheme": "ai.rigcode.mobile"
@@ -56,9 +50,7 @@
           ]
         }
       ],
-      "permissions": [
-        "android.permission.CAMERA"
-      ],
+      "permissions": ["android.permission.CAMERA"],
       "versionCode": 20
     },
     "plugins": [
@@ -88,9 +80,7 @@
           "android": {
             "usesCleartextTraffic": true,
             "enableMinifyInReleaseBuilds": false,
-            "buildArchs": [
-              "arm64-v8a"
-            ]
+            "buildArchs": ["arm64-v8a"]
           }
         }
       ]

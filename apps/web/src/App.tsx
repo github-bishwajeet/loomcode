@@ -4,33 +4,33 @@ import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ActivityPanel } from "./components/ActivityPanel";
 import { AgentsPanel } from "./components/AgentsPanel";
-import { LocalModelsPanel } from "./components/LocalModelsPanel";
 import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmHost } from "./components/confirm";
 import { Intro } from "./components/Intro";
+import { LocalModelsPanel } from "./components/LocalModelsPanel";
+import { MenuButton } from "./components/mobile/MenuButton";
+import { PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
+import { NoticeStack, ServerWarnings, StatusPill, UsageAsk } from "./components/Notices";
 import { Onboarding } from "./components/Onboarding";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { SidebarFrame } from "./components/Sidebar";
-import { SetupGuide } from "./components/setup/SetupGuide";
-import { ThreadView } from "./components/ThreadView";
 import { SyncPanel } from "./components/SyncPanel";
+import { SetupGuide } from "./components/setup/SetupGuide";
 import { ThreadEmptyState } from "./components/ThreadEmptyState";
+import { ThreadView } from "./components/ThreadView";
 import { UsagePanel } from "./components/UsagePanel";
 import { Wordmark } from "./components/Wordmark";
-import { MenuButton } from "./components/mobile/MenuButton";
-import { NoticeStack, ServerWarnings, StatusPill, UsageAsk } from "./components/Notices";
-import { PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
 import { useComputers } from "./lib/computers";
 import { desktop } from "./lib/desktop";
-import { mobile } from "./lib/native";
 import { useMacInset, useNarrow } from "./lib/narrow";
-import { cn } from "./lib/utils";
+import { mobile } from "./lib/native";
 import {
   applyPopOutSelection,
   bootPopOutParams,
   installPopOutDockOnClose,
   isPopOutWindow,
 } from "./lib/pop-out";
+import { cn } from "./lib/utils";
 import { type ConnStatus, hasBooted, useRig } from "./store";
 
 export function App() {
@@ -64,6 +64,7 @@ function Main() {
 
   // Detached windows: select ?threadId= / ?groupId= once the snapshot is in, and clear
   // the group's poppedOut flag when this window closes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the snapshot fills threads and groups
   useEffect(() => {
     if (!bootPopOutParams()?.popout) return;
     if (status !== "connected") return;

@@ -16,33 +16,16 @@ export const APPROVAL_MODE_HINTS: Record<ApprovalModeValue, string> = {
 };
 
 /** Modes shown in the UI for agents without per-tool approvals (e.g. Cursor CLI). */
-export const APPROVAL_MODES_CURSOR_CLI: ApprovalModeValue[] = [
-  "ask",
-  "auto_edits",
-  "auto",
-  "full",
-];
+export const APPROVAL_MODES_CURSOR_CLI: ApprovalModeValue[] = ["ask", "auto_edits", "auto", "full"];
 
 /** Modes for agents that surface per-tool approvals through Rig. */
-export const APPROVAL_MODES_PER_TOOL: ApprovalModeValue[] = [
-  "ask",
-  "auto_edits",
-  "auto",
-  "full",
-];
+export const APPROVAL_MODES_PER_TOOL: ApprovalModeValue[] = ["ask", "auto_edits", "auto", "full"];
 
 export function modeAutoApprovesAll(mode: ApprovalModeValue): boolean {
   return mode === "auto" || mode === "full";
 }
 
-const FILE_TOOLS = new Set([
-  "Write",
-  "Edit",
-  "NotebookEdit",
-  "MultiEdit",
-  "StrReplace",
-  "Delete",
-]);
+const FILE_TOOLS = new Set(["Write", "Edit", "NotebookEdit", "MultiEdit", "StrReplace", "Delete"]);
 
 export function modeAutoApprovesRequest(
   mode: ApprovalModeValue,

@@ -142,8 +142,7 @@ export function PhoneStatus() {
         Not connected to a Mac
       </StatusPill>
     );
-  if (status === "connecting")
-    return <StatusPill busy>Connecting to {paired.name}…</StatusPill>;
+  if (status === "connecting") return <StatusPill busy>Connecting to {paired.name}…</StatusPill>;
   return (
     <StatusPill
       action={

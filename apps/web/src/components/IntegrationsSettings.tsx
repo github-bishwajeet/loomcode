@@ -2,7 +2,7 @@
 
 import type { IssueTrackersStatus } from "@rigcode/contracts";
 import { Check, ExternalLink, KeyRound, X } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -212,7 +212,11 @@ export function IntegrationsSettings() {
                     disabled={busy !== null || !linearKey.trim()}
                     onClick={() => void saveLinear()}
                   >
-                    {busy === "save-linear" ? <Spinner className="size-3.5" /> : <Check className="size-3.5" />}
+                    {busy === "save-linear" ? (
+                      <Spinner className="size-3.5" />
+                    ) : (
+                      <Check className="size-3.5" />
+                    )}
                     Connect
                   </Button>
                 </div>
@@ -353,7 +357,10 @@ function TrackerHeader(props: {
           </a>
           <ExternalLink className="size-3 shrink-0 text-muted-foreground/40" aria-hidden />
         </div>
-        <p className="mt-0.5 truncate text-xs leading-snug text-muted-foreground" title={props.blurb}>
+        <p
+          className="mt-0.5 truncate text-xs leading-snug text-muted-foreground"
+          title={props.blurb}
+        >
           {props.blurb}
         </p>
       </div>
@@ -371,12 +378,7 @@ function TrackerHeader(props: {
             >
               Replace
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={props.busy}
-              onClick={props.onDisconnect}
-            >
+            <Button variant="outline" size="sm" disabled={props.busy} onClick={props.onDisconnect}>
               {props.disconnectBusy ? <Spinner className="size-3.5" /> : null}
               Remove
             </Button>

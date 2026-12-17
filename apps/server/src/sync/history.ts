@@ -23,8 +23,7 @@ function isNoiseUser(text: string): boolean {
   if (text.startsWith("<local-command")) return true;
   if (text.startsWith("<task-notification")) return true;
   if (text.startsWith("<command-")) return true;
-  if (text.startsWith("This session is being continued from a previous conversation"))
-    return true;
+  if (text.startsWith("This session is being continued from a previous conversation")) return true;
   if (text.startsWith("<pasted_content")) return false; // keep paste text after strip
   return false;
 }
@@ -118,7 +117,8 @@ function toEvents(turns: ChatTurn[]): EventBody[] {
     } else {
       let text = t.text;
       if (images?.length) {
-        text = `${text}\n\n${images.map((r) => `![${r.name}](/__rig/attachments/${r.id})`).join("\n")}`.trim();
+        text =
+          `${text}\n\n${images.map((r) => `![${r.name}](/__rig/attachments/${r.id})`).join("\n")}`.trim();
       }
       events.push({ type: "assistant.text", text });
     }
@@ -336,9 +336,7 @@ function loadOpencode(sessionId: string): ChatTurn[] {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       const messages = db
-        .prepare(
-          `SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created ASC`,
-        )
+        .prepare(`SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created ASC`)
         .all(sessionId) as { id: string; data: string }[];
       const roleByMsg = new Map<string, "user" | "assistant">();
       for (const m of messages) {
@@ -350,9 +348,7 @@ function loadOpencode(sessionId: string): ChatTurn[] {
         }
       }
       const parts = db
-        .prepare(
-          `SELECT message_id, data FROM part WHERE session_id = ? ORDER BY time_created ASC`,
-        )
+        .prepare(`SELECT message_id, data FROM part WHERE session_id = ? ORDER BY time_created ASC`)
         .all(sessionId) as { message_id: string; data: string }[];
       for (const p of parts) {
         const role = roleByMsg.get(p.message_id);
@@ -422,9 +418,7 @@ function loadGemini(sessionId: string): ChatTurn[] {
   return turns;
 }
 
-function t3AttachmentUploads(
-  attachments: unknown,
-): ImageUpload[] {
+function t3AttachmentUploads(attachments: unknown): ImageUpload[] {
   if (!Array.isArray(attachments)) return [];
   const dir = home(".t3", "userdata", "attachments");
   const out: ImageUpload[] = [];
@@ -555,10 +549,7 @@ function loadT3(sessionId: string): ChatTurn[] {
 }
 
 /** Load UI history events for a foreign session (user/assistant text only). */
-export function loadImportedHistory(
-  source: SyncSource,
-  sessionId: string | null,
-): EventBody[] {
+export function loadImportedHistory(source: SyncSource, sessionId: string | null): EventBody[] {
   if (!sessionId) return [];
   let turns: ChatTurn[] = [];
   switch (source) {

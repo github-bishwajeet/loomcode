@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type RefObject } from "react";
+import { type MouseEvent, type RefObject, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
 export type RailMark = {

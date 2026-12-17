@@ -18,8 +18,8 @@ import type {
   HostDaemonStatus,
   HostDaemonUnitKind,
 } from "@rigcode/contracts";
-import { dataDir, DEFAULT_PORT } from "./config.js";
-import { runQuick, type RunResult } from "./agents/detect.js";
+import { type RunResult, runQuick } from "./agents/detect.js";
+import { DEFAULT_PORT, dataDir } from "./config.js";
 
 /** launchd label / LaunchAgents basename (without .plist). */
 export const DAEMON_LABEL = "com.rigcode.host";
@@ -206,7 +206,11 @@ async function launchctlLoaded(
 ): Promise<{ loaded: boolean; running: boolean; detail: string | null }> {
   // Prefer modern print domain; fall back to list.
   const print = await exec("launchctl", ["print", `gui/${uid}/${DAEMON_LABEL}`], 4_000);
-  if (print.ok || /state\s*=\s*running/i.test(print.stdout) || /pid\s*=\s*\d+/i.test(print.stdout)) {
+  if (
+    print.ok ||
+    /state\s*=\s*running/i.test(print.stdout) ||
+    /pid\s*=\s*\d+/i.test(print.stdout)
+  ) {
     const running =
       /state\s*=\s*running/i.test(print.stdout) ||
       /pid\s*=\s*[1-9]\d*/i.test(print.stdout) ||
@@ -473,8 +477,7 @@ export async function hostDaemonInstall(
       written: false,
       loaded: false,
       path: platform === "darwin" ? plistPath(fs) : null,
-      detail:
-        "Refused: host.daemon.install requires confirm: true. Nothing was written or loaded.",
+      detail: "Refused: host.daemon.install requires confirm: true. Nothing was written or loaded.",
       implemented: true,
     };
   }
@@ -574,9 +577,7 @@ export async function hostDaemonInstall(
     written: true,
     loaded,
     path,
-    detail: loaded
-      ? `Wrote and loaded LaunchAgent at ${path}.`
-      : loadDetail,
+    detail: loaded ? `Wrote and loaded LaunchAgent at ${path}.` : loadDetail,
     implemented: true,
   };
 }

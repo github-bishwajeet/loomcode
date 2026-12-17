@@ -10,12 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
 import { prefillComposer } from "../lib/shortcuts";
@@ -130,13 +125,7 @@ export function ThreadIntegrations({ projectId }: { projectId: string }) {
   );
 }
 
-function IntegrationChip({
-  item,
-  projectId,
-}: {
-  item: DetectedIntegration;
-  projectId: string;
-}) {
+function IntegrationChip({ item, projectId }: { item: DetectedIntegration; projectId: string }) {
   const [open, setOpen] = useState(false);
   const mark = (
     <>
@@ -194,7 +183,8 @@ function chipClass(presence: DetectedIntegration["presence"]) {
     "hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
     presence === "connected" && "bg-foreground/8 text-foreground",
     presence === "detected" && "bg-muted/80 text-foreground/75",
-    presence === "available" && "bg-transparent text-muted-foreground/55 hover:text-muted-foreground",
+    presence === "available" &&
+      "bg-transparent text-muted-foreground/55 hover:text-muted-foreground",
   );
 }
 

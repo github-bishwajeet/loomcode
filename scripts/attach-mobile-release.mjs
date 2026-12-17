@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 /**
  * Upload mobile builds into an existing Rig GitHub release and refresh latest.json.
  *
@@ -10,7 +11,6 @@
  * and the in-app updater can use /releases/latest/download/….
  */
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

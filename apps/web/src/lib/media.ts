@@ -55,7 +55,7 @@ function pushUnique(out: MediaItem[], seen: Set<string>, item: MediaItem) {
 }
 
 function itemFromPath(path: string, cwd?: string): MediaItem | null {
-  let n = normalizeLocalPath(path.trim().replace(/^['"]|['"]$/g, ""));
+  const n = normalizeLocalPath(path.trim().replace(/^['"]|['"]$/g, ""));
   if (!n || /\.html?$/i.test(n)) return null;
   if (n.startsWith("/__rig/attachments/")) {
     return { id: n, url: n, label: mediaBasename(n) };
@@ -71,7 +71,11 @@ function itemFromPath(path: string, cwd?: string): MediaItem | null {
 
   const absLike = n.startsWith("/") || n.startsWith("~/") || n.startsWith("file://");
   const rel = looksLikeRelativeMediaPath(n);
-  const bare = !absLike && !rel && !n.includes("/") && new RegExp(String.raw`\.(?:${MEDIA_EXT})$`, "i").test(n);
+  const bare =
+    !absLike &&
+    !rel &&
+    !n.includes("/") &&
+    new RegExp(String.raw`\.(?:${MEDIA_EXT})$`, "i").test(n);
 
   if (!absLike && !rel && !bare) {
     if (!isLocalMediaPath(n)) return null;
@@ -163,12 +167,14 @@ export function extractMediaFromSteps(steps: ToolStepMedia[], cwd?: string): Med
     }
     // Nested path fields (Cursor generateImage / MCP payloads).
     try {
-      for (const item of extractMediaFromText(JSON.stringify(input), cwd)) pushUnique(out, seen, item);
+      for (const item of extractMediaFromText(JSON.stringify(input), cwd))
+        pushUnique(out, seen, item);
     } catch {
       /* ignore */
     }
     if (step.result?.content) {
-      for (const item of extractMediaFromText(step.result.content, cwd)) pushUnique(out, seen, item);
+      for (const item of extractMediaFromText(step.result.content, cwd))
+        pushUnique(out, seen, item);
     }
   }
   return out;
@@ -188,7 +194,10 @@ export function collectThreadMedia(events: ThreadEvent[], cwd?: string): MediaIt
     } else if (e.type === "assistant.text" && e.text) {
       for (const item of extractMediaFromText(e.text, cwd)) pushUnique(out, seen, item);
     } else if (e.type === "tool.call") {
-      for (const item of extractMediaFromSteps([{ input: (e.input ?? {}) as Record<string, unknown> }], cwd)) {
+      for (const item of extractMediaFromSteps(
+        [{ input: (e.input ?? {}) as Record<string, unknown> }],
+        cwd,
+      )) {
         pushUnique(out, seen, item);
       }
     } else if (e.type === "tool.result" && e.content) {

@@ -974,7 +974,11 @@ function kiroCliDbPath(): string {
   if (process.platform === "darwin")
     return join(home, "Library", "Application Support", "kiro-cli", "data.sqlite3");
   if (process.platform === "win32")
-    return join(process.env.APPDATA || join(home, "AppData", "Roaming"), "kiro-cli", "data.sqlite3");
+    return join(
+      process.env.APPDATA || join(home, "AppData", "Roaming"),
+      "kiro-cli",
+      "data.sqlite3",
+    );
   return join(home, ".local", "share", "kiro-cli", "data.sqlite3");
 }
 
@@ -1092,11 +1096,7 @@ function fxHome(): string {
  */
 function fxSignedIn(): Promise<boolean | null> {
   const env = process.env;
-  if (
-    env.AI_GATEWAY_API_KEY?.trim() ||
-    env.VERCEL_OIDC_TOKEN?.trim() ||
-    env.GEMINI_API_KEY?.trim()
-  )
+  if (env.AI_GATEWAY_API_KEY?.trim() || env.VERCEL_OIDC_TOKEN?.trim() || env.GEMINI_API_KEY?.trim())
     return Promise.resolve(true);
   const home = fxHome();
   const files = [

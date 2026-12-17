@@ -1,12 +1,12 @@
 import { ChevronLeft, ChevronRight, FolderOpen, X } from "lucide-react";
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useState,
-  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
@@ -68,10 +68,7 @@ export function MediaGalleryProvider({
     if (index >= visible.length) setIndex(visible.length - 1);
   }, [index, visible]);
 
-  const api = useMemo(
-    () => ({ items: visible, open, markFailed }),
-    [visible, open, markFailed],
-  );
+  const api = useMemo(() => ({ items: visible, open, markFailed }), [visible, open, markFailed]);
 
   return (
     <GalleryContext.Provider value={api}>
@@ -188,6 +185,7 @@ function MediaLightbox({
   }, [index, total, onClose, onIndex]);
 
   return createPortal(
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape and arrow keys are handled on window above
     <div
       className="fixed inset-0 z-[100] bg-black/92"
       role="dialog"
@@ -208,6 +206,7 @@ function MediaLightbox({
         <X className="size-5" />
       </button>
 
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: only stops backdrop clicks from closing */}
       <div
         className="flex h-full items-center justify-center px-16"
         onClick={(e) => e.stopPropagation()}

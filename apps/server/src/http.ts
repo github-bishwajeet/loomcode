@@ -11,8 +11,8 @@ import {
   type ServerInfo,
   type ServerMessage,
 } from "@rigcode/contracts";
-import { Hono } from "hono";
 import type { Context } from "hono";
+import { Hono } from "hono";
 import type { WSContext } from "hono/ws";
 import { loadAccount } from "./account.js";
 import { clerkJwtMatchesLinkedAccount } from "./clerk-auth.js";

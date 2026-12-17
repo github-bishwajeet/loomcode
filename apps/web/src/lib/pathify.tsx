@@ -1,7 +1,7 @@
 import { FolderOpen } from "lucide-react";
 import type { ReactNode } from "react";
-import { request } from "./connection";
 import { showToast } from "../store";
+import { request } from "./connection";
 
 /** Absolute / home paths that should open in Finder. */
 const PATH_RE =

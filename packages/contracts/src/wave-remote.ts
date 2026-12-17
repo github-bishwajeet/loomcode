@@ -86,12 +86,7 @@ export const RelayEndpoint = z.object({
 });
 export type RelayEndpoint = z.infer<typeof RelayEndpoint>;
 
-export const RelayAvailability = z.enum([
-  "unavailable",
-  "registering",
-  "connected",
-  "error",
-]);
+export const RelayAvailability = z.enum(["unavailable", "registering", "connected", "error"]);
 export type RelayAvailability = z.infer<typeof RelayAvailability>;
 
 /** Live relay registry state for this host. */

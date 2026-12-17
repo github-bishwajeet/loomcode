@@ -9,9 +9,9 @@ import { loadRigEnv } from "./load-env.js";
 
 loadRigEnv();
 loadIssueTrackersIntoEnv();
+
 import { formatChecks, runChecks } from "./doctor.js";
 import { createHttpApp } from "./http.js";
-import { installRelay } from "./relay-host.js";
 import {
   findFreePort,
   killOrphanedAgents,
@@ -21,6 +21,7 @@ import {
   writeServerFile,
 } from "./lifecycle.js";
 import { Orchestrator } from "./orchestrator.js";
+import { ensurePairingFile, listenHost } from "./pairing.js";
 import {
   agyProvider,
   fxProvider,
@@ -38,7 +39,7 @@ import { cursorProvider } from "./providers/cursor.js";
 import { fakeProvider } from "./providers/fake.js";
 import { ProviderRegistry, upcomingProviders } from "./providers/registry.js";
 import type { ProviderAdapter } from "./providers/types.js";
-import { ensurePairingFile, listenHost } from "./pairing.js";
+import { installRelay } from "./relay-host.js";
 import { Store } from "./store.js";
 
 const log = (s: string) => console.log(`[rig] ${s}`);

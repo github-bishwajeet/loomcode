@@ -41,14 +41,7 @@ export const BrowserPreviewSession = z.object({
 });
 export type BrowserPreviewSession = z.infer<typeof BrowserPreviewSession>;
 
-export const DeviceKind = z.enum([
-  "phone",
-  "tablet",
-  "simulator",
-  "emulator",
-  "desktop",
-  "other",
-]);
+export const DeviceKind = z.enum(["phone", "tablet", "simulator", "emulator", "desktop", "other"]);
 export type DeviceKind = z.infer<typeof DeviceKind>;
 
 /** Target device for preview / remote console (USB, simulator, paired phone, …). */
@@ -75,13 +68,7 @@ export const WorkflowDefinition = z.object({
 });
 export type WorkflowDefinition = z.infer<typeof WorkflowDefinition>;
 
-export const DictationStatus = z.enum([
-  "idle",
-  "listening",
-  "processing",
-  "error",
-  "unavailable",
-]);
+export const DictationStatus = z.enum(["idle", "listening", "processing", "error", "unavailable"]);
 export type DictationStatus = z.infer<typeof DictationStatus>;
 
 /**

@@ -12,14 +12,14 @@ import {
   hostPortFromUrl,
   hostService,
   hostStatusFingerprint,
+  type LanScanFn,
   listEnvironments,
   loadRelayConfig,
-  type LanScanFn,
-  type TailscaleProbe,
-  type TailscaleRelayProbe,
   relayRegister,
   relayStatus,
   setRelayFileForTests,
+  type TailscaleProbe,
+  type TailscaleRelayProbe,
 } from "../src/remote.js";
 
 const noTailscale: TailscaleProbe = async () => null;
@@ -238,9 +238,9 @@ describe("lan-scan helpers", () => {
       },
     );
     const lan = r.environments.filter((e) => e.kind === "lan");
-    expect(lan.some((e) => e.host === "10.0.0.9" && e.online === true && e.label === "peer-mac")).toBe(
-      true,
-    );
+    expect(
+      lan.some((e) => e.host === "10.0.0.9" && e.online === true && e.label === "peer-mac"),
+    ).toBe(true);
   });
 });
 

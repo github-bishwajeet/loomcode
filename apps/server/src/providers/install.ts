@@ -181,9 +181,7 @@ export function runProviderInstall(
   const cmd = command.trim();
   const signingIn = isInAppSignInCommand(cmd);
   if (!isInAppSetupCommand(cmd)) {
-    return Promise.reject(
-      new Error("This step isn't something Rig can run automatically yet."),
-    );
+    return Promise.reject(new Error("This step isn't something Rig can run automatically yet."));
   }
   if (active.has(providerId)) {
     return Promise.reject(new Error("That setup step is already running."));

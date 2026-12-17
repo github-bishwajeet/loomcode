@@ -4,8 +4,8 @@ import type {
   ForgeListResult,
   ForgeRemote,
   IssueLink,
-  IssueTrackerKind,
   IssuesListResult,
+  IssueTrackerKind,
   PrStack,
   PrStackEntry,
   PrStackListResult,
@@ -336,10 +336,7 @@ type JiraSearchIssue = {
 };
 
 /** Map Jira `/rest/api/3/search` issues to IssueLink[]. Exported for tests. */
-export function parseJiraSearchIssues(
-  issues: unknown,
-  baseUrl: string,
-): IssueLink[] {
+export function parseJiraSearchIssues(issues: unknown, baseUrl: string): IssueLink[] {
   if (!Array.isArray(issues)) return [];
   const base = baseUrl.replace(/\/+$/, "");
   const out: IssueLink[] = [];
@@ -355,8 +352,7 @@ export function parseJiraSearchIssues(
       id: `jira:${key}`.slice(0, 128),
       tracker: "jira",
       key: key.slice(0, 64),
-      title:
-        typeof row.fields?.summary === "string" ? row.fields.summary.slice(0, 500) : null,
+      title: typeof row.fields?.summary === "string" ? row.fields.summary.slice(0, 500) : null,
       url: `${base}/browse/${encodeURIComponent(key)}`,
       state,
     });

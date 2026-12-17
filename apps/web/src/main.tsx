@@ -2,12 +2,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { installAutoConnect, pairWithCode } from "./components/mobile/pair";
-import { connect, installPhoneReconnect, request } from "./lib/connection";
+import { RigClerkProvider } from "./lib/clerk";
 import { savePaired, useComputers } from "./lib/computers";
+import { connect, installPhoneReconnect, request } from "./lib/connection";
+import { desktop } from "./lib/desktop";
 import { legacyPair, mobile, native, onNative } from "./lib/native";
 import { installOffline } from "./lib/offline";
-import { desktop } from "./lib/desktop";
-import { RigClerkProvider } from "./lib/clerk";
 import "./lib/settings"; // applies the theme before the first paint
 import { installShortcuts } from "./lib/shortcuts";
 import { startUsageCounts } from "./lib/usage";

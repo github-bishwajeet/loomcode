@@ -133,7 +133,12 @@ function mediaMarkdownFromResult(result: Json, input: Json): string {
       const { refs } = saveImages([
         {
           name: str(s.path).split("/").pop() || `cursor.${mediaType.split("/")[1] || "png"}`,
-          mediaType: mediaType as "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml",
+          mediaType: mediaType as
+            | "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/svg+xml",
           data,
         },
       ]);
@@ -238,9 +243,7 @@ export function translateCursor(
         out.push(ev({ type: "tool.call", toolUseId: id, name: card.name, input: card.input }));
       }
       if (m.subtype === "completed")
-        out.push(
-          ev({ type: "tool.result", toolUseId: id, ...resultText(t.result, card.input) }),
-        );
+        out.push(ev({ type: "tool.result", toolUseId: id, ...resultText(t.result, card.input) }));
       return { outputs: out };
     }
     case "result": {

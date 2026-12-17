@@ -282,7 +282,9 @@ if (platform === "darwin") {
     `${JSON.stringify(runtimeSpec, null, 2)}\n`,
   );
   rmSync(packOut, { recursive: true, force: true });
-  console.log(`\n✔ App: ${join(stableApp, "Rig.app")}\n✔ DMG: ${dmg}\n✔ Feed: ${join(release, "latest.json")}`);
+  console.log(
+    `\n✔ App: ${join(stableApp, "Rig.app")}\n✔ DMG: ${dmg}\n✔ Feed: ${join(release, "latest.json")}`,
+  );
 } else if (platform === "win32") {
   step("Creating Windows zip");
   const folderName = `Rig-win32-${arch}`;
@@ -326,7 +328,10 @@ function resolveClaudeSdkDir(sdkName, cacheDir) {
   }
   // The binary must match the SDK the server talks to, not whatever npm has as latest.
   const sdkVersion = JSON.parse(
-    readFileSync(join(serverDir, "node_modules/@anthropic-ai/claude-agent-sdk/package.json"), "utf8"),
+    readFileSync(
+      join(serverDir, "node_modules/@anthropic-ai/claude-agent-sdk/package.json"),
+      "utf8",
+    ),
   ).version;
   const safe = `${sdkName.replace(/[/@]/g, "_")}-${sdkVersion}`;
   const dest = join(cacheDir, "sdk", safe);
@@ -339,7 +344,9 @@ function resolveClaudeSdkDir(sdkName, cacheDir) {
     cwd: tmp,
     stdio: "inherit",
   });
-  const tgz = execFileSync("sh", ["-c", "ls *.tgz"], { cwd: tmp, encoding: "utf8" }).trim().split("\n")[0];
+  const tgz = execFileSync("sh", ["-c", "ls *.tgz"], { cwd: tmp, encoding: "utf8" })
+    .trim()
+    .split("\n")[0];
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dest, { recursive: true });
   execFileSync("tar", ["-xzf", join(tmp, tgz), "-C", dest, "--strip-components", "1"]);
@@ -377,7 +384,9 @@ function makeMacIcon(png, buildDir) {
     run("iconutil", ["-c", "icns", iconset, "-o", icns]);
   } catch (err) {
     // Some sandboxed / CI hosts reject iconutil even with a valid iconset.
-    console.warn(`iconutil failed (${err instanceof Error ? err.message : err}); packaging with Electron's default icon.`);
+    console.warn(
+      `iconutil failed (${err instanceof Error ? err.message : err}); packaging with Electron's default icon.`,
+    );
     return undefined;
   }
   return icns;

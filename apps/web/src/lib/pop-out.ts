@@ -1,15 +1,15 @@
 import type { ThreadPopOutResult } from "@rigcode/contracts";
+import { set, showToast } from "../store";
 import { run } from "./connection";
 import { desktop } from "./desktop";
 import { bootPopOutParams, isPopOutWindow } from "./pop-out-params";
-import { set, showToast } from "../store";
 
 export {
   applyPopOutSelection,
   bootPopOutParams,
   isPopOutWindow,
-  readPopOutParams,
   type PopOutParams,
+  readPopOutParams,
 } from "./pop-out-params";
 
 /** Clear the group's `poppedOut` flag when a detached window closes. */
@@ -56,9 +56,7 @@ export async function popOutThread(opts: {
 
   if (recorded.group) {
     set((s) => ({
-      threadGroups: s.threadGroups.map((g) =>
-        g.id === recorded.group!.id ? recorded.group! : g,
-      ),
+      threadGroups: s.threadGroups.map((g) => (g.id === recorded.group!.id ? recorded.group! : g)),
     }));
   }
 

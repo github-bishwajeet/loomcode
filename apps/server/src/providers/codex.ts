@@ -4,7 +4,12 @@
  * Tested against codex-cli 0.177.3.
  */
 import { homedir } from "node:os";
-import { codexThreadPolicy, type ApprovalOption, type EventBody, type ModelOption } from "@rigcode/contracts";
+import {
+  type ApprovalOption,
+  codexThreadPolicy,
+  type EventBody,
+  type ModelOption,
+} from "@rigcode/contracts";
 import { findBinary } from "../agents/detect.js";
 import { JsonRpcPeer, METHOD_NOT_FOUND, RpcError } from "../agents/json-rpc.js";
 import { AgentProcess } from "../agents/process.js";

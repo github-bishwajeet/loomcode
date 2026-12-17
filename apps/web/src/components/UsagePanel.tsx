@@ -7,8 +7,8 @@ import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
 import { displayName } from "../lib/providers";
 import { showToast, useRig } from "../store";
-import { formatModelLabel } from "./ThreadControls";
 import { ProviderIcon } from "./ProviderIcon";
+import { formatModelLabel } from "./ThreadControls";
 
 type Metric = "cost" | "tokens";
 
@@ -96,10 +96,7 @@ export function UsagePanel() {
       : formatTokens(summary.tokens)
     : "—";
   const maxDay = summary
-    ? Math.max(
-        1,
-        ...summary.days.map((d) => (metric === "cost" ? d.costUsd : d.tokens)),
-      )
+    ? Math.max(1, ...summary.days.map((d) => (metric === "cost" ? d.costUsd : d.tokens)))
     : 1;
 
   return (
@@ -263,9 +260,7 @@ export function UsagePanel() {
                               {m.model ? formatModelLabel(m.model) : "Default model"}
                             </span>
                             <span className="shrink-0 tabular-nums">
-                              {metric === "cost"
-                                ? formatCost(m.costUsd)
-                                : formatTokens(m.tokens)}
+                              {metric === "cost" ? formatCost(m.costUsd) : formatTokens(m.tokens)}
                             </span>
                           </li>
                         ))}
