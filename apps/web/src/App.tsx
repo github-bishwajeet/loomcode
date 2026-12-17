@@ -70,6 +70,8 @@ function Main() {
   const narrow = useNarrow();
   const macInset = useMacInset();
   const paired = useComputers((s) => s.activeId !== null);
+  // Phone app, first run: the welcome page already says it isn't connected.
+  const welcome = mobile && !paired && !hasProjects && !thread && !(view in OWN_PAGES);
 
   // Detached windows: select ?threadId= / ?groupId= once the snapshot is in, and clear
   // the group's poppedOut flag when this window closes.
@@ -109,17 +111,15 @@ function Main() {
         {!popout && <SidebarFrame />}
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
           <NoticeStack>
-            {mobile ? (
-              <PhoneStatus />
-            ) : (
-              showStatus && (
-                <StatusPill busy>
-                  {status === "disconnected"
-                    ? "Lost connection to Rig. Reconnecting…"
-                    : "Connecting to Rig…"}
-                </StatusPill>
-              )
-            )}
+            {mobile
+              ? !welcome && <PhoneStatus />
+              : showStatus && (
+                  <StatusPill busy>
+                    {status === "disconnected"
+                      ? "Lost connection to Rig. Reconnecting…"
+                      : "Connecting to Rig…"}
+                  </StatusPill>
+                )}
             {!!server?.warnings.length && <ServerWarnings warnings={server.warnings} />}
             <UsageAsk />
           </NoticeStack>
@@ -177,6 +177,9 @@ function Main() {
     </div>
   );
 }
+
+/** Views with their own page, not the thread area. */
+const OWN_PAGES = { agents: 1, sync: 1, usage: 1, models: 1, activity: 1, settings: 1 };
 
 /** Pages that only show what's on the computer; the phone app can't show them offline. */
 const COMPUTER_ONLY = { agents: 1, usage: 1, sync: 1, models: 1, activity: 1 };
