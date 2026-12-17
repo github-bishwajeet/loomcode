@@ -1,10 +1,8 @@
-import { ArrowDownToLine, ExternalLink, RotateCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { ArrowDownToLine, ArrowUp, ExternalLink, RotateCw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { desktop, type UpdateState } from "../lib/desktop";
 import { useRig } from "../store";
 
@@ -17,7 +15,6 @@ export function UpdateCard() {
   const [enabled, setEnabled] = useState(false);
   const [state, setState] = useState<UpdateState>({ status: "idle" });
   const [installing, setInstalling] = useState(false);
-  const announced = useRef<string | null>(null);
 
   useEffect(() => {
     const updates = desktop?.updates;
@@ -29,49 +26,54 @@ export function UpdateCard() {
     return updates.onChange(setState);
   }, []);
 
-  useEffect(() => {
-    if (state.status === "ready" && announced.current !== state.version) {
-      announced.current = state.version;
-      toast(`Rig ${state.version} is ready`, {
-        description: "Restart to update now, or it installs the next time you quit.",
-        action: { label: "Restart", onClick: () => void install() },
-      });
-    }
-  });
-
   const install = async () => {
     setInstalling(true);
     if (!(await desktop?.updates?.install())) setInstalling(false);
-  };
-  const check = async () => {
-    const s = await desktop?.updates?.check();
-    if (s?.status === "current") toast(`Rig ${version} is the latest version.`);
-    if (s?.status === "error") toast.error(s.message);
   };
 
   if (state.status === "downloading") {
     const pct = state.total ? Math.round((state.received / state.total) * 100) : 0;
     return (
-      <div className="space-y-1.5 rounded-lg border bg-card/60 p-2.5 text-xs">
-        <p className="flex items-center gap-1.5 text-muted-foreground">
-          <ArrowDownToLine className="size-3.5 shrink-0" />
-          <span className="truncate">Downloading {state.version}</span>
-          <span className="ml-auto tabular-nums">{pct}%</span>
-        </p>
-        <Progress value={pct} className="h-1" />
+      <div className="rounded-xl border bg-card/60 p-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <ArrowDownToLine className="size-3.5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[12.5px] font-medium">Downloading update</p>
+            <p className="truncate text-[11px] text-muted-foreground">Rig {state.version}</p>
+          </div>
+          <span className="text-[11px] tabular-nums text-muted-foreground">{pct}%</span>
+        </div>
+        <Progress value={pct} className="mt-2 h-1" />
       </div>
     );
   }
 
   if (state.status === "ready")
     return (
-      <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs">
-        <p className="text-emerald-200">
-          Rig {state.version} is ready. It installs when you quit, or now:
-        </p>
-        <Button size="xs" className="w-full" disabled={installing} onClick={() => void install()}>
-          {installing ? <Spinner /> : <RotateCw />} Restart to update
+      <div className="rounded-xl border border-primary/20 bg-primary/[0.05] p-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <ArrowUp className="size-3.5" />
+          </span>
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-[12.5px] font-medium">Update ready</p>
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">Rig {state.version}</p>
+          </div>
+        </div>
+        <Button
+          size="sm"
+          className="mt-2.5 h-7 w-full text-xs"
+          disabled={installing}
+          onClick={() => void install()}
+        >
+          {installing ? <Spinner /> : <RotateCw />}
+          Restart to update
         </Button>
+        <p className="mt-1.5 text-center text-[10.5px] text-muted-foreground">
+          Or it installs when you quit
+        </p>
       </div>
     );
 
