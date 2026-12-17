@@ -1,0 +1,728 @@
+import type {
+  GitHubBranchDeleteResult,
+  GitHubBranchItem,
+  GitHubMergeMethod,
+  GitHubOverview,
+  GitHubPrActionResult,
+  GitHubPrItem,
+  IssuesListResult,
+} from "@rigcode/contracts";
+import {
+  CheckIcon,
+  CircleDotIcon,
+  ExternalLinkIcon,
+  GitBranchIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { request } from "../lib/connection";
+import { prefillComposer } from "../lib/shortcuts";
+import { confirmAction } from "./confirm";
+
+type Tab = "open" | "stale" | "merged" | "closed" | "old" | "issues";
+
+const MINE_KEY = "rig.github.onlyMine";
+const METHOD_LABEL: Record<GitHubMergeMethod, string> = {
+  squash: "Squash",
+  merge: "Merge commit",
+  rebase: "Rebase",
+};
+
+function ago(iso: string | null): string {
+  if (!iso) return "";
+  const sec = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))}m ago`;
+  const hr = Math.round(sec / 3600);
+  if (hr < 48) return `${hr}h ago`;
+  const day = Math.round(hr / 24);
+  if (day < 60) return `${day}d ago`;
+  return new Date(iso).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function errText(e: unknown) {
+  return (e as Error).message || "Something went wrong";
+}
+
+/**
+ * GitHub housekeeping: your open and stale pull requests, and branches left over from merged or
+ * closed ones, with merge, close and delete right here.
+ */
+export function GitHubDialog({
+  projectId,
+  open,
+  onOpenChange,
+}: {
+  projectId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [data, setData] = useState<GitHubOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState<Tab>("open");
+  const [onlyMine, setOnlyMine] = useState(() => {
+    try {
+      return localStorage.getItem(MINE_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setData(await request<GitHubOverview>({ type: "github.overview", projectId }));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (open) void load();
+  }, [open, load]);
+
+  const toggleMine = (v: boolean) => {
+    setOnlyMine(v);
+    try {
+      localStorage.setItem(MINE_KEY, v ? "1" : "0");
+    } catch {}
+  };
+
+  const lists = useMemo(() => {
+    if (!data) return null;
+    const me = data.viewer;
+    const prMine = (p: GitHubPrItem) => !onlyMine || p.author === me;
+    const branchMine = (b: GitHubBranchItem) =>
+      !onlyMine || (b.pr ? b.pr.author === me : b.author === me);
+    return {
+      open: data.open.filter(prMine),
+      stale: data.stale.filter(prMine),
+      merged: data.merged.filter(branchMine),
+      closed: data.closed.filter(branchMine),
+      old: data.old.filter(branchMine),
+    };
+  }, [data, onlyMine]);
+
+  const tabs: { id: Tab; label: string; count?: number }[] = [
+    { id: "open", label: "Open", count: lists?.open.length },
+    { id: "stale", label: "Stale", count: lists?.stale.length },
+    { id: "merged", label: "Merged", count: lists?.merged.length },
+    { id: "closed", label: "Closed", count: lists?.closed.length },
+    { id: "old", label: "Old branches", count: lists?.old.length },
+    { id: "issues", label: "Issues" },
+  ];
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex h-[min(40rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="gap-1 border-b px-5 pt-4 pb-3 pr-12">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <GitHubMark className="size-4" />
+            {data ? (
+              <a
+                href={data.repo.url}
+                target="_blank"
+                rel="noreferrer"
+                className="truncate hover:underline"
+              >
+                {data.repo.owner}/{data.repo.repo}
+              </a>
+            ) : (
+              "GitHub"
+            )}
+          </DialogTitle>
+          <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <span>
+              {data
+                ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
+                : "Pull requests and leftover branches"}
+            </span>
+            <span className="ml-auto flex items-center gap-3">
+              <label className="flex cursor-pointer items-center gap-1.5 text-foreground/80">
+                <Switch checked={onlyMine} onCheckedChange={toggleMine} />
+                Only mine
+              </label>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Refresh"
+                disabled={loading}
+                onClick={() => void load()}
+              >
+                <RefreshCwIcon className={cn(loading && "animate-spin")} />
+              </Button>
+            </span>
+          </DialogDescription>
+        </DialogHeader>
+
+        <Tabs
+          value={tab}
+          onValueChange={(v) => setTab(v as Tab)}
+          className="flex min-h-0 flex-1 flex-col gap-0"
+        >
+          <div className="overflow-x-auto border-b px-3 py-2">
+            <TabsList className="flex-nowrap">
+              {tabs.map((t) => (
+                <TabsTrigger key={t.id} value={t.id} className="shrink-0 gap-1.5">
+                  {t.label}
+                  {t.count !== undefined && (
+                    <span className="rounded-full bg-foreground/8 px-1.5 text-2xs tabular-nums text-muted-foreground">
+                      {t.count}
+                    </span>
+                  )}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+
+          <div className="rig-scroll min-h-0 flex-1 overflow-y-auto">
+            {tab === "issues" ? (
+              <TabsContent value="issues">
+                <IssuesTab projectId={projectId} onPick={() => onOpenChange(false)} />
+              </TabsContent>
+            ) : error ? (
+              <Centered>
+                <p className="max-w-sm text-center text-destructive">{error}</p>
+                <Button variant="outline" size="sm" onClick={() => void load()}>
+                  Try again
+                </Button>
+              </Centered>
+            ) : !data || !lists ? (
+              <Centered>
+                <Spinner className="size-4" />
+              </Centered>
+            ) : (
+              <>
+                <TabsContent value="open">
+                  <PrList
+                    items={lists.open}
+                    data={data}
+                    projectId={projectId}
+                    onDone={load}
+                    empty="No open pull requests."
+                  />
+                </TabsContent>
+                <TabsContent value="stale">
+                  <PrList
+                    items={lists.stale}
+                    data={data}
+                    projectId={projectId}
+                    onDone={load}
+                    empty={`No pull requests left without an update for ${data.staleDays} days.`}
+                  />
+                </TabsContent>
+                <TabsContent value="merged">
+                  <BranchList
+                    items={lists.merged}
+                    data={data}
+                    projectId={projectId}
+                    onDone={load}
+                    empty="No branches left over from merged pull requests."
+                  />
+                </TabsContent>
+                <TabsContent value="closed">
+                  <BranchList
+                    items={lists.closed}
+                    data={data}
+                    projectId={projectId}
+                    onDone={load}
+                    empty="No branches left over from closed pull requests."
+                  />
+                </TabsContent>
+                <TabsContent value="old">
+                  <BranchList
+                    items={lists.old}
+                    data={data}
+                    projectId={projectId}
+                    onDone={load}
+                    empty={`No branches without a pull request and older than ${data.oldBranchDays} days.`}
+                  />
+                </TabsContent>
+                {data.truncated && (
+                  <p className="px-5 pb-4 text-2xs text-muted-foreground">
+                    Only the first 500 branches and the 100 most recently updated open pull requests
+                    are listed.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 px-6 py-10 text-sm text-muted-foreground">
+      {children}
+    </div>
+  );
+}
+
+// ---------- Pull requests ----------
+
+function PrList({
+  items,
+  data,
+  projectId,
+  onDone,
+  empty,
+}: {
+  items: GitHubPrItem[];
+  data: GitHubOverview;
+  projectId: string;
+  onDone: () => void;
+  empty: string;
+}) {
+  if (!items.length) return <Centered>{empty}</Centered>;
+  return (
+    <ul className="divide-y divide-border/60">
+      {items.map((pr) => (
+        <PrRow key={pr.number} pr={pr} data={data} projectId={projectId} onDone={onDone} />
+      ))}
+    </ul>
+  );
+}
+
+type PrAction = "merge" | "close";
+
+function PrRow({
+  pr,
+  data,
+  projectId,
+  onDone,
+}: {
+  pr: GitHubPrItem;
+  data: GitHubOverview;
+  projectId: string;
+  onDone: () => void;
+}) {
+  const [action, setAction] = useState<PrAction | null>(null);
+  const [method, setMethod] = useState<GitHubMergeMethod>(data.mergeMethods[0] ?? "merge");
+  const [deleteBranch, setDeleteBranch] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const canDelete = !pr.crossRepo && pr.head !== data.defaultBranch;
+  const mergeBlocked = pr.draft
+    ? "Draft"
+    : pr.mergeable === "conflicting"
+      ? "Has conflicts"
+      : !data.mergeMethods.length
+        ? "Merging is off for this repo"
+        : null;
+
+  const run = async () => {
+    if (!action) return;
+    setBusy(true);
+    try {
+      const res =
+        action === "merge"
+          ? await request<GitHubPrActionResult>({
+              type: "github.mergePr",
+              projectId,
+              number: pr.number,
+              method,
+              deleteBranch: canDelete && deleteBranch,
+            })
+          : await request<GitHubPrActionResult>({
+              type: "github.closePr",
+              projectId,
+              number: pr.number,
+              deleteBranch: canDelete && deleteBranch,
+            });
+      toast.success(
+        `${action === "merge" ? "Merged" : "Closed"} #${pr.number}${res.branchDeleted ? ` and deleted ${pr.head}` : ""}`,
+      );
+      setAction(null);
+      onDone();
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <li className="px-5 py-3">
+      <div className="flex items-start gap-3">
+        <CircleDotIcon
+          className={cn(
+            "mt-0.5 size-4 shrink-0",
+            pr.draft ? "text-muted-foreground" : "text-emerald-500",
+          )}
+        />
+        <div className="min-w-0 flex-1">
+          <a
+            href={pr.url}
+            target="_blank"
+            rel="noreferrer"
+            className="line-clamp-2 text-[13px] font-medium leading-snug hover:underline"
+          >
+            {pr.title}
+          </a>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+            <span className="tabular-nums">#{pr.number}</span>
+            <span className="max-w-[14rem] truncate font-mono" title={`${pr.head} → ${pr.base}`}>
+              {pr.head} → {pr.base}
+            </span>
+            <span>updated {ago(pr.updatedAt)}</span>
+            {pr.author && pr.author !== data.viewer && <span>@{pr.author}</span>}
+            {pr.draft && <Tag>Draft</Tag>}
+            {pr.checks === "success" && <Tag tone="good">Checks pass</Tag>}
+            {pr.checks === "failure" && <Tag tone="bad">Checks fail</Tag>}
+            {pr.checks === "pending" && <Tag>Checks running</Tag>}
+            {pr.review === "approved" && <Tag tone="good">Approved</Tag>}
+            {pr.review === "changes_requested" && <Tag tone="bad">Changes requested</Tag>}
+            {pr.review === "review_required" && <Tag>Review required</Tag>}
+            {pr.mergeable === "conflicting" && <Tag tone="bad">Conflicts</Tag>}
+          </div>
+        </div>
+        {data.canWrite && !action && (
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={!!mergeBlocked}
+              title={mergeBlocked ?? undefined}
+              onClick={() => setAction("merge")}
+            >
+              <GitMergeIcon /> Merge
+            </Button>
+            <Button variant="ghost" size="xs" onClick={() => setAction("close")}>
+              <GitPullRequestClosedIcon /> Close
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {action && (
+        <div className="mt-3 ml-7 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-muted/40 px-3 py-2">
+          {action === "merge" && data.mergeMethods.length > 1 && (
+            <div className="flex rounded-md border bg-background p-0.5">
+              {data.mergeMethods.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setMethod(m)}
+                  className={cn(
+                    "rounded px-2 py-0.5 text-2xs transition-colors",
+                    method === m
+                      ? "bg-foreground/10 text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {METHOD_LABEL[m]}
+                </button>
+              ))}
+            </div>
+          )}
+          {action === "merge" && data.mergeMethods.length === 1 && (
+            <span className="text-2xs text-muted-foreground">{METHOD_LABEL[method]}</span>
+          )}
+          {canDelete && (
+            <label className="flex cursor-pointer items-center gap-1.5 text-2xs">
+              <Checkbox
+                checked={deleteBranch}
+                onCheckedChange={(v) => setDeleteBranch(v === true)}
+              />
+              Delete branch{" "}
+              <span className="max-w-[16rem] truncate font-mono text-muted-foreground">
+                {pr.head}
+              </span>
+            </label>
+          )}
+          <span className="ml-auto flex items-center gap-1">
+            <Button variant="ghost" size="xs" disabled={busy} onClick={() => setAction(null)}>
+              Cancel
+            </Button>
+            <Button
+              size="xs"
+              variant={action === "close" ? "destructive" : "default"}
+              disabled={busy}
+              onClick={() => void run()}
+            >
+              {busy && <Spinner className="size-3" />}
+              {action === "merge" ? `Merge #${pr.number}` : `Close #${pr.number}`}
+            </Button>
+          </span>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Tag({ children, tone }: { children: ReactNode; tone?: "good" | "bad" }) {
+  return (
+    <span
+      className={cn(
+        "rounded-full px-1.5 py-px text-2xs leading-4",
+        tone === "good"
+          ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+          : tone === "bad"
+            ? "bg-destructive/12 text-destructive"
+            : "bg-foreground/8 text-muted-foreground",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+// ---------- Branches ----------
+
+function BranchList({
+  items,
+  data,
+  projectId,
+  onDone,
+  empty,
+}: {
+  items: GitHubBranchItem[];
+  data: GitHubOverview;
+  projectId: string;
+  onDone: () => void;
+  empty: string;
+}) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+
+  // Drop picks that are no longer listed (deleted, or hidden by "Only mine").
+  useEffect(() => {
+    setPicked((prev) => {
+      const names = new Set(items.map((b) => b.name));
+      const next = new Set([...prev].filter((n) => names.has(n)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items]);
+
+  if (!items.length) return <Centered>{empty}</Centered>;
+
+  const remove = async (names: string[]) => {
+    const ok = await confirmAction({
+      title:
+        names.length === 1 ? `Delete ${names[0]} on GitHub?` : `Delete ${names.length} branches?`,
+      description:
+        "They're removed from origin. Local branches on this Mac stay; GitHub can restore a deleted branch from its pull request page.",
+      confirmLabel: names.length === 1 ? "Delete branch" : `Delete ${names.length} branches`,
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(new Set(names));
+    try {
+      const res = await request<GitHubBranchDeleteResult>({
+        type: "github.deleteBranches",
+        projectId,
+        branches: names,
+      });
+      if (res.deleted.length)
+        toast.success(
+          res.deleted.length === 1
+            ? `Deleted ${res.deleted[0]}`
+            : `Deleted ${res.deleted.length} branches`,
+        );
+      for (const f of res.failed) toast.error(`${f.branch}: ${f.error}`);
+      setPicked(new Set());
+      onDone();
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy(new Set());
+    }
+  };
+
+  const all = picked.size === items.length;
+  return (
+    <div>
+      {data.canWrite && (
+        <div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-popover/95 px-5 py-2 backdrop-blur">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+            <Checkbox
+              checked={all ? true : picked.size ? "indeterminate" : false}
+              onCheckedChange={() => setPicked(all ? new Set() : new Set(items.map((b) => b.name)))}
+            />
+            {picked.size ? `${picked.size} selected` : "Select all"}
+          </label>
+          <Button
+            className="ml-auto"
+            variant="destructive"
+            size="xs"
+            disabled={!picked.size || busy.size > 0}
+            onClick={() => void remove([...picked])}
+          >
+            <Trash2Icon />
+            {picked.size > 1 ? `Delete ${picked.size} branches` : "Delete branch"}
+          </Button>
+        </div>
+      )}
+      <ul className="divide-y divide-border/60">
+        {items.map((b) => (
+          <li key={b.name} className="flex items-center gap-3 px-5 py-2.5">
+            {data.canWrite ? (
+              <Checkbox
+                checked={picked.has(b.name)}
+                aria-label={`Select ${b.name}`}
+                onCheckedChange={(v) =>
+                  setPicked((prev) => {
+                    const next = new Set(prev);
+                    if (v === true) next.add(b.name);
+                    else next.delete(b.name);
+                    return next;
+                  })
+                }
+              />
+            ) : (
+              <GitBranchIcon className="size-4 text-muted-foreground" />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-mono text-[12.5px]" title={b.name}>
+                {b.name}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
+                {b.pr ? (
+                  <a
+                    href={b.pr.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-w-0 max-w-full truncate hover:text-foreground hover:underline"
+                  >
+                    #{b.pr.number} {b.pr.state} {ago(b.pr.at)}: {b.pr.title}
+                  </a>
+                ) : (
+                  <span>last commit {ago(b.lastCommitAt)}</span>
+                )}
+                {(b.pr?.author ?? b.author) && (b.pr?.author ?? b.author) !== data.viewer && (
+                  <span>@{b.pr?.author ?? b.author}</span>
+                )}
+              </div>
+            </div>
+            <a
+              href={`${data.repo.url}/tree/${b.name.split("/").map(encodeURIComponent).join("/")}`}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open ${b.name} on GitHub`}
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ExternalLinkIcon className="size-3.5" />
+            </a>
+            {data.canWrite && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Delete ${b.name}`}
+                disabled={busy.size > 0}
+                onClick={() => void remove([b.name])}
+              >
+                {busy.has(b.name) ? <Spinner className="size-3" /> : <Trash2Icon />}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// ---------- Issues ----------
+
+function IssuesTab({ projectId, onPick }: { projectId: string; onPick: () => void }) {
+  const [issues, setIssues] = useState<IssuesListResult["issues"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    request<IssuesListResult>({ type: "issues.list", projectId })
+      .then((res) => {
+        if (cancelled) return;
+        const gh = res.issues.filter((i) => i.tracker === "github");
+        setIssues(gh.length ? gh : res.issues);
+      })
+      .catch((e) => !cancelled && setError(errText(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  if (error)
+    return (
+      <Centered>
+        <p className="text-destructive">{error}</p>
+      </Centered>
+    );
+  if (!issues)
+    return (
+      <Centered>
+        <Spinner className="size-4" />
+      </Centered>
+    );
+  if (!issues.length) return <Centered>No open issues.</Centered>;
+  return (
+    <ul className="divide-y divide-border/60">
+      {issues.map((issue) => (
+        <li key={issue.id} className="flex items-center gap-3 px-5 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="line-clamp-2 text-[13px] leading-snug">
+              {issue.title?.trim() || "Untitled"}
+            </div>
+            <div className="mt-0.5 font-mono text-2xs text-muted-foreground">{issue.key}</div>
+          </div>
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              prefillComposer(
+                `Work on ${issue.key}: ${issue.title?.trim() || "Untitled"}${issue.url ? ` (${issue.url})` : ""}`,
+              );
+              onPick();
+            }}
+          >
+            <CheckIcon /> Work on it
+          </Button>
+          {issue.url && (
+            <a
+              href={issue.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open on GitHub"
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ExternalLinkIcon className="size-3.5" />
+            </a>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function GitHubMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden fill="currentColor">
+      <path d="M12 2C6.477 2 2 6.586 2 12.253c0 4.527 2.865 8.367 6.839 9.72.5.094.682-.222.682-.482 0-.237-.009-.866-.014-1.7-2.782.618-3.369-1.37-3.369-1.37-.455-1.18-1.11-1.494-1.11-1.494-.908-.636.069-.623.069-.623 1.004.072 1.532 1.055 1.532 1.055.892 1.566 2.341 1.114 2.91.852.091-.662.35-1.114.636-1.37-2.22-.259-4.555-1.14-4.555-5.077 0-1.122.39-2.04 1.03-2.759-.103-.26-.447-1.302.098-2.714 0 0 .84-.275 2.75 1.053A9.35 9.35 0 0 1 12 6.844c.85.004 1.705.117 2.504.344 1.909-1.328 2.747-1.053 2.747-1.053.546 1.412.202 2.454.1 2.714.64.72 1.028 1.637 1.028 2.759 0 3.948-2.34 4.815-4.566 5.068.359.317.679.943.679 1.901 0 1.372-.012 2.477-.012 2.814 0 .263.18.58.688.481A10.01 10.01 0 0 0 22 12.253C22 6.586 17.523 2 12 2z" />
+    </svg>
+  );
+}

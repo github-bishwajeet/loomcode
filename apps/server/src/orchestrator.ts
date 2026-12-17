@@ -41,7 +41,15 @@ import {
   slugify,
   updateFromBase,
 } from "./git.js";
-import { createPr, githubStatus, push } from "./github.js";
+import {
+  closePr,
+  createPr,
+  deleteBranches,
+  githubOverview,
+  githubStatus,
+  mergePr,
+  push,
+} from "./github.js";
 import { detectIntegrations } from "./integrations-detect.js";
 import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
 import { setRunningTurns, stopKeepAwake } from "./keep-awake.js";
@@ -301,6 +309,25 @@ export class Orchestrator {
         return this.withGit(() => this.status(cmd.projectId, cmd.threadId));
       case "git.github":
         return githubStatus(this.gitCwd(cmd.projectId, cmd.threadId));
+      case "github.overview":
+        return this.withGit(() => githubOverview(this.gitCwd(cmd.projectId, cmd.threadId)));
+      case "github.deleteBranches":
+        return this.withGit(() =>
+          deleteBranches(this.gitCwd(cmd.projectId, cmd.threadId), cmd.branches),
+        );
+      case "github.closePr":
+        return this.withGit(() =>
+          closePr(this.gitCwd(cmd.projectId, cmd.threadId), cmd.number, cmd.deleteBranch),
+        );
+      case "github.mergePr":
+        return this.withGit(() =>
+          mergePr(
+            this.gitCwd(cmd.projectId, cmd.threadId),
+            cmd.number,
+            cmd.method,
+            cmd.deleteBranch,
+          ),
+        );
       case "git.push": {
         const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
         return this.serial(this.requireProject(cmd.projectId).path, () =>

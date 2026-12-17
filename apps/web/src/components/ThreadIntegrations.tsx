@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
 import { prefillComposer } from "../lib/shortcuts";
 import { set } from "../store";
+import { GitHubDialog } from "./GitHubDialog";
 
 const SETTINGS_TAB_KEY = "rig.settings.tab";
 
@@ -135,6 +136,30 @@ function IntegrationChip({ item, projectId }: { item: DetectedIntegration; proje
       ) : null}
     </>
   );
+
+  if (item.id === "github" && item.canBrowse) {
+    return (
+      <>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className={chipClass(item.presence)}
+              aria-label="GitHub pull requests and branches"
+              onClick={() => setOpen(true)}
+            >
+              {mark}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="left" className="max-w-[14rem]">
+            <p className="font-medium">GitHub</p>
+            <p className="text-muted-foreground">Pull requests, leftover branches and issues</p>
+          </TooltipContent>
+        </Tooltip>
+        <GitHubDialog projectId={projectId} open={open} onOpenChange={setOpen} />
+      </>
+    );
+  }
 
   if (item.canBrowse) {
     return (

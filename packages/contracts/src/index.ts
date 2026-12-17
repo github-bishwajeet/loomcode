@@ -186,6 +186,77 @@ export type GitHubStatus = {
 
 export type TerminalInfo = { id: string; cwd: string; shell: string; pid: number };
 
+/** A pull request in the GitHub housekeeping modal. */
+export type GitHubPrItem = {
+  number: number;
+  title: string;
+  url: string;
+  author: string | null;
+  draft: boolean;
+  updatedAt: string;
+  head: string;
+  base: string;
+  /** Head branch lives in a fork; Rig can't delete it. */
+  crossRepo: boolean;
+  mergeable: "mergeable" | "conflicting" | "unknown";
+  /** GitHub's merge state, e.g. clean, blocked, behind, dirty, unstable, draft. */
+  mergeState: string;
+  checks: "success" | "failure" | "pending" | null;
+  review: "approved" | "changes_requested" | "review_required" | null;
+};
+
+/** A branch on origin that no open pull request uses. */
+export type GitHubBranchItem = {
+  name: string;
+  lastCommitAt: string | null;
+  /** GitHub login of the last commit's author. */
+  author: string | null;
+  pr: {
+    number: number;
+    title: string;
+    url: string;
+    state: "merged" | "closed";
+    author: string | null;
+    at: string | null;
+  } | null;
+};
+
+export type GitHubMergeMethod = "merge" | "squash" | "rebase";
+
+/** Pull requests and leftover branches of the project's GitHub repo, sorted for cleanup. */
+export type GitHubOverview = {
+  repo: GitHubRepo;
+  /** Signed-in gh user. */
+  viewer: string;
+  defaultBranch: string | null;
+  /** Whether the viewer may delete branches and merge (write access or more). */
+  canWrite: boolean;
+  mergeMethods: GitHubMergeMethod[];
+  /** GitHub deletes head branches on merge by itself. */
+  deleteBranchOnMerge: boolean;
+  staleDays: number;
+  oldBranchDays: number;
+  /** Open, recently updated. */
+  open: GitHubPrItem[];
+  /** Open, no update for staleDays. */
+  stale: GitHubPrItem[];
+  /** Branches whose pull request was merged. */
+  merged: GitHubBranchItem[];
+  /** Branches whose pull request was closed without merging. */
+  closed: GitHubBranchItem[];
+  /** Branches with no pull request and no commit for oldBranchDays. */
+  old: GitHubBranchItem[];
+  /** More than 100 branches or open PRs: only the most recent are listed. */
+  truncated: boolean;
+};
+
+export type GitHubBranchDeleteResult = {
+  deleted: string[];
+  failed: { branch: string; error: string }[];
+};
+
+export type GitHubPrActionResult = { number: number; branchDeleted: boolean };
+
 export type GitPushResult = { branch: string; remote: string };
 export type CreatePrResult = { url: string; created: boolean };
 
@@ -542,6 +613,36 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("git.github"),
     projectId: z.string(),
     threadId: z.string().optional(),
+  }),
+  /** The repo's open pull requests and leftover branches, sorted for cleanup. */
+  z.object({
+    type: z.literal("github.overview"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+  }),
+  /** Deletes branches on origin (never the default branch). */
+  z.object({
+    type: z.literal("github.deleteBranches"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    branches: z.array(z.string().min(1).max(255)).min(1).max(100),
+  }),
+  /** Closes a pull request, optionally deleting its branch on origin. */
+  z.object({
+    type: z.literal("github.closePr"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    number: z.number().int().positive(),
+    deleteBranch: z.boolean(),
+  }),
+  /** Merges a pull request on GitHub, optionally deleting its branch on origin. */
+  z.object({
+    type: z.literal("github.mergePr"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    number: z.number().int().positive(),
+    method: z.enum(["merge", "squash", "rebase"]),
+    deleteBranch: z.boolean(),
   }),
   /** Pushes the current branch to origin, setting it as upstream. */
   z.object({
