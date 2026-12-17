@@ -1,28 +1,13 @@
-import type { ProviderId, ProviderStatus, SystemCheck } from "@rigcode/contracts";
-import { CheckCircle2, ExternalLink, XCircle } from "lucide-react";
+import type { ProviderStatus, SystemCheck } from "@rigcode/contracts";
+import { CheckCircle2, GitBranch } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "../../lib/connection";
-import { displayName } from "../../lib/providers";
-import { useRig } from "../../store";
-import { ProviderIcon } from "../ProviderIcon";
-import { FixCommand } from "./FixCommand";
+import { desktop } from "../../lib/desktop";
+import { showToast, useRig } from "../../store";
+import { AgentRow, AgentSection, StatusPill } from "../AgentsPanel";
 import { Modal, usePoll } from "./Modal";
-
-const INSTALL_GUIDES: Record<ProviderId, string> = {
-  claude: "https://docs.claude.com/en/docs/claude-code/setup",
-  codex: "https://github.com/openai/codex#quickstart",
-  gemini: "https://github.com/google-gemini/gemini-cli#quick-install",
-  opencode: "https://opencode.ai/docs",
-  cursor: "https://cursor.com/cli",
-  pi: "https://pi.dev",
-  kiro: "https://kiro.dev/docs/cli/setup/",
-  fx: "https://fx.sh/docs/getting-started/installation",
-  grok: "https://docs.x.ai/build/overview",
-  muse: "https://dev.meta.ai/docs/muse-code",
-  agy: "https://antigravity.google/docs/cli/overview",
-};
 
 const GIT_GUIDE = "https://git-scm.com/downloads/mac";
 const DISMISSED = "rig.setupDismissed";
@@ -68,7 +53,10 @@ export function SetupGuide() {
     sessionStorage.setItem(DISMISSED, "1");
     setClosed(true);
   };
-  const agents = providers.filter((p) => p.supported);
+  const agents = providers
+    .filter((p) => p.supported)
+    .sort((a, b) => Number(b.ready) - Number(a.ready));
+  const refresh = () => void request({ type: "providers.list", refresh: true }).catch(() => {});
 
   return (
     <Modal
@@ -111,110 +99,75 @@ export function SetupGuide() {
           installed and signed in, and Git for diffs. Finish a step and this page notices by itself.
         </p>
 
-        <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">
-          Coding agent, at least one
-        </h3>
-        <ul className="space-y-2">
-          {agents.map((p) => (
-            <AgentStep key={p.id} p={p} />
-          ))}
-        </ul>
-        {agents.some((p) => !p.ready && p.fix?.startsWith("npm ")) && (
-          <p className="mt-2 text-xs text-muted-foreground">
-            The npm commands need Node.js. If Terminal says npm isn't found, install Node from
-            nodejs.org first.
-          </p>
-        )}
-
-        <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">Git</h3>
-        <ul>
-          <Step
-            ok={git?.ok ?? null}
-            title="Git"
-            detail={git?.detail ?? "Checking…"}
-            fix={git?.ok ? null : (git?.fix ?? null)}
-            guide={git?.ok ? undefined : GIT_GUIDE}
-            note={
-              git?.fix === "xcode-select --install"
-                ? "macOS opens an installer for Apple's Command Line Tools, which include Git."
-                : undefined
-            }
-          />
-        </ul>
+        <div className="mt-6 space-y-6">
+          <AgentSection title="Coding agent, at least one">
+            {agents.map((p) => (
+              <AgentRow key={p.id} p={p} onDone={refresh} />
+            ))}
+          </AgentSection>
+          {agents.some((p) => !p.ready && p.fix?.startsWith("npm ")) && (
+            <p className="-mt-4 text-xs text-muted-foreground">
+              The npm installs need Node.js. If one fails with “npm not found”, install Node from
+              nodejs.org first.
+            </p>
+          )}
+          <AgentSection title="Git, for diffs">
+            <GitRow git={git} />
+          </AgentSection>
+        </div>
       </div>
     </Modal>
   );
 }
 
-function AgentStep({ p }: { p: ProviderStatus }) {
-  const detail = p.ready
-    ? [p.version && `Version ${p.version}`, p.detail].filter(Boolean).join(" · ") || "Ready"
-    : (p.detail ?? "Needs setup");
+function GitRow({ git }: { git: SystemCheck | null }) {
+  const [busy, setBusy] = useState(false);
+  const fix = git && !git.ok ? git.fix : null;
+  const install = async () => {
+    if (!fix) return;
+    setBusy(true);
+    const ok = desktop?.runInTerminal ? await desktop.runInTerminal(fix) : false;
+    if (ok) showToast("Opened Terminal — come back when it finishes.", "info");
+    else window.open(GIT_GUIDE, "_blank", "noreferrer");
+    setBusy(false);
+  };
   return (
-    <Step
-      ok={p.ready}
-      title={displayName(p, p.id)}
-      badge={<ProviderIcon id={p.id} size={16} />}
-      detail={detail}
-      fix={p.ready ? null : p.fix}
-      providerId={p.id}
-      guide={p.ready ? undefined : INSTALL_GUIDES[p.id]}
-      guideLabel={p.installed ? "Setup guide" : "Install guide"}
-    />
-  );
-}
-
-function Step({
-  ok,
-  title,
-  badge,
-  detail,
-  fix,
-  providerId,
-  guide,
-  guideLabel = "Install guide",
-  note,
-}: {
-  ok: boolean | null;
-  title: string;
-  badge?: React.ReactNode;
-  detail: string;
-  fix: string | null;
-  providerId?: ProviderId;
-  guide?: string;
-  guideLabel?: string;
-  note?: string;
-}) {
-  return (
-    <li className="list-none rounded-lg border bg-card/60 px-3 py-2.5">
-      <div className="flex items-center gap-2.5">
-        {ok === null ? (
-          <Spinner className="size-4 shrink-0 text-muted-foreground" />
-        ) : ok ? (
-          <CheckCircle2 size={15} className="shrink-0 text-emerald-400" />
-        ) : (
-          <XCircle size={15} className="shrink-0 text-amber-400" />
-        )}
-        {badge}
-        <span className="text-[13px] font-medium text-foreground">{title}</span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{detail}</span>
-        {guide && (
-          <a
-            href={guide}
-            target="_blank"
-            rel="noreferrer"
-            className="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            {guideLabel} <ExternalLink size={11} />
-          </a>
-        )}
-      </div>
-      {fix && (
-        <div className="mt-1.5 space-y-1 pl-6">
-          <FixCommand text={fix} providerId={providerId} />
-          {note && <p className="text-xs text-muted-foreground">{note}</p>}
+    <li className="list-none px-4 py-3.5">
+      <div className="flex items-center gap-3.5">
+        <a
+          href={GIT_GUIDE}
+          target="_blank"
+          rel="noreferrer"
+          className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60 transition-colors hover:bg-muted"
+          aria-label="Git site"
+        >
+          <GitBranch className="size-4" />
+        </a>
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-medium text-foreground">Git</div>
+          <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
+            {!git
+              ? "Checking…"
+              : git.ok
+                ? (git.detail ?? "Installed")
+                : git.fix === "xcode-select --install"
+                  ? "macOS installs it with Apple's Command Line Tools"
+                  : (git.detail ?? "Not installed")}
+          </p>
         </div>
-      )}
+        <div className="flex shrink-0 items-center gap-2">
+          {!git ? (
+            <Spinner className="size-3.5 text-muted-foreground" />
+          ) : git.ok ? (
+            <StatusPill tone="ready">Ready</StatusPill>
+          ) : (
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void install()}>
+              {busy ? <Spinner className="size-3.5" /> : null}
+              Install
+            </Button>
+          )}
+        </div>
+      </div>
     </li>
   );
 }

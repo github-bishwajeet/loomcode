@@ -1,21 +1,21 @@
 import type { Project, Thread, ThreadSearchHit } from "@rigcode/contracts";
 import {
+  Activity as ActivityIcon,
   Archive,
   ArchiveRestore,
   Bot,
   Boxes,
   ChartColumn,
+  ChevronLeft,
   ChevronRight,
+  FilePlus2,
   FolderMinus,
   FolderOpen,
   FolderPlus,
   FolderSync,
-  Gauge,
   GitBranch,
   MoreHorizontal,
-  FilePlus2,
   MoreVertical,
-  ChevronLeft,
   PanelTopOpen,
   Pencil,
   Plus,
@@ -25,11 +25,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  type PointerEvent as ReactPointerEvent,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -55,6 +55,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useNarrow } from "@/lib/narrow";
 import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
+import { desktop } from "../lib/desktop";
+import { popOutThread } from "../lib/pop-out";
 import { createThread } from "../lib/providers";
 import {
   clampSidebarWidth,
@@ -67,16 +69,14 @@ import {
   writeSidebarOpen,
   writeSidebarWidth,
 } from "../lib/sidebar-layout";
-import { desktop } from "../lib/desktop";
-import { popOutThread } from "../lib/pop-out";
 import { selectThread, set, showToast, useRig } from "../store";
 import { AddProject } from "./AddProject";
+import { BetaBadge } from "./BetaBadge";
 import { confirmAction } from "./confirm";
 import { IconButton } from "./IconButton";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProjectRenameInput, RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
-import { BetaBadge } from "./BetaBadge";
 import { Wordmark } from "./Wordmark";
 
 /** Wide enough on macOS that the border toggle clears the traffic lights. */
@@ -215,7 +215,9 @@ function WideSidebarFrame() {
         <div
           className={cn(
             "flex h-full shrink-0 flex-col items-center gap-1 bg-sidebar py-2",
-            open ? "pointer-events-none absolute inset-y-0 left-0 w-12 opacity-0" : "w-full opacity-100",
+            open
+              ? "pointer-events-none absolute inset-y-0 left-0 w-12 opacity-0"
+              : "w-full opacity-100",
             !resizing && "transition-opacity duration-200 ease-out",
           )}
           aria-hidden={open}
@@ -244,9 +246,13 @@ function WideSidebarFrame() {
               <Boxes className="size-4" />
             </IconButton>
             <IconButton label="Activity" side="right" onClick={() => set({ view: "activity" })}>
-              <Gauge className="size-4" />
+              <ActivityIcon className="size-4" />
             </IconButton>
-            <IconButton label="Settings (⌘,)" side="right" onClick={() => set({ view: "settings" })}>
+            <IconButton
+              label="Settings (⌘,)"
+              side="right"
+              onClick={() => set({ view: "settings" })}
+            >
               <Settings className="size-4" />
             </IconButton>
           </div>
@@ -405,9 +411,7 @@ export function Sidebar() {
           <div
             className={cn(
               "px-3 pb-3 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
-              adding
-                ? "translate-y-0 opacity-100"
-                : "pointer-events-none -translate-y-1 opacity-0",
+              adding ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-1 opacity-0",
             )}
           >
             <AddProject autoFocus={adding} onDone={() => setAdding(false)} />
@@ -490,7 +494,7 @@ export function Sidebar() {
             view === "activity" && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
-          <Gauge /> Activity
+          <ActivityIcon /> Activity
         </Button>
         <Button
           variant="ghost"
@@ -510,13 +514,7 @@ export function Sidebar() {
   );
 }
 
-function RenameProjectSubmenu({
-  project,
-  onDone,
-}: {
-  project: Project;
-  onDone?: () => void;
-}) {
+function RenameProjectSubmenu({ project, onDone }: { project: Project; onDone?: () => void }) {
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger className="py-2">

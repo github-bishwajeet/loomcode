@@ -1,11 +1,11 @@
 "use client";
 
 import {
+  Activity as ActivityIcon,
   Bot,
   Boxes,
   ChartColumn,
   FolderPlus,
-  Gauge,
   GitBranch,
   MessageSquare,
   MessageSquarePlus,
@@ -30,11 +30,7 @@ import {
 import { request } from "../lib/connection";
 import { popOutThread } from "../lib/pop-out";
 import { createThread } from "../lib/providers";
-import {
-  FOCUS_COMPOSER_EVENT,
-  SHIP_EVENT,
-  TOGGLE_CHANGES_EVENT,
-} from "../lib/shortcuts";
+import { FOCUS_COMPOSER_EVENT, SHIP_EVENT, TOGGLE_CHANGES_EVENT } from "../lib/shortcuts";
 import { toggleSidebar } from "../lib/sidebar-layout";
 import { get, selectThread, set, useRig } from "../store";
 
@@ -68,9 +64,7 @@ export function CommandPalette() {
 
   const close = () => setOpen(false);
 
-  const toggleView = (
-    view: "agents" | "sync" | "usage" | "models" | "activity" | "settings",
-  ) => {
+  const toggleView = (view: "agents" | "sync" | "usage" | "models" | "activity" | "settings") => {
     const current = get().view;
     set({ view: current === view ? "thread" : view });
   };
@@ -185,7 +179,7 @@ export function CommandPalette() {
     {
       id: "activity",
       label: "Activity",
-      Icon: Gauge,
+      Icon: ActivityIcon,
       run: () => {
         toggleView("activity");
       },
@@ -224,7 +218,12 @@ export function CommandPalette() {
   ];
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} title="Commands" description="Run a Rig command">
+    <CommandDialog
+      open={open}
+      onOpenChange={setOpen}
+      title="Commands"
+      description="Run a Rig command"
+    >
       <Command>
         <CommandInput placeholder="Type a command…" />
         <CommandList>

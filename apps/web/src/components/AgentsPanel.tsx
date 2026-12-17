@@ -281,7 +281,7 @@ export function AgentsPanel() {
   );
 }
 
-function AgentSection({ title, children }: { title: string; children: ReactNode }) {
+export function AgentSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
       <h2 className="mb-2.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -292,7 +292,7 @@ function AgentSection({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-function AgentRow({ p, onDone }: { p: ProviderStatus; onDone?: () => void }) {
+export function AgentRow({ p, onDone }: { p: ProviderStatus; onDone?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [install, setInstall] = useState<InstallUi | null>(null);
   const [tokenOpen, setTokenOpen] = useState(false);
@@ -741,7 +741,7 @@ const STATUS_TONE = {
   soon: "text-zinc-300 [text-shadow:0_0_8px_rgb(161_161_170/50%),0_0_16px_rgb(161_161_170/25%)]",
 } as const;
 
-function StatusPill({
+export function StatusPill({
   tone,
   children,
 }: {
