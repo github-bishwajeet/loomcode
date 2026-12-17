@@ -107,7 +107,9 @@ const remoteCache = new Map<
 >();
 
 /** The repo's GitHub remote: origin when it's on GitHub, else the first remote that is. */
-async function githubRemote(cwd: string): Promise<{ name: string; repo: GitHubRepo } | null> {
+export async function githubRemote(
+  cwd: string,
+): Promise<{ name: string; repo: GitHubRepo } | null> {
   const hit = remoteCache.get(cwd);
   if (hit && Date.now() - hit.at < 10_000) return hit.value;
   const r = await exec("git", ["remote", "-v"], cwd, 5000);

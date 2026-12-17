@@ -58,10 +58,17 @@ function apply() {
   }
 }
 
+let turnsListener: ((n: number) => void) | null = null;
+/** The cloud computer stops itself when idle; it listens here. */
+export function onRunningTurns(fn: (n: number) => void) {
+  turnsListener = fn;
+}
+
 /** Number of agent turns running right now. */
 export function setRunningTurns(n: number) {
   if (n === busy) return;
   busy = n;
+  turnsListener?.(n);
   apply();
 }
 

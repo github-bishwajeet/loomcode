@@ -51,12 +51,25 @@ export async function listGitHubAccounts(fresh = false): Promise<GitHubAccount[]
   try {
     const hosts = (
       JSON.parse(r.stdout) as {
-        hosts?: Record<string, { login?: string; active?: boolean; state?: string }[]>;
+        hosts?: Record<
+          string,
+          { login?: string; active?: boolean; state?: string; scopes?: string }[]
+        >;
       }
     ).hosts;
     accounts = (hosts?.["github.com"] ?? [])
-      .filter((a): a is { login: string; active?: boolean; state?: string } => Boolean(a.login))
-      .map((a) => ({ login: a.login, active: Boolean(a.active), ok: a.state === "success" }))
+      .filter((a): a is { login: string; active?: boolean; state?: string; scopes?: string } =>
+        Boolean(a.login),
+      )
+      .map((a) => ({
+        login: a.login,
+        active: Boolean(a.active),
+        ok: a.state === "success",
+        scopes: (a.scopes ?? "")
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+      }))
       .sort((a, b) => Number(b.active) - Number(a.active));
   } catch {}
   listed = { at: Date.now(), accounts };
@@ -107,17 +120,23 @@ export async function accountFor(owner: string, repo: string): Promise<string | 
 
 const tokens = new Map<string, { at: number; token: string }>();
 
+/** The account's own gh token, for GitHub's REST API and git over https. */
+export async function tokenFor(login: string): Promise<string | null> {
+  const hit = tokens.get(login);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.token;
+  const r = await run(["auth", "token", "--hostname", "github.com", "--user", login]);
+  const token = r.stdout.trim();
+  if (r.code !== 0 || !token) return null;
+  tokens.set(login, { at: Date.now(), token });
+  return token;
+}
+
 /** Env that makes one gh call run as `login`, without touching gh's active account. */
 export async function ghEnvFor(login: string | null): Promise<Record<string, string>> {
   if (!login) return {};
   const accounts = await listGitHubAccounts();
   // The active account needs nothing extra; keeps gh's own token refresh in charge.
   if (accounts.find((a) => a.login === login)?.active) return {};
-  const hit = tokens.get(login);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return { GH_TOKEN: hit.token };
-  const r = await run(["auth", "token", "--hostname", "github.com", "--user", login]);
-  const token = r.stdout.trim();
-  if (r.code !== 0 || !token) return {};
-  tokens.set(login, { at: Date.now(), token });
-  return { GH_TOKEN: token };
+  const token = await tokenFor(login);
+  return token ? { GH_TOKEN: token } : {};
 }

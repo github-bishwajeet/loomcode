@@ -1,16 +1,26 @@
-import { ClipboardPaste, Laptop, QrCode, RefreshCw, UserRound, Wifi } from "lucide-react";
+import {
+  ClipboardPaste,
+  CloudIcon,
+  Laptop,
+  QrCode,
+  RefreshCw,
+  UserRound,
+  Wifi,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { useComputers } from "@/lib/computers";
+import { useCloudWake } from "@/lib/cloud-wake";
+import { type Computer, cloudsOf, useComputers } from "@/lib/computers";
 import { reconnect } from "@/lib/connection";
 import { hasNative, type NativeAccount, native } from "@/lib/native";
+import { RelaySocket } from "@/lib/relay-socket";
 import { set, showToast, useRig } from "../../store";
 import { PillButton, StatusPill } from "../Notices";
 import { Wordmark } from "../Wordmark";
-import { findWithAccount, pairWithCode, scanAndPair } from "./pair";
+import { findWithAccount, pairWithCode, scanAndPair, switchComputer } from "./pair";
 
 /** Scan (phone app), find through the account, or paste a code. Welcome screen and Settings. */
 export function PairControls({ findButton = true }: { findButton?: boolean }) {
@@ -309,8 +319,52 @@ export function ComputerOnly({ view }: { view: string }) {
 /** Phone app: why there's no live connection, and what to do about it. Quiet while it retries. */
 export function PhoneStatus() {
   const status = useRig((s) => s.status);
+  const computers = useComputers((s) => s.computers);
   const paired = useComputers((s) => s.computers.find((c) => c.id === s.activeId));
   const problem = useComputers((s) => s.problem);
+  const waking = useCloudWake((s) => s.waking);
+  const clouds = cloudsOf(computers, paired?.id ?? null);
+  const home = paired?.cloud ? computers.find((c) => c.id === paired.cloud?.from) : undefined;
+  const homeOnline = useHomeOnline(paired?.cloud ? home : undefined);
+
+  // Offline computer with a cloud computer set to take over: switch once per launch.
+  useEffect(() => {
+    if (!paired || paired.cloud || status !== "disconnected" || autoSwitched) return;
+    const cloud = clouds.find((c) => c.cloud?.autoSwitch);
+    if (!cloud) return;
+    autoSwitched = true;
+    showToast(`${paired.name} is offline. Switched to ${cloud.name}.`);
+    switchComputer(cloud.id);
+  }, [paired, status, clouds]);
+  // Back home by itself once the computer is online again.
+  useEffect(() => {
+    if (homeOnline && home && paired?.cloud?.autoSwitch && status !== "connecting") {
+      showToast(`${home.name} is back. Switched to it.`);
+      switchComputer(home.id);
+    }
+  }, [homeOnline, home, paired, status]);
+
+  if (paired?.cloud) {
+    const back = home && (
+      <PillButton onClick={() => switchComputer(home.id)}>Back to {home.name}</PillButton>
+    );
+    if (status === "connected")
+      return (
+        <StatusPill action={back}>
+          <span className="flex items-center gap-1.5">
+            <CloudIcon className="size-3.5" /> {paired.name}
+            {homeOnline ? ` · ${home?.name} is online` : ""}
+          </span>
+        </StatusPill>
+      );
+    return (
+      <StatusPill busy={status === "connecting" || waking === paired.id} action={back}>
+        <span title={problem ?? undefined}>
+          {problem ?? `Waking ${paired.name}. This takes about a minute.`}
+        </span>
+      </StatusPill>
+    );
+  }
   if (status === "connected") return null;
   if (!paired)
     return (
@@ -321,15 +375,55 @@ export function PhoneStatus() {
       </StatusPill>
     );
   if (status === "connecting") return <StatusPill busy>Connecting to {paired.name}…</StatusPill>;
+  const cloud = clouds[0];
   return (
     <StatusPill
       action={
-        <PillButton onClick={reconnect}>
-          <RefreshCw /> Retry
-        </PillButton>
+        cloud ? (
+          <PillButton onClick={() => switchComputer(cloud.id)}>
+            <CloudIcon /> Use {clouds.length > 1 ? "a cloud computer" : cloud.name}
+          </PillButton>
+        ) : (
+          <PillButton onClick={reconnect}>
+            <RefreshCw /> Retry
+          </PillButton>
+        )
       }
     >
       <span title={problem ?? undefined}>{paired.name} is offline · showing saved threads</span>
     </StatusPill>
   );
+}
+
+let autoSwitched = false;
+
+/** While on a cloud computer: whether its own computer is reachable again (checked each minute). */
+function useHomeOnline(home: Computer | undefined): boolean {
+  const [online, setOnline] = useState(false);
+  const relay = home?.relay;
+  useEffect(() => {
+    setOnline(false);
+    if (!relay) return;
+    let socket: RelaySocket | null = null;
+    const probe = () => {
+      socket?.close();
+      const s = new RelaySocket(relay.room, relay.secret);
+      socket = s;
+      s.onopen = () => {
+        setOnline(true);
+        s.close();
+      };
+      s.onwaiting = () => {
+        setOnline(false);
+        s.close();
+      };
+    };
+    probe();
+    const t = setInterval(probe, 60_000);
+    return () => {
+      clearInterval(t);
+      socket?.close();
+    };
+  }, [relay]);
+  return online;
 }

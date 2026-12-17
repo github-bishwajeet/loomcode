@@ -1,4 +1,4 @@
-import { Check, Laptop, LogOut, Trash2 } from "lucide-react";
+import { Check, CloudIcon, Laptop, LogOut, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,17 +32,25 @@ export function ComputersSettings() {
         const active = c.id === activeId;
         return (
           <div key={c.id} className="flex items-center gap-3 px-4 py-3">
-            <Laptop className="size-4 shrink-0 text-muted-foreground" />
+            {c.cloud ? (
+              <CloudIcon className="size-4 shrink-0 text-muted-foreground" />
+            ) : (
+              <Laptop className="size-4 shrink-0 text-muted-foreground" />
+            )}
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-medium">{c.name}</div>
               <div className="truncate text-xs text-muted-foreground">
                 {active
                   ? status === "connected"
-                    ? `Connected at ${c.lastHost ?? c.hosts[0]}${c.token ? "" : " · through your account"}`
+                    ? c.cloud
+                      ? "Connected to the cloud computer"
+                      : `Connected at ${c.lastHost ?? c.hosts[0]}${c.token ? "" : " · through your account"}`
                     : status === "connecting"
                       ? "Connecting…"
                       : (problem ?? "Offline")
-                  : `${c.hosts[0]}:${c.port}`}
+                  : c.cloud
+                    ? "Cloud computer (GitHub Codespace) · wakes when you use it"
+                    : `${c.hosts[0]}:${c.port}`}
               </div>
             </div>
             {active && status === "connected" ? (

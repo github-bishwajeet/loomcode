@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from "electron";
 import { install, Runtime, type RuntimeState, readSpec } from "./runtime";
 import { loadShellEnv } from "./shell-env";
 import { Updater, type UpdateState } from "./updater";
@@ -637,6 +637,15 @@ if (!app.requestSingleInstanceLock()) {
     const env = isDev ? process.env : await loadShellEnv();
     await boot(env);
     updater.start();
+    // Cloud computer: leave a fresh snapshot behind before the computer sleeps or shuts down.
+    const goingAway = () => {
+      try {
+        server?.send?.({ type: "sleep" });
+      } catch {}
+    };
+    powerMonitor.on("suspend", goingAway);
+    powerMonitor.on("shutdown", goingAway);
+    powerMonitor.on("lock-screen", goingAway);
 
     app.on("activate", () => {
       if (!win) {

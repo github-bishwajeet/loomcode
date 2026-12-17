@@ -10,9 +10,15 @@ import { Intro } from "./components/Intro";
 import { LocalModelsPanel } from "./components/LocalModelsPanel";
 import { MenuButton } from "./components/mobile/MenuButton";
 import { ComputerOnly, PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
-import { NoticeStack, ServerWarnings, StatusPill, UsageAsk } from "./components/Notices";
+import {
+  NoticeStack,
+  PillButton,
+  ServerWarnings,
+  StatusPill,
+  UsageAsk,
+} from "./components/Notices";
 import { Onboarding } from "./components/Onboarding";
-import { SettingsPanel } from "./components/SettingsPanel";
+import { openSettingsTab, SettingsPanel } from "./components/SettingsPanel";
 import { SidebarFrame } from "./components/Sidebar";
 import { SyncPanel } from "./components/SyncPanel";
 import { SetupGuide } from "./components/setup/SetupGuide";
@@ -120,6 +126,7 @@ function Main() {
                       : "Connecting to Rig…"}
                   </StatusPill>
                 )}
+            {!mobile && <CloudWorkNotice />}
             {!!server?.warnings.length && <ServerWarnings warnings={server.warnings} />}
             <UsageAsk />
           </NoticeStack>
@@ -198,4 +205,18 @@ function useConnectionBanner(status: ConnStatus) {
   }, [status]);
   if (status === "disconnected") return true;
   return status === "connecting" && slow;
+}
+
+/** Desktop: the cloud computer did work while this one was away. */
+function CloudWorkNotice() {
+  const cloud = useRig((s) => s.cloud);
+  const projects = useRig((s) => s.projects);
+  const waiting = cloud?.projects.filter((p) => p.pendingWork) ?? [];
+  if (!waiting.length) return null;
+  const names = waiting.map((p) => projects[p.projectId]?.name ?? p.repo.repo).join(", ");
+  return (
+    <StatusPill action={<PillButton onClick={() => openSettingsTab("cloud")}>Review</PillButton>}>
+      The cloud computer worked on {names} while you were away
+    </StatusPill>
+  );
 }

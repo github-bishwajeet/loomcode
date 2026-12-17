@@ -655,6 +655,72 @@ export class Store {
       .run(dCost, dTok, row.session_id, cost, tok, threadId);
   }
 
+  /**
+   * Copies a thread from another Rig (the cloud computer and back): creates or updates its row in
+   * `projectId` and adds the events it doesn't have yet, keeping their seq numbers. A worktree
+   * here stays as it is; the other side's worktree path means nothing on this machine.
+   */
+  importThread(t: Thread, projectId: string, events: ThreadEvent[]) {
+    this.tx(() => {
+      const have = this.db.prepare("SELECT last_seq FROM threads WHERE id = ?").get(t.id) as
+        | { last_seq: number }
+        | undefined;
+      const lastSeq = Math.max(have?.last_seq ?? 0, t.lastSeq, ...events.map((e) => e.seq));
+      const status = "idle";
+      if (have)
+        this.db
+          .prepare(
+            `UPDATE threads SET title = ?, provider = ?, model = ?, session_id = ?, mode = ?,
+              status = ?, last_seq = ?, archived_at = ?, cost_usd = ?, tokens = ?,
+              updated_at = MAX(updated_at, ?) WHERE id = ?`,
+          )
+          .run(
+            t.title,
+            t.provider,
+            t.model,
+            t.sessionId,
+            t.mode,
+            status,
+            lastSeq,
+            t.archivedAt,
+            t.costUsd,
+            t.tokens,
+            t.updatedAt,
+            t.id,
+          );
+      else
+        this.db
+          .prepare(
+            `INSERT INTO threads (id, project_id, title, provider, model, session_id, mode, status,
+              last_seq, archived_at, cost_usd, tokens, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            t.id,
+            projectId,
+            t.title,
+            t.provider,
+            t.model,
+            t.sessionId,
+            t.mode,
+            status,
+            lastSeq,
+            t.archivedAt,
+            t.costUsd,
+            t.tokens,
+            t.createdAt,
+            t.updatedAt,
+          );
+      const insert = this.db.prepare(
+        "INSERT OR IGNORE INTO events (thread_id, seq, type, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+      );
+      for (const e of events) {
+        const { seq, threadId: _t, createdAt, ...body } = e;
+        insert.run(t.id, seq, body.type, JSON.stringify(body), createdAt);
+      }
+    });
+  }
+
   eventsAfter(threadId: string, afterSeq: number): ThreadEvent[] {
     const rows = this.db
       .prepare(

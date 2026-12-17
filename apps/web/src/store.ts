@@ -1,4 +1,5 @@
 import type {
+  CloudStatus,
   ImageUpload,
   Project,
   ProviderStatus,
@@ -21,6 +22,8 @@ const WORKSPACE_KEY = "rig.workspace";
 type State = {
   status: ConnStatus;
   server: ServerInfo | null;
+  /** Cloud computers (desktop): setup progress, state, work to bring back. */
+  cloud: CloudStatus | null;
   providers: ProviderStatus[];
   projects: Record<string, Project>;
   threads: Record<string, Thread>;
@@ -114,6 +117,7 @@ const restored = readWorkspace();
 export const useRig = create<State>(() => ({
   status: "connecting",
   server: restored?.server ?? null,
+  cloud: null,
   providers: restored?.providers ?? [],
   projects: restored?.projects ?? {},
   threads: restored?.threads ?? {},

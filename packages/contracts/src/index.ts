@@ -158,8 +158,71 @@ export type GitStatus = {
 /** The repository's GitHub remote, when `origin` points at GitHub. */
 export type GitHubRepo = { owner: string; repo: string; url: string };
 
+/** Work the cloud computer did while this one was away, waiting to be brought back. */
+export type CloudWork = {
+  /** Branch on the project's GitHub repo with the cloud's commits. */
+  branch: string;
+  /** Commit the cloud started from (the snapshot of this computer's files). */
+  base: string;
+  /** Files changed since then. */
+  files: string[];
+  /** Threads that got new messages in the cloud. */
+  threads: number;
+  at: number;
+};
+
+/** One project's cloud computer (a GitHub Codespace on the user's account). */
+export type CloudProject = {
+  projectId: string;
+  repo: GitHubRepo;
+  account: string;
+  codespace: string;
+  /** Codespace state from GitHub: Available, Shutdown, Starting, … (null: couldn't ask). */
+  state: string | null;
+  webUrl: string | null;
+  lastSyncAt: number | null;
+  lastSyncError: string | null;
+  /** Cloud work not brought back yet. */
+  pendingWork: CloudWork | null;
+  setupAt: number;
+};
+
+export type CloudSettings = {
+  /** Minutes with no agent working and no phone connected before the cloud computer stops. */
+  idleMinutes: number;
+  /** Phone: switch to the cloud computer by itself when this computer is offline. */
+  autoSwitch: boolean;
+};
+
+export type CloudStatus = {
+  ghInstalled: boolean;
+  /** Signed-in gh accounts and whether they can create codespaces. */
+  accounts: { login: string; codespaceScope: boolean }[];
+  settings: CloudSettings;
+  projects: CloudProject[];
+  /** This Rig server is itself running in a cloud computer. */
+  isCloud: boolean;
+  /** Setup in progress for a project: what it's doing now. */
+  progress: Record<string, string>;
+  /** Why the last setup of a project failed. */
+  errors: Record<string, string>;
+};
+
+/** What a phone saves to reach (and wake) a project's cloud computer. */
+export type CloudPhoneComputer = {
+  projectId: string;
+  name: string;
+  relay: { room: string; secret: string };
+  codespace: string;
+  account: string;
+  /** GitHub token the phone uses to wake the codespace. */
+  githubToken: string;
+  /** Switch to it by itself when the computer is offline. */
+  autoSwitch: boolean;
+};
+
 /** An account gh is signed in to on this computer. */
-export type GitHubAccount = { login: string; active: boolean; ok: boolean };
+export type GitHubAccount = { login: string; active: boolean; ok: boolean; scopes?: string[] };
 
 /** The GitHub window's first look: accounts, and whether the project is on GitHub yet. */
 export type GitHubSetup = {
@@ -675,6 +738,27 @@ export const Command = z.discriminatedUnion("type", [
     projectId: z.string(),
     threadId: z.string().optional(),
   }),
+  /** Cloud computers (GitHub Codespaces) for projects, for when this computer is off. */
+  z.object({ type: z.literal("cloud.status") }),
+  z.object({ type: z.literal("cloud.setup"), projectId: z.string() }),
+  z.object({ type: z.literal("cloud.remove"), projectId: z.string() }),
+  /** Uploads the snapshot now (one project, or all). */
+  z.object({ type: z.literal("cloud.sync"), projectId: z.string().optional() }),
+  z.object({ type: z.literal("cloud.wake"), projectId: z.string() }),
+  z.object({ type: z.literal("cloud.stop"), projectId: z.string() }),
+  /** Brings the cloud's work back: apply it to the files here, or leave it on its branch. */
+  z.object({
+    type: z.literal("cloud.bringBack"),
+    projectId: z.string(),
+    apply: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("cloud.settings"),
+    idleMinutes: z.number().int().min(5).max(240).optional(),
+    autoSwitch: z.boolean().optional(),
+  }),
+  /** For a paired phone: relay keys and wake details of every cloud computer. */
+  z.object({ type: z.literal("cloud.phoneComputers") }),
   /** Signed-in GitHub accounts and whether the project is on GitHub. */
   z.object({
     type: z.literal("github.setup"),
@@ -1162,6 +1246,8 @@ export type ServerMessage =
       line?: string;
       error?: string;
     }
+  /** Cloud computers changed (setup progress, state, work to bring back). */
+  | { type: "cloud"; status: CloudStatus }
   | { type: "project.upserted"; project: Project }
   | { type: "project.removed"; projectId: string }
   | { type: "thread.upserted"; thread: Thread }

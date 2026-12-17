@@ -10,8 +10,11 @@ import { loadRigEnv } from "./load-env.js";
 loadRigEnv();
 loadIssueTrackersIntoEnv();
 
+import { CloudManager } from "./cloud/manager.js";
+import { CloudRuntime, isCloud, loadCloudConfig, writeCloudPairing } from "./cloud/runtime.js";
 import { formatChecks, runChecks } from "./doctor.js";
 import { createHttpApp } from "./http.js";
+import { onRunningTurns } from "./keep-awake.js";
 import {
   findFreePort,
   killOrphanedAgents,
@@ -95,6 +98,11 @@ const adapters: Partial<Record<ProviderId, ProviderAdapter>> = fake
       agy: agyProvider,
     };
 const providers = new ProviderRegistry(adapters);
+// Cloud computer: the relay keys this computer's Rig made for it, before pairing reads them.
+const cloudConfig = isCloud() ? loadCloudConfig() : null;
+if (isCloud() && !cloudConfig)
+  log("RIG_CLOUD is set but there's no cloud config; running as a normal Rig");
+if (cloudConfig) writeCloudPairing(cloudConfig, dir);
 const pairing = ensurePairingFile();
 const host = listenHost();
 const info: ServerInfo = {
@@ -109,7 +117,9 @@ const info: ServerInfo = {
 };
 
 let orchestrator!: Orchestrator;
+let cloudRuntime: CloudRuntime | null = null;
 const { app, injectWebSocket, broadcast, attachClient } = createHttpApp({
+  onClients: (n) => cloudRuntime?.noteClients(n),
   store,
   getOrchestrator: () => orchestrator,
   info,
@@ -118,6 +128,28 @@ const { app, injectWebSocket, broadcast, attachClient } = createHttpApp({
 });
 orchestrator = new Orchestrator(store, providers, broadcast);
 orchestrator.recover();
+if (cloudConfig) {
+  // Take in the computer's snapshot before phones see the thread list (a few minutes at most).
+  cloudRuntime = new CloudRuntime(cloudConfig, store, broadcast);
+  cloudRuntime.ensureProject();
+  await Promise.race([
+    cloudRuntime.takeSnapshot().catch((e) => log(`cloud snapshot: ${(e as Error).message}`)),
+    new Promise((r) => setTimeout(r, 180_000)),
+  ]);
+  cloudRuntime.start();
+  orchestrator.cloudRuntime = cloudRuntime;
+  const rt = cloudRuntime;
+  onRunningTurns((n) => rt.noteTurns(n));
+  log("Running as the cloud computer");
+} else {
+  const cloud = new CloudManager(store, broadcast);
+  cloud.start();
+  orchestrator.cloud = cloud;
+  // The desktop app says when the computer is about to sleep or quit: snapshot right away.
+  process.on("message", (msg: { type?: string }) => {
+    if (msg?.type === "sleep") void cloud.syncAll("sleep").catch(() => {});
+  });
+}
 // Detect installed agents in the background; clients get the result when it's ready.
 let lastProviders = "";
 const publishProviders = async () => {

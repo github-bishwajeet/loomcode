@@ -1,4 +1,6 @@
 import type {
+  CloudPhoneComputer,
+  CloudStatus,
   Command,
   PairingStatus,
   ServerLocation,
@@ -7,7 +9,8 @@ import type {
   ThreadGroupsListResult,
 } from "@rigcode/contracts";
 import { get, mergeEvents, selectThread, set, showToast } from "../store";
-import { activeComputer, updateComputer, useComputers } from "./computers";
+import { wakeCloud, wakeDone } from "./cloud-wake";
+import { activeComputer, saveCloudComputers, updateComputer, useComputers } from "./computers";
 import { useRelayed } from "./media-src";
 import { mobile, native } from "./native";
 import { draftsOf, drainQueue, isDraftId, offlineRequest, syncDrafts } from "./offline";
@@ -191,6 +194,20 @@ async function openPaired(): Promise<Sock> {
     // Mac offline but reachable through the relay once it's back: keep listening for it.
     if (r?.waiting) ringDoorbell(r);
     else r?.close();
+    if (c.cloud) {
+      // A cloud computer that's asleep: wake it; the doorbell rings once Rig is up there.
+      const state = await wakeCloud(c);
+      setProblem(
+        state === "Starting" || state === "Shutdown" || state === "Provisioning"
+          ? `Waking ${c.name}. This takes about a minute.`
+          : state === "Available"
+            ? `${c.name} is starting Rig…`
+            : state === "ShuttingDown"
+              ? `${c.name} is going to sleep. It wakes up again right after.`
+              : `Can't wake ${c.name}. Check it in Rig's Cloud settings on your computer.`,
+      );
+      throw err;
+    }
     setProblem(
       c.relay
         ? `Can't reach ${c.name}. Check Rig is open there; it connects as soon as it's back.`
@@ -220,6 +237,14 @@ async function learnMac() {
   } catch {
     // An older Rig on the Mac: keep what we have.
   }
+  // Its cloud computers, so the phone can carry on there when this computer is off.
+  if (!c.cloud)
+    try {
+      saveCloudComputers(
+        c.id,
+        await request<CloudPhoneComputer[]>({ type: "cloud.phoneComputers" }),
+      );
+    } catch {}
 }
 
 /** Drops the connection and connects again (after pairing or switching Macs). */
@@ -307,6 +332,7 @@ function adoptSocket(socket: Sock) {
   doorbell = null;
   const opened = () => {
     if (ws !== socket) return;
+    wakeDone();
     flushDeferred();
     if (mobile) void learnMac();
   };
@@ -508,6 +534,11 @@ function onMessage(msg: ServerMessage) {
   switch (msg.type) {
     case "snapshot": {
       retryMs = 500;
+      // Desktop: cloud computers' state and any work of theirs to bring back.
+      if (!mobile)
+        void request<CloudStatus>({ type: "cloud.status" })
+          .then((cloud) => set({ cloud }))
+          .catch(() => {});
       set({
         status: "connected",
         server: msg.server,
@@ -614,6 +645,9 @@ function onMessage(msg: ServerMessage) {
       }
       return;
     }
+    case "cloud":
+      set({ cloud: msg.status });
+      return;
     case "providers.installProgress":
       for (const fn of installListeners) fn(msg);
       return;

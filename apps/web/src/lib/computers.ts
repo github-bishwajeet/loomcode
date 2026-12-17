@@ -13,6 +13,16 @@ export type Computer = {
   /** Rig relay room and key, for reaching the Mac away from its Wi‑Fi. */
   relay?: { room: string; secret: string };
   pairedAt: number;
+  /** A project's cloud computer (a GitHub Codespace), learned from the computer it belongs to. */
+  cloud?: {
+    /** The computer that set it up. */
+    from: string;
+    projectId: string;
+    codespace: string;
+    account: string;
+    githubToken: string;
+    autoSwitch: boolean;
+  };
 };
 
 const KEY = "rig.computers";
@@ -130,3 +140,50 @@ export function updateComputer(id: string, patch: Partial<Computer>) {
     computers: s.computers.map((c) => (c.id === id ? { ...c, ...patch } : c)),
   }));
 }
+
+/** The cloud computers `fromId` has, as phone entries (added, refreshed, or dropped when gone). */
+export function saveCloudComputers(
+  fromId: string,
+  list: {
+    projectId: string;
+    name: string;
+    relay: { room: string; secret: string };
+    codespace: string;
+    account: string;
+    githubToken: string;
+    autoSwitch: boolean;
+  }[],
+) {
+  useComputers.setState((s) => {
+    const others = s.computers.filter((c) => c.cloud?.from !== fromId);
+    const mine = list.map((x): Computer => {
+      const id = `cloud-${x.projectId}`;
+      const had = s.computers.find((c) => c.id === id);
+      return {
+        id,
+        name: x.name,
+        hosts: [],
+        port: 0,
+        token: "",
+        lastHost: "relay",
+        relay: x.relay,
+        pairedAt: had?.pairedAt ?? Date.now(),
+        cloud: {
+          from: fromId,
+          projectId: x.projectId,
+          codespace: x.codespace,
+          account: x.account,
+          githubToken: x.githubToken,
+          autoSwitch: x.autoSwitch,
+        },
+      };
+    });
+    const next = [...others, ...mine];
+    const same = JSON.stringify(next) === JSON.stringify(s.computers);
+    return same ? s : { computers: next };
+  });
+}
+
+/** Cloud computers that stand in for this computer. */
+export const cloudsOf = (computers: Computer[], id: string | null) =>
+  computers.filter((c) => c.cloud && c.cloud.from === id);

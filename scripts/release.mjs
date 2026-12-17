@@ -125,6 +125,13 @@ for (const name of ["Rig-windows-x64.zip", "Rig-windows-arm64.zip"]) {
   files.push(join(upload, name));
   console.log(`  windows  including ${name}`);
 }
+// The server on its own, for cloud computers (GitHub Codespaces) to download and run with Node.
+const serverBundle = join(release, "..", "stage", "server", "index.mjs");
+if (existsSync(serverBundle)) {
+  copyFileSync(serverBundle, join(upload, "rig-server.mjs"));
+  files.push(join(upload, "rig-server.mjs"));
+  console.log("  server    including rig-server.mjs");
+}
 writeFileSync(join(upload, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 files.push(join(upload, "latest.json"));
 

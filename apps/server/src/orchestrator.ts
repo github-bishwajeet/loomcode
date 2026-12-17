@@ -29,6 +29,8 @@ import {
   setAccountPassword,
   updateAccountProfile,
 } from "./clerk-auth.js";
+import type { CloudManager } from "./cloud/manager.js";
+import type { CloudRuntime } from "./cloud/runtime.js";
 import { dataDir } from "./config.js";
 import { systemChecks } from "./doctor.js";
 import { mediaOverSocket, saveImages, searchFiles } from "./files.js";
@@ -169,6 +171,10 @@ export class Orchestrator {
   private worktreeRoot: string;
   /** Filled in after the HTTP server binds (for pairing.status). */
   port = 0;
+  /** This computer's cloud computers (not set when this Rig is itself one). */
+  cloud?: CloudManager;
+  /** Set when this Rig runs as a cloud computer. */
+  cloudRuntime?: CloudRuntime;
   /** Actual listen host: 127.0.0.1 or 0.0.0.0. */
   bindHost = "127.0.0.1";
   /** Last pushed host status fingerprint — null until first observe/push. */
@@ -320,6 +326,40 @@ export class Orchestrator {
         return this.withGit(() => this.status(cmd.projectId, cmd.threadId));
       case "git.github":
         return githubStatus(this.gitCwd(cmd.projectId, cmd.threadId));
+      case "cloud.status":
+        if (this.cloudRuntime) return this.cloudRuntime.status();
+        return this.requireCloud().status(true);
+      case "cloud.setup":
+        this.requireProject(cmd.projectId);
+        return this.withGit(async () => this.requireCloud().setup(cmd.projectId));
+      case "cloud.remove":
+        return this.withGit(() => this.requireCloud().remove(cmd.projectId));
+      case "cloud.sync": {
+        const cloud = this.requireCloud();
+        return this.withGit(async () => {
+          if (cmd.projectId) await cloud.sync(cmd.projectId, true);
+          else await cloud.syncAll("manual");
+          await (cmd.projectId ? cloud.check(cmd.projectId) : cloud.checkAll());
+          return cloud.status();
+        });
+      }
+      case "cloud.wake":
+        return this.withGit(() => this.requireCloud().wake(cmd.projectId));
+      case "cloud.stop":
+        return this.withGit(() => this.requireCloud().stopCloud(cmd.projectId));
+      case "cloud.bringBack": {
+        const path = this.requireProject(cmd.projectId).path;
+        return this.serial(path, () =>
+          this.withGit(() => this.requireCloud().bringBack(cmd.projectId, cmd.apply)),
+        );
+      }
+      case "cloud.settings":
+        return this.requireCloud().setSettings({
+          ...(cmd.idleMinutes !== undefined ? { idleMinutes: cmd.idleMinutes } : {}),
+          ...(cmd.autoSwitch !== undefined ? { autoSwitch: cmd.autoSwitch } : {}),
+        });
+      case "cloud.phoneComputers":
+        return this.cloud ? this.cloud.phoneComputers() : [];
       case "github.setup":
         return this.withGit(() => githubSetup(this.gitCwd(cmd.projectId, cmd.threadId)));
       case "github.setAccount":
@@ -1081,6 +1121,12 @@ export class Orchestrator {
   }
 
   /** Folder that Git commands for this project (and optional thread) should run in. */
+  private requireCloud(): CloudManager {
+    if (!this.cloud)
+      throw new UserError("This is a cloud computer: manage it from Rig on your own computer.");
+    return this.cloud;
+  }
+
   private gitCwd(projectId: string, threadId?: string) {
     const project = this.requireProject(projectId);
     if (!threadId) return project.path;
@@ -1220,6 +1266,10 @@ export class Orchestrator {
   private append(threadId: string, body: EventBody) {
     const event = this.store.appendEvent(threadId, body);
     this.broadcast({ type: "event", event });
+    if (body.type === "turn.completed" || body.type === "user.message") {
+      const projectId = this.store.getThread(threadId)?.projectId;
+      if (projectId) this.cloud?.noteChange(projectId);
+    }
     return event;
   }
 
@@ -1271,11 +1321,12 @@ export class Orchestrator {
     };
     this.running.set(threadId, turn);
     setRunningTurns(this.running.size);
+    const carried = this.cloudRuntime?.promptPrefix(thread) ?? "";
     turn.done = this.runTurn(
       adapter,
       threadId,
       thread.worktree?.path ?? project.path,
-      text,
+      carried + text,
       images,
       thread,
       turn,

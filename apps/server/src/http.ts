@@ -128,6 +128,8 @@ export function createHttpApp(opts: {
   info: ServerInfo;
   serveWeb: boolean;
   getProviders?: () => ProviderStatus[];
+  /** Connected apps (here and through the relay), for the cloud computer's idle stop. */
+  onClients?: (n: number) => void;
 }) {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -139,6 +141,7 @@ export function createHttpApp(opts: {
    */
   const attachClient = (peer: { send(data: string): void }) => {
     clients.add(peer);
+    opts.onClients?.(clients.size);
     const snapshot: ServerMessage = {
       type: "snapshot",
       projects: opts.store.listProjects(),
@@ -176,6 +179,7 @@ export function createHttpApp(opts: {
       },
       close() {
         clients.delete(peer);
+        opts.onClients?.(clients.size);
       },
     };
   };

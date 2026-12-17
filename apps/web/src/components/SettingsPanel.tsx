@@ -29,8 +29,9 @@ import {
 import { SHORTCUTS } from "../lib/shortcuts";
 import { listSpeechVoices, speakText } from "../lib/speech";
 import { usageCountsAvailable } from "../lib/usage";
-import { useRig } from "../store";
+import { set, useRig } from "../store";
 import { AccountSettings } from "./AccountSettings";
+import { CloudSettings } from "./CloudSettings";
 import { IntegrationsSettings } from "./IntegrationsSettings";
 import { MobileSettings } from "./MobileSettings";
 import { ComputersSettings, PhoneAccountSettings } from "./mobile/PhoneSettings";
@@ -139,12 +140,19 @@ function ReadAloudSettings() {
 }
 
 const SETTINGS_TAB_KEY = "rig.settings.tab";
+let openTab: SettingsTab | null = null;
+/** Opens Settings on a tab. */
+export function openSettingsTab(tab: SettingsTab) {
+  openTab = tab;
+  set({ view: "settings" });
+}
 const SETTINGS_TABS = [
   "general",
   "appearance",
   "account",
   "integrations",
   "mobile",
+  "cloud",
   "shortcuts",
   "about",
 ] as const;
@@ -153,6 +161,12 @@ type SettingsTab = (typeof SETTINGS_TABS)[number];
 function loadSettingsTab(): SettingsTab {
   // Phone app before pairing: open on the Mac tab, where the QR scan is.
   if (mobile && !activeComputer()) return "mobile";
+  // Asked for from elsewhere (the cloud work notice).
+  if (openTab) {
+    const t = openTab;
+    openTab = null;
+    return t;
+  }
   try {
     const v = localStorage.getItem(SETTINGS_TAB_KEY);
     if (v && (SETTINGS_TABS as readonly string[]).includes(v)) return v as SettingsTab;
@@ -192,6 +206,7 @@ export function SettingsPanel() {
             <TabsTrigger value="account">Account</TabsTrigger>
             <TabsTrigger value="integrations">Integrations</TabsTrigger>
             <TabsTrigger value="mobile">{mobile ? "Computer" : "Mobile"}</TabsTrigger>
+            {!mobile && <TabsTrigger value="cloud">Cloud</TabsTrigger>}
             {!mobile && <TabsTrigger value="shortcuts">Shortcuts</TabsTrigger>}
             <TabsTrigger value="about">About</TabsTrigger>
           </TabsList>
@@ -338,6 +353,12 @@ export function SettingsPanel() {
                 <MobileSettings />
               </Section>
             )}
+          </TabsContent>
+
+          <TabsContent value="cloud">
+            <Section title="Cloud computer">
+              <CloudSettings />
+            </Section>
           </TabsContent>
 
           <TabsContent value="shortcuts">
