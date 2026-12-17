@@ -97,8 +97,8 @@ function notConnected(): Error {
   const c = activeComputer();
   return new Error(
     c
-      ? `Not connected to ${c.name}. This works again once it's reachable on your Wi‑Fi.`
-      : "Connect to your Mac in Settings to do this.",
+      ? `Not connected to ${c.name}. This works again once it's back online.`
+      : "Not connected to a computer. Connect one in Settings to do this.",
   );
 }
 

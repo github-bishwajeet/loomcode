@@ -1,19 +1,19 @@
 import { ClipboardPaste, Laptop, QrCode, RefreshCw, UserRound, Wifi } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useComputers } from "@/lib/computers";
 import { reconnect } from "@/lib/connection";
-import { hasNative } from "@/lib/native";
+import { hasNative, type NativeAccount, native } from "@/lib/native";
 import { set, showToast, useRig } from "../../store";
 import { PillButton, StatusPill } from "../Notices";
 import { Wordmark } from "../Wordmark";
 import { findWithAccount, pairWithCode, scanAndPair } from "./pair";
 
 /** Scan (phone app), find through the account, or paste a code. Welcome screen and Settings. */
-export function PairControls() {
+export function PairControls({ findButton = true }: { findButton?: boolean }) {
   const [busy, setBusy] = useState<"scan" | "find" | null>(null);
   const [pasting, setPasting] = useState(!hasNative());
   const [code, setCode] = useState("");
@@ -39,10 +39,10 @@ export function PairControls() {
     <div className="space-y-2">
       {hasNative() && (
         <Button className="w-full" size="lg" disabled={!!busy} onClick={() => void scan()}>
-          {busy === "scan" ? <Spinner /> : <QrCode />} Scan the QR code on your Mac
+          {busy === "scan" ? <Spinner /> : <QrCode />} Scan the QR code
         </Button>
       )}
-      {hasNative() && (
+      {hasNative() && findButton && (
         <Button
           className="w-full"
           size="lg"
@@ -50,7 +50,7 @@ export function PairControls() {
           disabled={!!busy}
           onClick={() => void find()}
         >
-          {busy === "find" ? <Spinner /> : <UserRound />} Find my Mac with my account
+          {busy === "find" ? <Spinner /> : <UserRound />} Find my computer with my account
         </Button>
       )}
       {pasting ? (
@@ -81,26 +81,40 @@ export function PairControls() {
   );
 }
 
-/** First screen on a phone that hasn't paired yet. Everything else stays reachable from the menu. */
+/**
+ * First screen on a phone that hasn't paired yet: sign in with the account Rig uses on the
+ * computer (it's then found on the Wi‑Fi), or scan its QR code. Everything else stays reachable
+ * from the menu.
+ */
 export function PairPhone() {
   return (
     <div className="flex flex-1 items-center justify-center overflow-y-auto p-6">
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
           <Wordmark className="mb-5 h-7 text-foreground" />
-          <h1 className="text-xl font-semibold tracking-tight">Connect to your Mac</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Connect to your computer</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Your agents run on your Mac. Connect this phone to see your threads, send messages and
-            approve changes from anywhere in the house.
+            Your agents run in Rig on your Mac or Windows PC. Connect this phone to see your
+            threads, send messages and approve changes from anywhere.
           </p>
         </div>
         <Card>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-5">
+            {hasNative() && (
+              <>
+                <AccountConnect />
+                <div className="flex items-center gap-3 text-2xs tracking-wide text-muted-foreground uppercase">
+                  <span className="h-px flex-1 bg-border" />
+                  or pair with a QR code
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+              </>
+            )}
             <ol className="space-y-3 text-sm">
               <li className="flex gap-3">
                 <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <span>
-                  On your Mac, open Rig and go to <b>Settings → Mobile</b>.
+                  On your computer, open Rig and go to <b>Settings → Mobile</b>.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -112,7 +126,7 @@ export function PairPhone() {
                 <span>Scan the QR code it shows.</span>
               </li>
             </ol>
-            <PairControls />
+            <PairControls findButton={false} />
           </CardContent>
         </Card>
         <Button
@@ -123,6 +137,170 @@ export function PairPhone() {
         >
           Look around first
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Welcome screen: Google / GitHub sign-in, then finds the computer on this account. */
+function AccountConnect() {
+  const [account, setAccount] = useState<NativeAccount | null>(null);
+  const [busy, setBusy] = useState<"google" | "github" | "find" | null>(null);
+
+  useEffect(() => {
+    void native("account", {})
+      .then(setAccount)
+      .catch(() => setAccount({ signedIn: false, userId: null, email: null }));
+  }, []);
+
+  const find = async () => {
+    setBusy("find");
+    await findWithAccount();
+    setBusy(null);
+  };
+
+  const signIn = async (provider: "google" | "github") => {
+    setBusy(provider);
+    try {
+      const next = await native("signIn", { provider });
+      setAccount(next);
+      if (next.signedIn) {
+        setBusy("find");
+        await findWithAccount();
+      }
+    } catch (err) {
+      showToast((err as Error).message);
+    }
+    setBusy(null);
+  };
+
+  if (!account)
+    return (
+      <div className="flex items-center justify-center py-3">
+        <Spinner />
+      </div>
+    );
+
+  return (
+    <div className="space-y-2">
+      {account.signedIn ? (
+        <>
+          <p className="text-center text-xs text-muted-foreground">
+            Signed in as <span className="text-foreground">{account.email ?? "you"}</span>
+          </p>
+          <Button className="w-full" size="lg" disabled={!!busy} onClick={() => void find()}>
+            {busy ? <Spinner /> : <UserRound />} Find my computer
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            className="w-full"
+            size="lg"
+            disabled={!!busy}
+            onClick={() => void signIn("google")}
+          >
+            {busy === "google" ? <Spinner /> : <GoogleMark />} Continue with Google
+          </Button>
+          <Button
+            className="w-full"
+            size="lg"
+            variant="outline"
+            disabled={!!busy}
+            onClick={() => void signIn("github")}
+          >
+            {busy === "github" ? <Spinner /> : <GitHubMark />} Continue with GitHub
+          </Button>
+          {busy === "find" && (
+            <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Spinner className="size-3" /> Looking for your computer on this Wi‑Fi…
+            </p>
+          )}
+        </>
+      )}
+      <p className="text-center text-2xs leading-relaxed text-muted-foreground">
+        Use the account you signed into Rig with on your computer. The first time, both need to be
+        on the same Wi‑Fi; after that it works from anywhere.
+      </p>
+    </div>
+  );
+}
+
+export function GoogleMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
+      <path
+        fill="#4285F4"
+        d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.2h5.9a5 5 0 0 1-2.2 3.3v2.7h3.6c2.1-1.9 3.3-4.8 3.3-8z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.7c-1 .7-2.2 1.1-3.7 1.1-2.9 0-5.3-1.9-6.2-4.5H2.1v2.8A11 11 0 0 0 12 23z"
+      />
+      <path fill="#FBBC05" d="M5.8 14.2a6.6 6.6 0 0 1 0-4.4V7H2.1a11 11 0 0 0 0 10l3.7-2.8z" />
+      <path
+        fill="#EA4335"
+        d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2.1 7l3.7 2.8C6.7 7.3 9.1 5.4 12 5.4z"
+      />
+    </svg>
+  );
+}
+
+export function GitHubMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden>
+      <path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.7 3.6 18.7 4 18.7 4c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z" />
+    </svg>
+  );
+}
+
+const NEEDS: Record<string, string> = {
+  agents: "the coding agents installed on it",
+  usage: "what your threads cost",
+  sync: "threads from other apps to import",
+  models: "its local models",
+  activity: "what's running on it",
+};
+
+/**
+ * Phone app, no live connection: pages that only show what's on the computer (agents, usage, …)
+ * say so once instead of loading, spinning and failing.
+ */
+export function ComputerOnly({ view }: { view: string }) {
+  const status = useRig((s) => s.status);
+  const paired = useComputers((s) => s.computers.find((c) => c.id === s.activeId));
+  return (
+    <div className="flex flex-1 items-center justify-center p-6">
+      <div className="max-w-xs text-center">
+        <Laptop className="mx-auto mb-3 size-6 text-muted-foreground" />
+        {status === "connecting" && paired ? (
+          <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Spinner /> Connecting to {paired.name}…
+          </p>
+        ) : (
+          <>
+            <p className="text-sm font-medium">
+              {paired ? `${paired.name} is offline` : "Not connected to a computer"}
+            </p>
+            <p className="mt-1.5 text-[13px] text-muted-foreground">
+              Connect to your computer to see {NEEDS[view] ?? "this"}.
+            </p>
+            <Button
+              className="mt-4"
+              size="sm"
+              variant="outline"
+              onClick={() => (paired ? reconnect() : set({ view: "settings" }))}
+            >
+              {paired ? (
+                <>
+                  <RefreshCw /> Try again
+                </>
+              ) : (
+                "Connect"
+              )}
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -139,7 +317,7 @@ export function PhoneStatus() {
       <StatusPill
         action={<PillButton onClick={() => set({ view: "settings" })}>Connect</PillButton>}
       >
-        Not connected to a Mac
+        Not connected to a computer
       </StatusPill>
     );
   if (status === "connecting") return <StatusPill busy>Connecting to {paired.name}…</StatusPill>;

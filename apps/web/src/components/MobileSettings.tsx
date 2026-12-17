@@ -49,7 +49,7 @@ export function MobileSettings() {
         setQr(null);
       }
       if (next.restartRequired) {
-        toast.message("Restart Rig so the phone can reach this Mac on Wi‑Fi.");
+        toast.message("Restart Rig so the phone can reach this computer on Wi‑Fi.");
       } else {
         toast.success(enabled ? "Phone pairing on" : "Phone pairing off");
       }
@@ -205,10 +205,10 @@ export function MobileSettings() {
       )}
 
       <div className="space-y-3 px-4 py-3">
-        <div className="text-[13px] font-medium">This Mac on the network</div>
+        <div className="text-[13px] font-medium">This computer on the network</div>
         <p className="text-xs text-muted-foreground">{hostHint}</p>
         <p className="text-xs text-muted-foreground">
-          Bind: {status.bind === "lan" ? "LAN (phones can connect)" : "this Mac only"}
+          Bind: {status.bind === "lan" ? "LAN (phones can connect)" : "this computer only"}
           {status.restartRequired ? " · restart Rig to apply" : ""}
         </p>
       </div>
@@ -269,8 +269,8 @@ export function MobileSettings() {
       )}
 
       <div className="px-4 py-3 text-xs text-muted-foreground">
-        Push: the Mac can register device tokens locally (`push.register`). Apple/Google delivery
-        (APNs/FCM) is not wired yet — notifications stay on this machine.
+        Push: this computer can register device tokens locally (`push.register`). Apple/Google
+        delivery (APNs/FCM) is not wired yet — notifications stay on this machine.
       </div>
     </div>
   );

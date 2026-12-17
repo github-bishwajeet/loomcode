@@ -9,7 +9,7 @@ import { ConfirmHost } from "./components/confirm";
 import { Intro } from "./components/Intro";
 import { LocalModelsPanel } from "./components/LocalModelsPanel";
 import { MenuButton } from "./components/mobile/MenuButton";
-import { PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
+import { ComputerOnly, PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
 import { NoticeStack, ServerWarnings, StatusPill, UsageAsk } from "./components/Notices";
 import { Onboarding } from "./components/Onboarding";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -143,7 +143,9 @@ function Main() {
               )}
             </div>
           )}
-          {view === "agents" ? (
+          {mobile && status !== "connected" && view in COMPUTER_ONLY ? (
+            <ComputerOnly view={view} />
+          ) : view === "agents" ? (
             <AgentsPanel />
           ) : view === "sync" ? (
             <SyncPanel />
@@ -175,6 +177,9 @@ function Main() {
     </div>
   );
 }
+
+/** Pages that only show what's on the computer; the phone app can't show them offline. */
+const COMPUTER_ONLY = { agents: 1, usage: 1, sync: 1, models: 1, activity: 1 };
 
 /** A dropped connection shows at once. The first connect of a reload stays quiet unless it takes a moment. */
 function useConnectionBanner(status: ConnStatus) {

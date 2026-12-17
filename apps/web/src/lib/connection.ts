@@ -111,13 +111,13 @@ function ringDoorbell(socket: RelaySocket) {
  */
 async function openPaired(): Promise<Sock> {
   const c = activeComputer();
-  if (!c) throw new Error("No Mac paired");
+  if (!c) throw new Error("No computer paired");
   let auth = c.token ? `token=${encodeURIComponent(c.token)}` : "";
   if (!auth && c.hosts.length) {
     const jwt = await native("token", {}).catch(() => null);
     if (jwt) auth = `clerkJwt=${encodeURIComponent(jwt)}`;
     else if (!c.relay) {
-      setProblem("Sign in again in Settings to reach your Mac.");
+      setProblem("Sign in again in Settings to reach your computer.");
       throw new Error("no account token");
     }
   }
@@ -270,7 +270,7 @@ export async function connect(quiet = false) {
   clearTimeout(retryTimer);
   if (mobile && !activeComputer()) {
     // Nothing to connect to until a Mac is paired; the app stays usable offline.
-    rejectInflight("Not connected to a Mac");
+    rejectInflight("Not connected to a computer");
     if (get().status !== "disconnected") set({ status: "disconnected" });
     return;
   }

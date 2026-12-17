@@ -264,13 +264,15 @@ function AccountSettingsLive() {
         setStatus(linked);
         if (linked.restartRequired) {
           toast.message("Restart Rig", {
-            description: "So your phone can find this Mac on Wi‑Fi.",
+            description: "So your phone can find this computer on Wi‑Fi.",
           });
         }
         await loadSessions();
       } catch (err) {
         if (!cancelled)
-          toast.error(err instanceof Error ? err.message : "Couldn't link account on this Mac");
+          toast.error(
+            err instanceof Error ? err.message : "Couldn't link account on this computer",
+          );
       }
     })();
     return () => {
@@ -667,7 +669,7 @@ function AccountSettingsLive() {
         hint={
           desktop
             ? "Google or GitHub opens in your browser so saved passwords and passkeys work. Rig signs you in when you return."
-            : "Opens Clerk’s sign-in page (Google, GitHub, passkeys). You’ll come back here after. Chat stays on this Mac."
+            : "Opens Clerk’s sign-in page (Google, GitHub, passkeys). You’ll come back here after. Chat stays on this computer."
         }
       >
         <div className="flex flex-wrap justify-end gap-2">

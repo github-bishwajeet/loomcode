@@ -172,8 +172,8 @@ export function SettingsPanel() {
       <div className="mx-auto max-w-2xl px-4 py-6 md:px-6 md:py-8">
         <h1 className="text-lg font-semibold">Settings</h1>
         <p className="mt-1 mb-6 text-[13px] text-muted-foreground">
-          These apply to new threads and to this {mobile ? "phone" : "Mac"}. Each thread can still
-          change its own agent, model and approval mode.
+          These apply to new threads and to this {mobile ? "phone" : "computer"}. Each thread can
+          still change its own agent, model and approval mode.
         </p>
 
         <Tabs
@@ -191,7 +191,7 @@ export function SettingsPanel() {
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="account">Account</TabsTrigger>
             <TabsTrigger value="integrations">Integrations</TabsTrigger>
-            <TabsTrigger value="mobile">{mobile ? "Mac" : "Mobile"}</TabsTrigger>
+            <TabsTrigger value="mobile">{mobile ? "Computer" : "Mobile"}</TabsTrigger>
             {!mobile && <TabsTrigger value="shortcuts">Shortcuts</TabsTrigger>}
             <TabsTrigger value="about">About</TabsTrigger>
           </TabsList>
@@ -330,7 +330,7 @@ export function SettingsPanel() {
 
           <TabsContent value="mobile">
             {mobile ? (
-              <Section title="Your Mac">
+              <Section title="Your computer">
                 <ComputersSettings />
               </Section>
             ) : (
@@ -365,8 +365,8 @@ export function SettingsPanel() {
                 hint={
                   mobile
                     ? server
-                      ? `Your Mac runs Rig ${server.version}.`
-                      : "Connect to your Mac to see its version."
+                      ? `Your computer runs Rig ${server.version}.`
+                      : "Connect to your computer to see its version."
                     : "Beta build — updates download on their own."
                 }
               >

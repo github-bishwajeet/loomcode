@@ -617,7 +617,7 @@ function BranchList({
         names.length === 1
           ? `Delete ${names[0]} on ${host.name}?`
           : `Delete ${names.length} branches?`,
-      description: `They're removed from origin. Local branches on this Mac stay. ${host.restore}`,
+      description: `They're removed from origin. Local branches on this computer stay. ${host.restore}`,
       confirmLabel: names.length === 1 ? "Delete branch" : `Delete ${names.length} branches`,
       destructive: true,
     });

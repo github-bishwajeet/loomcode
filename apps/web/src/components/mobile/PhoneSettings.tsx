@@ -6,10 +6,10 @@ import { useComputers } from "@/lib/computers";
 import { hasNative, type NativeAccount, native } from "@/lib/native";
 import { showToast, useRig } from "../../store";
 import { confirmAction } from "../confirm";
-import { PairControls } from "./PairPhone";
+import { GitHubMark, GoogleMark, PairControls } from "./PairPhone";
 import { findWithAccount, forgetComputer, switchComputer } from "./pair";
 
-/** Phone app: the Macs this phone paired with, and pairing another. */
+/** Phone app: the computers this phone paired with, and pairing another. */
 export function ComputersSettings() {
   const computers = useComputers((s) => s.computers);
   const activeId = useComputers((s) => s.activeId);
@@ -19,7 +19,7 @@ export function ComputersSettings() {
   const forget = async (id: string, name: string) => {
     const ok = await confirmAction({
       title: `Forget ${name}?`,
-      description: "Its threads disappear from this phone. Nothing changes on the Mac.",
+      description: "Its threads disappear from this phone. Nothing changes on that computer.",
       confirmLabel: "Forget",
       destructive: true,
     });
@@ -66,8 +66,8 @@ export function ComputersSettings() {
       <div className="px-4 py-4">
         {computers.length === 0 && (
           <p className="mb-3 text-xs text-muted-foreground">
-            On your Mac, open Rig, go to Settings → Mobile and turn on Wi‑Fi pairing. Then scan the
-            QR code it shows.
+            On your Mac or PC, open Rig, go to Settings → Mobile and turn on Wi‑Fi pairing. Then
+            scan the QR code it shows.
           </p>
         )}
         <PairControls />
@@ -119,7 +119,7 @@ export function PhoneAccountSettings() {
         <div className="min-w-0">
           <div className="truncate text-[13px] font-medium">{account.email ?? "Signed in"}</div>
           <div className="mt-0.5 text-xs text-muted-foreground">
-            Rig finds a Mac signed into this account on your Wi‑Fi by itself.
+            Rig finds a computer signed into this account on your Wi‑Fi by itself.
           </div>
         </div>
         <Button
@@ -140,8 +140,8 @@ export function PhoneAccountSettings() {
   return (
     <div className="space-y-2 px-4 py-4">
       <p className="text-xs text-muted-foreground">
-        Optional. Use the same Google or GitHub account as Rig on your Mac and this phone connects
-        to it on your Wi‑Fi without scanning.
+        Optional. Use the same Google or GitHub account as Rig on your Mac or PC and this phone
+        connects to it on your Wi‑Fi without scanning.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={!!busy} onClick={() => void signIn("google")}>
@@ -152,33 +152,5 @@ export function PhoneAccountSettings() {
         </Button>
       </div>
     </div>
-  );
-}
-
-function GoogleMark() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
-      <path
-        fill="#4285F4"
-        d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.2h5.9a5 5 0 0 1-2.2 3.3v2.7h3.6c2.1-1.9 3.3-4.8 3.3-8z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.7c-1 .7-2.2 1.1-3.7 1.1-2.9 0-5.3-1.9-6.2-4.5H2.1v2.8A11 11 0 0 0 12 23z"
-      />
-      <path fill="#FBBC05" d="M5.8 14.2a6.6 6.6 0 0 1 0-4.4V7H2.1a11 11 0 0 0 0 10l3.7-2.8z" />
-      <path
-        fill="#EA4335"
-        d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2.1 7l3.7 2.8C6.7 7.3 9.1 5.4 12 5.4z"
-      />
-    </svg>
-  );
-}
-
-function GitHubMark() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden>
-      <path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.7 3.6 18.7 4 18.7 4c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z" />
-    </svg>
   );
 }

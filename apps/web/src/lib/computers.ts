@@ -89,7 +89,7 @@ export function parsePairCode(raw: string): PairCode | null {
     hosts,
     port,
     token,
-    name: (q.get("name") ?? q.get("n") ?? "").slice(0, 60) || "Mac",
+    name: (q.get("name") ?? q.get("n") ?? "").slice(0, 60) || "Computer",
     ...(relay ? { relay } : {}),
   };
 }
@@ -101,7 +101,7 @@ export function savePaired(p: PairCode): Computer {
   const same = s.computers.find((c) => c.hosts.some((h) => p.hosts.includes(h)));
   const computer: Computer = {
     ...p,
-    name: p.name === "Mac" && same ? same.name : p.name,
+    name: (p.name === "Mac" || p.name === "Computer") && same ? same.name : p.name,
     token: p.token || same?.token || "",
     relay: p.relay ?? same?.relay,
     id: same?.id ?? crypto.randomUUID(),

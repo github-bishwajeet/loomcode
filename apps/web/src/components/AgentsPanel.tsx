@@ -148,7 +148,7 @@ function statusDetail(p: ProviderStatus): string | null {
 function agentSubtext(p: ProviderStatus): string {
   const live = statusDetail(p);
   if (live) return live;
-  if (!p.supported) return "On this Mac but Rig can’t drive it in this version yet";
+  if (!p.supported) return "On this computer but Rig can’t drive it in this version yet";
   if (p.signedIn === false) return "Sign in to use this agent in new threads";
   if (!p.ready && p.installed) return "Finish setup to use this agent in new threads";
   return AGENT_BLURBS[p.id];
@@ -234,7 +234,7 @@ export function AgentsPanel() {
           <div className="min-w-0">
             <h1 className="text-lg font-semibold tracking-tight">Agents</h1>
             <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-              Coding agents on this Mac. Rig uses their own sign-in.
+              Coding agents on this computer. Rig uses their own sign-in.
             </p>
           </div>
           <Button
@@ -529,7 +529,7 @@ function ManageMenu({
     if (!logout) return;
     const ok = await confirmAction({
       title: `Sign out of ${displayName(p, p.id)}?`,
-      description: "Opens Terminal to clear this agent’s saved login on this Mac.",
+      description: "Opens Terminal to clear this agent’s saved login on this computer.",
       confirmLabel: "Sign out",
       destructive: true,
     });

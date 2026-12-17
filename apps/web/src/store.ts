@@ -185,6 +185,9 @@ export function selectThread(id: string | null, focusSeq?: number) {
 }
 
 export function showToast(message: string, kind: "error" | "info" = "error") {
+  // Offline: the connection banner already says so; don't repeat it for every page and request.
+  if (kind === "error" && message.startsWith("Not connected") && get().status !== "connected")
+    return;
   if (kind === "error") toast.error(message);
   else toast(message);
 }

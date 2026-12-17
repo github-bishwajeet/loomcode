@@ -8,7 +8,9 @@ import { get, showToast } from "../../store";
 export function pairWithCode(raw: string): boolean {
   const parsed = parsePairCode(raw);
   if (!parsed) {
-    showToast("That isn't a Rig pairing code. On your Mac open Settings → Mobile.");
+    showToast(
+      "That isn't a Rig pairing code. On your computer, open Rig and go to Settings → Mobile.",
+    );
     return false;
   }
   const before = useComputers.getState().activeId;
@@ -40,7 +42,7 @@ export async function findWithAccount(quiet = false): Promise<boolean> {
   if (!hit) {
     if (!quiet)
       showToast(
-        "No Mac found. Sign into the same account in Rig on your Mac and turn on Wi‑Fi pairing.",
+        "No computer found. Sign into the same account in Rig on your Mac or PC, with both on the same Wi‑Fi.",
       );
     return false;
   }

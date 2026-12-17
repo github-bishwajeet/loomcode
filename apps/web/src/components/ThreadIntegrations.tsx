@@ -36,7 +36,7 @@ const FALLBACK_ITEMS: DetectedIntegration[] = [
     id: "github",
     label: "GitHub",
     presence: "available",
-    detail: "Connect with gh on this Mac",
+    detail: "Connect with gh on this computer",
     canBrowse: false,
   },
   {
@@ -272,7 +272,7 @@ function onSetupClick(item: DetectedIntegration) {
     return;
   }
   if (item.id === "slack" || item.id === "teams") {
-    toast.message(`${item.label} is on this Mac`, {
+    toast.message(`${item.label} is on this computer`, {
       description: "Reading channels / messages isn’t wired yet — API access comes next.",
     });
     return;
