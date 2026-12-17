@@ -92,20 +92,30 @@ export async function detectIntegrations(opts?: {
           ? "detected"
           : "available",
       detail: glabOk
-        ? "Signed in with glab"
+        ? hasGitlabRemote
+          ? "Signed in with glab — merge requests and branches"
+          : "Signed in with glab; this repo isn't on GitLab"
         : hasGitlabRemote
           ? "Repo remote found — install/sign in with glab"
           : "Detects GitLab remotes and the glab CLI",
-      canBrowse: false,
+      canBrowse: glabOk && hasGitlabRemote,
     },
     {
       id: "bitbucket",
       label: "Bitbucket",
-      presence: hasBitbucketRemote ? "detected" : "available",
-      detail: hasBitbucketRemote
-        ? "Repo remote found — API browse not wired yet"
-        : "Shows up when a Bitbucket remote is present",
-      canBrowse: false,
+      presence: trackers.bitbucket.configured
+        ? "connected"
+        : hasBitbucketRemote
+          ? "detected"
+          : "available",
+      detail: trackers.bitbucket.configured
+        ? hasBitbucketRemote
+          ? "API token saved — pull requests and branches"
+          : "API token saved; this repo isn't on Bitbucket"
+        : hasBitbucketRemote
+          ? "Repo remote found — add an API token in Settings → Integrations"
+          : "Shows up when a Bitbucket remote is present",
+      canBrowse: trackers.bitbucket.configured && hasBitbucketRemote,
     },
     {
       id: "linear",
@@ -121,7 +131,7 @@ export async function detectIntegrations(opts?: {
       label: "Jira",
       presence: trackers.jira.configured ? "connected" : "available",
       detail: trackers.jira.configured
-        ? "Credentials saved — browse is still a stub"
+        ? "Credentials saved — your issues by status"
         : "Add Cloud credentials in Settings → Integrations",
       canBrowse: trackers.jira.configured,
     },

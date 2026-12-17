@@ -17,6 +17,12 @@ import {
 import { accountStatus, clearAccount, linkAccount } from "./account.js";
 import { quitProcesses, systemStats } from "./activity.js";
 import {
+  bitbucketDeclinePr,
+  bitbucketDeleteBranches,
+  bitbucketMergePr,
+  bitbucketOverview,
+} from "./bitbucket.js";
+import {
   deleteClerkAccount,
   listAccountSessions,
   revokeAccountSession,
@@ -50,6 +56,7 @@ import {
   mergePr,
   push,
 } from "./github.js";
+import { gitlabCloseMr, gitlabDeleteBranches, gitlabMergeMr, gitlabOverview } from "./gitlab.js";
 import { detectIntegrations } from "./integrations-detect.js";
 import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
 import { setRunningTurns, stopKeepAwake } from "./keep-awake.js";
@@ -310,25 +317,48 @@ export class Orchestrator {
         return this.withGit(() => this.status(cmd.projectId, cmd.threadId));
       case "git.github":
         return githubStatus(this.gitCwd(cmd.projectId, cmd.threadId));
-      case "github.overview":
-        return this.withGit(() => githubOverview(this.gitCwd(cmd.projectId, cmd.threadId)));
-      case "github.deleteBranches":
+      case "github.overview": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
         return this.withGit(() =>
-          deleteBranches(this.gitCwd(cmd.projectId, cmd.threadId), cmd.branches),
+          cmd.forge === "gitlab"
+            ? gitlabOverview(cwd)
+            : cmd.forge === "bitbucket"
+              ? bitbucketOverview(cwd)
+              : githubOverview(cwd),
         );
-      case "github.closePr":
+      }
+      case "github.deleteBranches": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
         return this.withGit(() =>
-          closePr(this.gitCwd(cmd.projectId, cmd.threadId), cmd.number, cmd.deleteBranch),
+          cmd.forge === "gitlab"
+            ? gitlabDeleteBranches(cwd, cmd.branches)
+            : cmd.forge === "bitbucket"
+              ? bitbucketDeleteBranches(cwd, cmd.branches)
+              : deleteBranches(cwd, cmd.branches),
         );
-      case "github.mergePr":
+      }
+      case "github.closePr": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
         return this.withGit(() =>
-          mergePr(
-            this.gitCwd(cmd.projectId, cmd.threadId),
-            cmd.number,
-            cmd.method,
-            cmd.deleteBranch,
-          ),
+          cmd.forge === "gitlab"
+            ? gitlabCloseMr(cwd, cmd.number, cmd.deleteBranch)
+            : cmd.forge === "bitbucket"
+              ? bitbucketDeclinePr(cwd, cmd.number, cmd.deleteBranch)
+              : closePr(cwd, cmd.number, cmd.deleteBranch),
         );
+      }
+      case "github.mergePr": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
+        if (cmd.forge !== "bitbucket" && cmd.method === "fast_forward")
+          throw new UserError("Fast forward merges are a Bitbucket option.");
+        return this.withGit(() =>
+          cmd.forge === "gitlab"
+            ? gitlabMergeMr(cwd, cmd.number, cmd.method, cmd.deleteBranch)
+            : cmd.forge === "bitbucket"
+              ? bitbucketMergePr(cwd, cmd.number, cmd.method, cmd.deleteBranch)
+              : mergePr(cwd, cmd.number, cmd.method, cmd.deleteBranch),
+        );
+      }
       case "git.push": {
         const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
         return this.serial(this.requireProject(cmd.projectId).path, () =>
@@ -833,6 +863,8 @@ export class Orchestrator {
           jiraBaseUrl: cmd.jiraBaseUrl,
           jiraEmail: cmd.jiraEmail,
           jiraApiToken: cmd.jiraApiToken,
+          bitbucketUser: cmd.bitbucketUser,
+          bitbucketApiToken: cmd.bitbucketApiToken,
         });
       case "prStack.list": {
         const cwd = cmd.projectId ? this.requireProject(cmd.projectId).path : undefined;

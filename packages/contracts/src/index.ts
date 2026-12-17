@@ -203,6 +203,8 @@ export type GitHubPrItem = {
   mergeState: string;
   checks: "success" | "failure" | "pending" | null;
   review: "approved" | "changes_requested" | "review_required" | null;
+  /** Merge methods for this one (Bitbucket sets them per target branch); else the repo's. */
+  mergeMethods?: GitHubMergeMethod[];
 };
 
 /** A branch on origin that no open pull request uses. */
@@ -221,10 +223,17 @@ export type GitHubBranchItem = {
   } | null;
 };
 
-export type GitHubMergeMethod = "merge" | "squash" | "rebase";
+export type GitHubMergeMethod = "merge" | "squash" | "rebase" | "fast_forward";
 
-/** Pull requests and leftover branches of the project's GitHub repo, sorted for cleanup. */
+/** Code hosts the pull request window works with. */
+export type HostedForge = "github" | "gitlab" | "bitbucket";
+
+/**
+ * Pull requests and leftover branches of the project's GitHub, GitLab or Bitbucket repo, sorted
+ * for cleanup. GitLab merge requests use the same shape (number = iid).
+ */
 export type GitHubOverview = {
+  forge: HostedForge;
   repo: GitHubRepo;
   /** Signed-in gh user. */
   viewer: string;
@@ -652,12 +661,14 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.overview"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
   }),
   /** Deletes branches on origin (never the default branch). */
   z.object({
     type: z.literal("github.deleteBranches"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
     branches: z.array(z.string().min(1).max(255)).min(1).max(100),
   }),
   /** Closes a pull request, optionally deleting its branch on origin. */
@@ -665,6 +676,7 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.closePr"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
     number: z.number().int().positive(),
     deleteBranch: z.boolean(),
   }),
@@ -673,8 +685,9 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.mergePr"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
     number: z.number().int().positive(),
-    method: z.enum(["merge", "squash", "rebase"]),
+    method: z.enum(["merge", "squash", "rebase", "fast_forward"]),
     deleteBranch: z.boolean(),
   }),
   /** Pushes the current branch to origin, setting it as upstream. */
@@ -1051,6 +1064,8 @@ export const Command = z.discriminatedUnion("type", [
     jiraBaseUrl: z.string().max(500).nullable().optional(),
     jiraEmail: z.string().max(320).nullable().optional(),
     jiraApiToken: z.string().max(500).nullable().optional(),
+    bitbucketUser: z.string().max(320).nullable().optional(),
+    bitbucketApiToken: z.string().max(500).nullable().optional(),
   }),
   /** Wave 5: heuristic PR stacks from open GitHub PRs (base→head) — returns PrStackListResult. */
   z.object({
@@ -1194,10 +1209,14 @@ export type IssueTrackersStatus = {
   implemented: true;
   linear: { configured: boolean; source: "settings" | "env" | "none"; hint: string };
   jira: { configured: boolean; source: "settings" | "env" | "none"; hint: string };
+  bitbucket: { configured: boolean; source: "settings" | "env" | "none"; hint: string };
   linearApiKeyPreview: string | null;
   jiraBaseUrl: string | null;
   jiraEmail: string | null;
   jiraApiTokenPreview: string | null;
+  /** Atlassian account email (API token) or Bitbucket username (app password). */
+  bitbucketUser: string | null;
+  bitbucketApiTokenPreview: string | null;
 };
 
 /** Known third-party surfaces Rig can detect / connect for issue & chat context. */

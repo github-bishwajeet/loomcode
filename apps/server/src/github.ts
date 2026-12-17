@@ -385,6 +385,7 @@ export function classifyOverview(
   if (r.mergeCommitAllowed) mergeMethods.push("merge");
   if (r.rebaseMergeAllowed) mergeMethods.push("rebase");
   return {
+    forge: "github",
     repo,
     viewer: raw.viewer.login,
     defaultBranch,

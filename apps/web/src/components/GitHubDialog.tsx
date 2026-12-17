@@ -5,6 +5,7 @@ import type {
   GitHubOverview,
   GitHubPrActionResult,
   GitHubPrItem,
+  HostedForge,
   IssuesListResult,
 } from "@rigcode/contracts";
 import {
@@ -43,6 +44,56 @@ const METHOD_LABEL: Record<GitHubMergeMethod, string> = {
   squash: "Squash",
   merge: "Merge commit",
   rebase: "Rebase",
+  fast_forward: "Fast forward",
+};
+
+/** Wording and links that differ between hosts. */
+type Host = {
+  name: string;
+  /** "pull request" or "merge request". */
+  noun: string;
+  /** Short form for buttons and toasts. */
+  short: string;
+  /** Prefix before the number: # or !. */
+  sign: string;
+  close: string;
+  closed: string;
+  branchUrl: (repoUrl: string, branch: string) => string;
+  restore: string;
+};
+
+const seg = (b: string) => b.split("/").map(encodeURIComponent).join("/");
+const HOSTS: Record<HostedForge, Host> = {
+  github: {
+    name: "GitHub",
+    noun: "pull request",
+    short: "PR",
+    sign: "#",
+    close: "Close",
+    closed: "Closed",
+    branchUrl: (u, b) => `${u}/tree/${seg(b)}`,
+    restore: "GitHub can restore a deleted branch from its pull request page.",
+  },
+  gitlab: {
+    name: "GitLab",
+    noun: "merge request",
+    short: "MR",
+    sign: "!",
+    close: "Close",
+    closed: "Closed",
+    branchUrl: (u, b) => `${u}/-/tree/${seg(b)}`,
+    restore: "GitLab can't bring a deleted branch back, but its commits stay in merged history.",
+  },
+  bitbucket: {
+    name: "Bitbucket",
+    noun: "pull request",
+    short: "PR",
+    sign: "#",
+    close: "Decline",
+    closed: "Declined",
+    branchUrl: (u, b) => `${u}/branch/${seg(b)}`,
+    restore: "Bitbucket can't bring a deleted branch back, but its commits stay in merged history.",
+  },
 };
 
 function ago(iso: string | null): string {
@@ -65,18 +116,23 @@ function errText(e: unknown) {
 }
 
 /**
- * GitHub housekeeping: your open and stale pull requests, and branches left over from merged or
- * closed ones, with merge, close and delete right here.
+ * Repo housekeeping on GitHub, GitLab or Bitbucket: your open and stale pull (merge) requests,
+ * and branches left over from merged or closed ones, with merge, close and delete right here.
  */
 export function GitHubDialog({
   projectId,
   open,
   onOpenChange,
+  forge = "github",
+  mark,
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  forge?: HostedForge;
+  mark?: ReactNode;
 }) {
+  const host = HOSTS[forge];
   const [data, setData] = useState<GitHubOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -93,13 +149,13 @@ export function GitHubDialog({
     setLoading(true);
     setError(null);
     try {
-      setData(await request<GitHubOverview>({ type: "github.overview", projectId }));
+      setData(await request<GitHubOverview>({ type: "github.overview", projectId, forge }));
     } catch (e) {
       setError(errText(e));
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, forge]);
 
   useEffect(() => {
     if (open) void load();
@@ -131,9 +187,9 @@ export function GitHubDialog({
     { id: "open", label: "Open", count: lists?.open.length },
     { id: "stale", label: "Stale", count: lists?.stale.length },
     { id: "merged", label: "Merged", count: lists?.merged.length },
-    { id: "closed", label: "Closed", count: lists?.closed.length },
+    { id: "closed", label: host.closed, count: lists?.closed.length },
     { id: "old", label: "Old branches", count: lists?.old.length },
-    { id: "issues", label: "Issues" },
+    ...(forge === "github" ? [{ id: "issues" as const, label: "Issues" }] : []),
   ];
 
   return (
@@ -141,7 +197,7 @@ export function GitHubDialog({
       <DialogContent className="flex h-[min(40rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
         <DialogHeader className="gap-1 border-b px-5 pt-4 pb-3 pr-12">
           <DialogTitle className="flex items-center gap-2 text-base">
-            <GitHubMark className="size-4" />
+            {mark ?? <GitHubMark className="size-4" />}
             {data ? (
               <a
                 href={data.repo.url}
@@ -152,14 +208,14 @@ export function GitHubDialog({
                 {data.repo.owner}/{data.repo.repo}
               </a>
             ) : (
-              "GitHub"
+              host.name
             )}
           </DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <span>
               {data
                 ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
-                : "Pull requests and leftover branches"}
+                : `${host.noun[0]?.toUpperCase()}${host.noun.slice(1)}s and leftover branches`}
             </span>
             <span className="ml-auto flex items-center gap-3">
               <label className="flex cursor-pointer items-center gap-1.5 text-foreground/80">
@@ -222,8 +278,10 @@ export function GitHubDialog({
                     items={lists.open}
                     data={data}
                     projectId={projectId}
+                    host={host}
+                    forge={forge}
                     onDone={load}
-                    empty="No open pull requests."
+                    empty={`No open ${host.noun}s.`}
                   />
                 </TabsContent>
                 <TabsContent value="stale">
@@ -231,8 +289,10 @@ export function GitHubDialog({
                     items={lists.stale}
                     data={data}
                     projectId={projectId}
+                    host={host}
+                    forge={forge}
                     onDone={load}
-                    empty={`No pull requests left without an update for ${data.staleDays} days.`}
+                    empty={`No ${host.noun}s left without an update for ${data.staleDays} days.`}
                   />
                 </TabsContent>
                 <TabsContent value="merged">
@@ -240,8 +300,10 @@ export function GitHubDialog({
                     items={lists.merged}
                     data={data}
                     projectId={projectId}
+                    host={host}
+                    forge={forge}
                     onDone={load}
-                    empty="No branches left over from merged pull requests."
+                    empty={`No branches left over from merged ${host.noun}s.`}
                   />
                 </TabsContent>
                 <TabsContent value="closed">
@@ -249,8 +311,10 @@ export function GitHubDialog({
                     items={lists.closed}
                     data={data}
                     projectId={projectId}
+                    host={host}
+                    forge={forge}
                     onDone={load}
-                    empty="No branches left over from closed pull requests."
+                    empty={`No branches left over from ${host.closed.toLowerCase()} ${host.noun}s.`}
                   />
                 </TabsContent>
                 <TabsContent value="old">
@@ -258,13 +322,15 @@ export function GitHubDialog({
                     items={lists.old}
                     data={data}
                     projectId={projectId}
+                    host={host}
+                    forge={forge}
                     onDone={load}
-                    empty={`No branches without a pull request and older than ${data.oldBranchDays} days.`}
+                    empty={`No branches without a ${host.noun} and older than ${data.oldBranchDays} days.`}
                   />
                 </TabsContent>
                 {data.truncated && (
                   <p className="px-5 pb-4 text-2xs text-muted-foreground">
-                    Only the first 500 branches and the 100 most recently updated open pull requests
+                    Only the first 500 branches and the 100 most recently updated open {host.noun}s
                     are listed.
                   </p>
                 )}
@@ -287,10 +353,14 @@ function Centered({ children }: { children: ReactNode }) {
 
 // ---------- Pull requests ----------
 
+type HostProps = { host: Host; forge: HostedForge };
+
 function PrList({
   items,
   data,
   projectId,
+  host,
+  forge,
   onDone,
   empty,
 }: {
@@ -299,12 +369,20 @@ function PrList({
   projectId: string;
   onDone: () => void;
   empty: string;
-}) {
+} & HostProps) {
   if (!items.length) return <Centered>{empty}</Centered>;
   return (
     <ul className="divide-y divide-border/60">
       {items.map((pr) => (
-        <PrRow key={pr.number} pr={pr} data={data} projectId={projectId} onDone={onDone} />
+        <PrRow
+          key={pr.number}
+          pr={pr}
+          data={data}
+          projectId={projectId}
+          host={host}
+          forge={forge}
+          onDone={onDone}
+        />
       ))}
     </ul>
   );
@@ -316,15 +394,18 @@ function PrRow({
   pr,
   data,
   projectId,
+  host,
+  forge,
   onDone,
 }: {
   pr: GitHubPrItem;
   data: GitHubOverview;
   projectId: string;
   onDone: () => void;
-}) {
+} & HostProps) {
+  const methods = pr.mergeMethods ?? data.mergeMethods;
   const [action, setAction] = useState<PrAction | null>(null);
-  const [method, setMethod] = useState<GitHubMergeMethod>(data.mergeMethods[0] ?? "merge");
+  const [method, setMethod] = useState<GitHubMergeMethod>(methods[0] ?? "merge");
   const [deleteBranch, setDeleteBranch] = useState(true);
   const [busy, setBusy] = useState(false);
   const canDelete = !pr.crossRepo && pr.head !== data.defaultBranch;
@@ -332,7 +413,7 @@ function PrRow({
     ? "Draft"
     : pr.mergeable === "conflicting"
       ? "Has conflicts"
-      : !data.mergeMethods.length
+      : !methods.length
         ? "Merging is off for this repo"
         : null;
 
@@ -345,6 +426,7 @@ function PrRow({
           ? await request<GitHubPrActionResult>({
               type: "github.mergePr",
               projectId,
+              forge,
               number: pr.number,
               method,
               deleteBranch: canDelete && deleteBranch,
@@ -352,11 +434,12 @@ function PrRow({
           : await request<GitHubPrActionResult>({
               type: "github.closePr",
               projectId,
+              forge,
               number: pr.number,
               deleteBranch: canDelete && deleteBranch,
             });
       toast.success(
-        `${action === "merge" ? "Merged" : "Closed"} #${pr.number}${res.branchDeleted ? ` and deleted ${pr.head}` : ""}`,
+        `${action === "merge" ? "Merged" : host.closed} ${host.sign}${pr.number}${res.branchDeleted ? ` and deleted ${pr.head}` : ""}`,
       );
       setAction(null);
       onDone();
@@ -386,7 +469,10 @@ function PrRow({
             {pr.title}
           </a>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
-            <span className="tabular-nums">#{pr.number}</span>
+            <span className="tabular-nums">
+              {host.sign}
+              {pr.number}
+            </span>
             <span className="max-w-[14rem] truncate font-mono" title={`${pr.head} → ${pr.base}`}>
               {pr.head} → {pr.base}
             </span>
@@ -414,7 +500,7 @@ function PrRow({
               <GitMergeIcon /> Merge
             </Button>
             <Button variant="ghost" size="xs" onClick={() => setAction("close")}>
-              <GitPullRequestClosedIcon /> Close
+              <GitPullRequestClosedIcon /> {host.close}
             </Button>
           </div>
         )}
@@ -422,9 +508,9 @@ function PrRow({
 
       {action && (
         <div className="mt-3 ml-7 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-muted/40 px-3 py-2">
-          {action === "merge" && data.mergeMethods.length > 1 && (
+          {action === "merge" && methods.length > 1 && (
             <div className="flex rounded-md border bg-background p-0.5">
-              {data.mergeMethods.map((m) => (
+              {methods.map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -441,7 +527,7 @@ function PrRow({
               ))}
             </div>
           )}
-          {action === "merge" && data.mergeMethods.length === 1 && (
+          {action === "merge" && methods.length === 1 && (
             <span className="text-2xs text-muted-foreground">{METHOD_LABEL[method]}</span>
           )}
           {canDelete && (
@@ -467,7 +553,8 @@ function PrRow({
               onClick={() => void run()}
             >
               {busy && <Spinner className="size-3" />}
-              {action === "merge" ? `Merge #${pr.number}` : `Close #${pr.number}`}
+              {action === "merge" ? "Merge" : host.close} {host.sign}
+              {pr.number}
             </Button>
           </span>
         </div>
@@ -499,6 +586,8 @@ function BranchList({
   items,
   data,
   projectId,
+  host,
+  forge,
   onDone,
   empty,
 }: {
@@ -507,7 +596,7 @@ function BranchList({
   projectId: string;
   onDone: () => void;
   empty: string;
-}) {
+} & HostProps) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
@@ -525,9 +614,10 @@ function BranchList({
   const remove = async (names: string[]) => {
     const ok = await confirmAction({
       title:
-        names.length === 1 ? `Delete ${names[0]} on GitHub?` : `Delete ${names.length} branches?`,
-      description:
-        "They're removed from origin. Local branches on this Mac stay; GitHub can restore a deleted branch from its pull request page.",
+        names.length === 1
+          ? `Delete ${names[0]} on ${host.name}?`
+          : `Delete ${names.length} branches?`,
+      description: `They're removed from origin. Local branches on this Mac stay. ${host.restore}`,
       confirmLabel: names.length === 1 ? "Delete branch" : `Delete ${names.length} branches`,
       destructive: true,
     });
@@ -537,6 +627,7 @@ function BranchList({
       const res = await request<GitHubBranchDeleteResult>({
         type: "github.deleteBranches",
         projectId,
+        forge,
         branches: names,
       });
       if (res.deleted.length)
@@ -610,7 +701,9 @@ function BranchList({
                     rel="noreferrer"
                     className="min-w-0 max-w-full truncate hover:text-foreground hover:underline"
                   >
-                    #{b.pr.number} {b.pr.state} {ago(b.pr.at)}: {b.pr.title}
+                    {host.sign}
+                    {b.pr.number} {b.pr.state === "closed" ? host.closed.toLowerCase() : "merged"}{" "}
+                    {ago(b.pr.at)}: {b.pr.title}
                   </a>
                 ) : (
                   <span>last commit {ago(b.lastCommitAt)}</span>
@@ -621,10 +714,10 @@ function BranchList({
               </div>
             </div>
             <a
-              href={`${data.repo.url}/tree/${b.name.split("/").map(encodeURIComponent).join("/")}`}
+              href={host.branchUrl(data.repo.url, b.name)}
               target="_blank"
               rel="noreferrer"
-              aria-label={`Open ${b.name} on GitHub`}
+              aria-label={`Open ${b.name} on ${host.name}`}
               className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <ExternalLinkIcon className="size-3.5" />

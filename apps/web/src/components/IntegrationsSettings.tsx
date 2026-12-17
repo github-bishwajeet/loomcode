@@ -10,8 +10,16 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
 
-type Busy = "load" | "save-linear" | "save-jira" | "clear-linear" | "clear-jira" | null;
-type Editor = "linear" | "jira" | null;
+type Busy =
+  | "load"
+  | "save-linear"
+  | "save-jira"
+  | "save-bitbucket"
+  | "clear-linear"
+  | "clear-jira"
+  | "clear-bitbucket"
+  | null;
+type Editor = "linear" | "jira" | "bitbucket" | null;
 
 /** Settings → Integrations — connection cards in the Agents style. */
 export function IntegrationsSettings() {
@@ -22,6 +30,8 @@ export function IntegrationsSettings() {
   const [jiraBaseUrl, setJiraBaseUrl] = useState("");
   const [jiraEmail, setJiraEmail] = useState("");
   const [jiraToken, setJiraToken] = useState("");
+  const [bbUser, setBbUser] = useState("");
+  const [bbToken, setBbToken] = useState("");
 
   const refresh = useCallback(async () => {
     const next = await request<IssueTrackersStatus>({ type: "issues.status" });
@@ -52,6 +62,12 @@ export function IntegrationsSettings() {
     setJiraEmail(status?.jiraEmail ?? "");
     setJiraToken("");
     setEditor("jira");
+  };
+
+  const openBitbucket = () => {
+    setBbUser(status?.bitbucketUser ?? "");
+    setBbToken("");
+    setEditor("bitbucket");
   };
 
   const closeEditor = () => setEditor(null);
@@ -144,6 +160,51 @@ export function IntegrationsSettings() {
     }
   };
 
+  const saveBitbucket = async () => {
+    const user = bbUser.trim();
+    const token = bbToken.trim();
+    if (!user || (!token && !status?.bitbucketApiTokenPreview)) {
+      toast.error("Add your email and an API token");
+      return;
+    }
+    setBusy("save-bitbucket");
+    try {
+      const next = await request<IssueTrackersStatus>({
+        type: "issues.configure",
+        bitbucketUser: user,
+        ...(token ? { bitbucketApiToken: token } : {}),
+      });
+      setStatus(next);
+      setBbToken("");
+      setEditor(null);
+      toast.success("Bitbucket connected");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const clearBitbucket = async () => {
+    setBusy("clear-bitbucket");
+    try {
+      const next = await request<IssueTrackersStatus>({
+        type: "issues.configure",
+        bitbucketUser: null,
+        bitbucketApiToken: null,
+      });
+      setStatus(next);
+      setBbUser("");
+      setBbToken("");
+      setEditor(null);
+      toast.success("Bitbucket disconnected");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (busy === "load" && !status) {
     return (
       <div className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
@@ -154,6 +215,7 @@ export function IntegrationsSettings() {
 
   const linearOn = Boolean(status?.linear.configured);
   const jiraOn = Boolean(status?.jira.configured);
+  const bbOn = Boolean(status?.bitbucket?.configured);
 
   return (
     <div className="space-y-8">
@@ -242,7 +304,7 @@ export function IntegrationsSettings() {
                     ]
                       .filter(Boolean)
                       .join(" · ")
-                  : "Atlassian Cloud — credentials ready; issue fetch still thin"
+                  : "Atlassian Cloud — your issues by status, from the right rail"
               }
               ready={jiraOn}
               busy={busy !== null}
@@ -302,13 +364,93 @@ export function IntegrationsSettings() {
                   </div>
                 </div>
                 <p className="mt-2 text-2xs text-muted-foreground">
-                  Use an Atlassian API token for your account. Listing issues from Jira is still a
-                  stub.
+                  Use an Atlassian API token for your account. Stored only on this Mac.
                 </p>
               </EditorPanel>
             ) : null}
           </li>
         </ul>
+      </section>
+
+      <section>
+        <h2 className="mb-2.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          Code hosts
+        </h2>
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card/60">
+          <li className="list-none">
+            <TrackerHeader
+              mark={<BitbucketMark />}
+              markClass="bg-[#2684FF]/12 text-[#2684FF] dark:bg-[#2684FF]/20 dark:text-[#7EB6FF]"
+              name="Bitbucket"
+              href="https://id.atlassian.com/manage-profile/security/api-tokens"
+              blurb={
+                bbOn
+                  ? [status?.bitbucketUser, status?.bitbucket.source === "env" ? "env" : null]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "Pull requests and leftover branches for Bitbucket Cloud repos"
+              }
+              ready={bbOn}
+              busy={busy !== null}
+              editing={editor === "bitbucket"}
+              onConnect={openBitbucket}
+              onReplace={openBitbucket}
+              onDisconnect={() => void clearBitbucket()}
+              disconnectBusy={busy === "clear-bitbucket"}
+            />
+            {editor === "bitbucket" ? (
+              <EditorPanel onCancel={closeEditor}>
+                <div className="grid gap-2">
+                  <Input
+                    type="email"
+                    autoFocus
+                    autoComplete="off"
+                    placeholder="you@company.com"
+                    value={bbUser}
+                    onChange={(e) => setBbUser(e.target.value)}
+                    className="text-xs"
+                  />
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="relative min-w-0 flex-1">
+                      <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          status?.bitbucketApiTokenPreview ? "Replace API token…" : "API token"
+                        }
+                        value={bbToken}
+                        onChange={(e) => setBbToken(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void saveBitbucket();
+                          if (e.key === "Escape") closeEditor();
+                        }}
+                        className="pl-8 font-mono text-xs"
+                      />
+                    </div>
+                    <Button size="sm" disabled={busy !== null} onClick={() => void saveBitbucket()}>
+                      {busy === "save-bitbucket" ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <Check className="size-3.5" />
+                      )}
+                      Connect
+                    </Button>
+                  </div>
+                </div>
+                <p className="mt-2 text-2xs text-muted-foreground">
+                  Create an Atlassian API token with Bitbucket scopes for account, repository and
+                  pull request (read and write). An older username and app password also works.
+                  Stored only on this Mac.
+                </p>
+              </EditorPanel>
+            ) : null}
+          </li>
+        </ul>
+        <p className="mt-2 text-2xs text-muted-foreground">
+          GitHub and GitLab use the gh and glab command line tools you're signed in to.
+        </p>
       </section>
 
       <PriorityStrip linear={linearOn} jira={jiraOn} />
@@ -460,6 +602,15 @@ function LinearMark() {
   return (
     <svg viewBox="0 0 24 24" className="size-4" aria-hidden fill="currentColor">
       <path d="M2.25 12a9.75 9.75 0 0 0 9.75 9.75A9.75 9.75 0 0 0 21.75 12 9.75 9.75 0 0 0 12 2.25 9.75 9.75 0 0 0 2.25 12Zm3.86 4.64A7.24 7.24 0 0 1 12 4.76v7.24L6.11 16.64Z" />
+    </svg>
+  );
+}
+
+/** Simplified Bitbucket mark. */
+function BitbucketMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden fill="currentColor">
+      <path d="M1.55 2.98A.86.86 0 0 0 .7 3.7l2.9 16.56a1.16 1.16 0 0 0 1.14.96h14.78a.86.86 0 0 0 .86-.72l2.9-16.8a.86.86 0 0 0-.85-1.02H1.55Zm13.7 11.6H8.8l-.9-4.72h8.2l-.85 4.72Z" />
     </svg>
   );
 }

@@ -138,7 +138,8 @@ function IntegrationChip({ item, projectId }: { item: DetectedIntegration; proje
     </>
   );
 
-  if (item.id === "github" && item.canBrowse) {
+  if ((item.id === "github" || item.id === "gitlab" || item.id === "bitbucket") && item.canBrowse) {
+    const what = item.id === "gitlab" ? "Merge requests" : "Pull requests";
     return (
       <>
         <Tooltip>
@@ -146,18 +147,27 @@ function IntegrationChip({ item, projectId }: { item: DetectedIntegration; proje
             <button
               type="button"
               className={chipClass(item.presence)}
-              aria-label="GitHub pull requests and branches"
+              aria-label={`${item.label} ${what.toLowerCase()} and branches`}
               onClick={() => setOpen(true)}
             >
               {mark}
             </button>
           </TooltipTrigger>
           <TooltipContent side="left" className="max-w-[14rem]">
-            <p className="font-medium">GitHub</p>
-            <p className="text-muted-foreground">Pull requests, leftover branches and issues</p>
+            <p className="font-medium">{item.label}</p>
+            <p className="text-muted-foreground">
+              {what}
+              {item.id === "github" ? ", leftover branches and issues" : " and leftover branches"}
+            </p>
           </TooltipContent>
         </Tooltip>
-        <GitHubDialog projectId={projectId} open={open} onOpenChange={setOpen} />
+        <GitHubDialog
+          projectId={projectId}
+          forge={item.id}
+          mark={<IntegrationMark id={item.id} className="size-4" />}
+          open={open}
+          onOpenChange={setOpen}
+        />
       </>
     );
   }
@@ -244,7 +254,7 @@ function chipClass(presence: DetectedIntegration["presence"]) {
 }
 
 function onSetupClick(item: DetectedIntegration) {
-  if (item.id === "linear" || item.id === "jira") {
+  if (item.id === "linear" || item.id === "jira" || item.id === "bitbucket") {
     openIntegrationsSettings();
     toast.message(`Add ${item.label} in Integrations`);
     return;
@@ -257,7 +267,7 @@ function onSetupClick(item: DetectedIntegration) {
   }
   if (item.id === "gitlab") {
     prefillComposer(
-      "This project looks like GitLab. Help me set up `glab` auth and summarize open merge requests.",
+      "Help me install the GitLab CLI and sign in with `glab auth login`, so Rig can show this repo's merge requests.",
     );
     return;
   }
