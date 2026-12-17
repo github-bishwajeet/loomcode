@@ -12,6 +12,7 @@ import type {
 } from "@rigcode/contracts";
 import { findBinary, runQuick } from "./agents/detect.js";
 import { getIssueTrackersStatus } from "./issue-trackers.js";
+import { slackStatus } from "./slack.js";
 import { listForges } from "./wave-git.js";
 
 function macAppExists(names: string[]): boolean {
@@ -59,6 +60,7 @@ export async function detectIntegrations(opts?: {
 
   const slackApp = macAppExists(["Slack.app"]);
   const slackCli = Boolean(findBinary(["slack"]));
+  const slack = slackStatus();
   const teamsApp = macAppExists([
     "Microsoft Teams.app",
     "Microsoft Teams (work or school).app",
@@ -138,12 +140,11 @@ export async function detectIntegrations(opts?: {
     {
       id: "slack",
       label: "Slack",
-      presence: slackApp || slackCli ? "detected" : "available",
-      detail:
-        slackApp || slackCli
-          ? "Found on this Mac — token access not wired yet"
-          : "Install Slack to detect it here",
-      canBrowse: false,
+      presence: slack.configured ? "connected" : slackApp || slackCli ? "detected" : "available",
+      detail: slack.configured
+        ? `Connected to ${slack.team} as ${slack.user}`
+        : "Connect Slack in Settings → Integrations",
+      canBrowse: slack.configured,
     },
     {
       id: "teams",

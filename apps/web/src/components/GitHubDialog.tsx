@@ -5,6 +5,7 @@ import type {
   GitHubOverview,
   GitHubPrActionResult,
   GitHubPrItem,
+  GitHubRepoChoice,
   GitHubSetup,
   HostedForge,
   IssuesListResult,
@@ -20,10 +21,26 @@ import {
   RefreshCwIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import {
   Dialog,
   DialogContent,
@@ -41,6 +58,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -49,7 +67,11 @@ import { request } from "../lib/connection";
 import { prefillComposer } from "../lib/shortcuts";
 import { confirmAction } from "./confirm";
 
-type Tab = "open" | "stale" | "merged" | "closed" | "old" | "issues";
+type Tab = "open" | "stale" | "old" | "issues";
+
+type RepoRef = { owner: string; repo: string };
+/** The repo picked in the window's switcher (GitHub only); undefined is the project's own. */
+const PickedRepo = createContext<RepoRef | undefined>(undefined);
 
 const MINE_KEY = "rig.github.onlyMine";
 const METHOD_LABEL: Record<GitHubMergeMethod, string> = {
@@ -151,6 +173,8 @@ export function GitHubDialog({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<Tab>("open");
+  const [picked, setPicked] = useState<RepoRef | undefined>(undefined);
+  const repoArg = forge === "github" ? picked : undefined;
   const [onlyMine, setOnlyMine] = useState(() => {
     try {
       return localStorage.getItem(MINE_KEY) !== "0";
@@ -164,14 +188,19 @@ export function GitHubDialog({
     setError(null);
     try {
       if (forge === "github") {
-        const s = await request<GitHubSetup>({ type: "github.setup", projectId });
+        const s = await request<GitHubSetup>({ type: "github.setup", projectId, repo: repoArg });
         setSetup(s);
         if (!s.repo || !s.ghInstalled || !s.accounts.length) {
           setData(null);
           return;
         }
       }
-      const o = await request<GitHubOverview>({ type: "github.overview", projectId, forge });
+      const o = await request<GitHubOverview>({
+        type: "github.overview",
+        projectId,
+        forge,
+        repo: repoArg,
+      });
       setData(o);
       // The overview may have found the repo with another account; show the one it used.
       if (forge === "github")
@@ -183,18 +212,26 @@ export function GitHubDialog({
     } finally {
       setLoading(false);
     }
-  }, [projectId, forge]);
+  }, [projectId, forge, repoArg]);
 
   useEffect(() => {
     if (open) void load();
   }, [open, load]);
+
+  const switchRepo = (r: RepoRef | undefined) => {
+    setData(null);
+    setTab((t) => (t === "issues" ? t : "open"));
+    setPicked(r);
+  };
 
   const pickAccount = async (login: string) => {
     if (!setup || login === setup.account) return;
     setData(null);
     setLoading(true);
     try {
-      setSetup(await request<GitHubSetup>({ type: "github.setAccount", projectId, login }));
+      setSetup(
+        await request<GitHubSetup>({ type: "github.setAccount", projectId, login, repo: repoArg }),
+      );
       await load();
     } catch (e) {
       setError(errText(e));
@@ -221,195 +258,183 @@ export function GitHubDialog({
     return {
       open: data.open.filter(prMine),
       stale: data.stale.filter(prMine),
-      merged: data.merged.filter(branchMine),
-      closed: data.closed.filter(branchMine),
-      old: data.old.filter(branchMine),
+      // Leftovers from merged and closed pull requests are old branches too.
+      old: [...data.merged, ...data.closed, ...data.old].filter(branchMine),
     };
   }, [data, onlyMine]);
 
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "open", label: "Open", count: lists?.open.length },
     { id: "stale", label: "Stale", count: lists?.stale.length },
-    { id: "merged", label: "Merged", count: lists?.merged.length },
-    { id: "closed", label: host.closed, count: lists?.closed.length },
     { id: "old", label: "Old branches", count: lists?.old.length },
     ...(forge === "github" ? [{ id: "issues" as const, label: "Issues" }] : []),
   ];
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(40rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
-        <DialogHeader className="gap-1 border-b px-5 pt-4 pb-3 pr-12">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            {mark ?? <GitHubMark className="size-4" />}
-            {data ? (
-              <a
-                href={data.repo.url}
-                target="_blank"
-                rel="noreferrer"
-                className="truncate hover:underline"
-              >
-                {data.repo.owner}/{data.repo.repo}
-              </a>
-            ) : (
-              host.name
-            )}
-          </DialogTitle>
-          <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            {setup && setup.accounts.length > 0 ? (
-              <AccountPicker
-                setup={setup}
-                readOnly={data ? !data.canWrite : false}
-                disabled={loading}
-                onPick={(login) => void pickAccount(login)}
-              />
-            ) : (
-              <span>
-                {data
-                  ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
-                  : `${host.noun[0]?.toUpperCase()}${host.noun.slice(1)}s and leftover branches`}
-              </span>
-            )}
-            <span
-              className={cn("ml-auto flex items-center gap-3", (notOnGithub || noGh) && "hidden")}
-            >
-              <label className="flex cursor-pointer items-center gap-1.5 text-foreground/80">
-                <Switch checked={onlyMine} onCheckedChange={toggleMine} />
-                Only mine
-              </label>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Refresh"
-                disabled={loading}
-                onClick={() => void load()}
-              >
-                <RefreshCwIcon className={cn(loading && "animate-spin")} />
-              </Button>
-            </span>
-          </DialogDescription>
-        </DialogHeader>
-
-        {noGh ? (
-          <Centered>
-            <p className="max-w-sm text-center">
-              {setup?.ghInstalled
-                ? "Sign in to GitHub once in a terminal with: gh auth login"
-                : "Install the GitHub CLI (gh) and sign in with gh auth login to use GitHub from Rig."}
-            </p>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              Check again
-            </Button>
-          </Centered>
-        ) : notOnGithub && setup ? (
-          <PublishPanel projectId={projectId} setup={setup} onDone={load} />
-        ) : (
-          <Tabs
-            value={tab}
-            onValueChange={(v) => setTab(v as Tab)}
-            className="flex min-h-0 flex-1 flex-col gap-0"
-          >
-            <div className="overflow-x-auto border-b px-3 py-2">
-              <TabsList className="flex-nowrap">
-                {tabs.map((t) => (
-                  <TabsTrigger key={t.id} value={t.id} className="shrink-0 gap-1.5">
-                    {t.label}
-                    {t.count !== undefined && (
-                      <span className="rounded-full bg-foreground/8 px-1.5 text-2xs tabular-nums text-muted-foreground">
-                        {t.count}
-                      </span>
-                    )}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </div>
-
-            <div className="rig-scroll min-h-0 flex-1 overflow-y-auto">
-              {tab === "issues" ? (
-                <TabsContent value="issues">
-                  <IssuesTab projectId={projectId} onPick={() => onOpenChange(false)} />
-                </TabsContent>
-              ) : error ? (
-                <Centered>
-                  <p className="max-w-sm text-center text-destructive">{error}</p>
-                  <Button variant="outline" size="sm" onClick={() => void load()}>
-                    Try again
-                  </Button>
-                </Centered>
-              ) : !data || !lists ? (
-                <Centered>
-                  <Spinner className="size-4" />
-                </Centered>
+    <PickedRepo.Provider value={repoArg}>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="flex h-[min(40rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="gap-1 border-b px-5 pt-4 pb-3 pr-12">
+            <DialogTitle className="flex min-w-0 items-center gap-2 text-base">
+              {mark ?? <GitHubMark className="size-4" />}
+              {forge === "github" && setup?.ghInstalled && setup.accounts.length > 0 ? (
+                <RepoPicker
+                  projectId={projectId}
+                  current={setup.repo}
+                  switched={Boolean(setup.switched)}
+                  onPick={switchRepo}
+                />
+              ) : data ? (
+                <a
+                  href={data.repo.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="truncate hover:underline"
+                >
+                  {data.repo.owner}/{data.repo.repo}
+                </a>
               ) : (
-                <>
-                  <TabsContent value="open">
-                    <PrList
-                      items={lists.open}
-                      data={data}
-                      projectId={projectId}
-                      host={host}
-                      forge={forge}
-                      onDone={load}
-                      empty={`No open ${host.noun}s.`}
-                    />
-                  </TabsContent>
-                  <TabsContent value="stale">
-                    <PrList
-                      items={lists.stale}
-                      data={data}
-                      projectId={projectId}
-                      host={host}
-                      forge={forge}
-                      onDone={load}
-                      empty={`No ${host.noun}s left without an update for ${data.staleDays} days.`}
-                    />
-                  </TabsContent>
-                  <TabsContent value="merged">
-                    <BranchList
-                      items={lists.merged}
-                      data={data}
-                      projectId={projectId}
-                      host={host}
-                      forge={forge}
-                      onDone={load}
-                      empty={`No branches left over from merged ${host.noun}s.`}
-                    />
-                  </TabsContent>
-                  <TabsContent value="closed">
-                    <BranchList
-                      items={lists.closed}
-                      data={data}
-                      projectId={projectId}
-                      host={host}
-                      forge={forge}
-                      onDone={load}
-                      empty={`No branches left over from ${host.closed.toLowerCase()} ${host.noun}s.`}
-                    />
-                  </TabsContent>
-                  <TabsContent value="old">
-                    <BranchList
-                      items={lists.old}
-                      data={data}
-                      projectId={projectId}
-                      host={host}
-                      forge={forge}
-                      onDone={load}
-                      empty={`No branches without a ${host.noun} and older than ${data.oldBranchDays} days.`}
-                    />
-                  </TabsContent>
-                  {data.truncated && (
-                    <p className="px-5 pb-4 text-2xs text-muted-foreground">
-                      Only the first 500 branches and the 100 most recently updated open {host.noun}
-                      s are listed.
-                    </p>
-                  )}
-                </>
+                host.name
               )}
-            </div>
-          </Tabs>
-        )}
-      </DialogContent>
-    </Dialog>
+            </DialogTitle>
+            <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              {setup && setup.accounts.length > 0 ? (
+                <AccountPicker
+                  setup={setup}
+                  readOnly={data ? !data.canWrite : false}
+                  disabled={loading}
+                  onPick={(login) => void pickAccount(login)}
+                />
+              ) : (
+                <span>
+                  {data
+                    ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
+                    : `${host.noun[0]?.toUpperCase()}${host.noun.slice(1)}s and leftover branches`}
+                </span>
+              )}
+              <span
+                className={cn("ml-auto flex items-center gap-3", (notOnGithub || noGh) && "hidden")}
+              >
+                <label className="flex cursor-pointer items-center gap-1.5 text-foreground/80">
+                  <Switch checked={onlyMine} onCheckedChange={toggleMine} />
+                  Only mine
+                </label>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Refresh"
+                  disabled={loading}
+                  onClick={() => void load()}
+                >
+                  <RefreshCwIcon className={cn(loading && "animate-spin")} />
+                </Button>
+              </span>
+            </DialogDescription>
+          </DialogHeader>
+
+          {noGh ? (
+            <Centered>
+              <p className="max-w-sm text-center">
+                {setup?.ghInstalled
+                  ? "Sign in to GitHub once in a terminal with: gh auth login"
+                  : "Install the GitHub CLI (gh) and sign in with gh auth login to use GitHub from Rig."}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => void load()}>
+                Check again
+              </Button>
+            </Centered>
+          ) : notOnGithub && setup ? (
+            <PublishPanel projectId={projectId} setup={setup} onDone={load} />
+          ) : (
+            <Tabs
+              value={tab}
+              onValueChange={(v) => setTab(v as Tab)}
+              className="flex min-h-0 flex-1 flex-col gap-0"
+            >
+              <div className="overflow-x-auto border-b px-3 py-2">
+                <TabsList className="flex-nowrap">
+                  {tabs.map((t) => (
+                    <TabsTrigger key={t.id} value={t.id} className="shrink-0 gap-1.5">
+                      {t.label}
+                      {t.count !== undefined && (
+                        <span className="rounded-full bg-foreground/8 px-1.5 text-2xs tabular-nums text-muted-foreground">
+                          {t.count}
+                        </span>
+                      )}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </div>
+
+              <div className="rig-scroll min-h-0 flex-1 overflow-y-auto">
+                {tab === "issues" ? (
+                  <TabsContent value="issues">
+                    <IssuesTab
+                      projectId={projectId}
+                      repo={repoArg}
+                      onPick={() => onOpenChange(false)}
+                    />
+                  </TabsContent>
+                ) : error ? (
+                  <Centered>
+                    <p className="max-w-sm text-center text-destructive">{error}</p>
+                    <Button variant="outline" size="sm" onClick={() => void load()}>
+                      Try again
+                    </Button>
+                  </Centered>
+                ) : !data || !lists ? (
+                  <Centered>
+                    <Spinner className="size-4" />
+                  </Centered>
+                ) : (
+                  <>
+                    <TabsContent value="open">
+                      <PrList
+                        items={lists.open}
+                        data={data}
+                        projectId={projectId}
+                        host={host}
+                        forge={forge}
+                        onDone={load}
+                        empty={`No open ${host.noun}s.`}
+                      />
+                    </TabsContent>
+                    <TabsContent value="stale">
+                      <PrList
+                        items={lists.stale}
+                        data={data}
+                        projectId={projectId}
+                        host={host}
+                        forge={forge}
+                        onDone={load}
+                        empty={`No ${host.noun}s left without an update for ${data.staleDays} days.`}
+                      />
+                    </TabsContent>
+                    <TabsContent value="old">
+                      <BranchList
+                        items={lists.old}
+                        data={data}
+                        projectId={projectId}
+                        host={host}
+                        forge={forge}
+                        onDone={load}
+                        empty={`No branches left over from merged or ${host.closed.toLowerCase()} ${host.noun}s, or older than ${data.oldBranchDays} days without one.`}
+                      />
+                    </TabsContent>
+                    {data.truncated && (
+                      <p className="px-5 pb-4 text-2xs text-muted-foreground">
+                        Only the first 500 branches and the 100 most recently updated open{" "}
+                        {host.noun}s are listed.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            </Tabs>
+          )}
+        </DialogContent>
+      </Dialog>
+    </PickedRepo.Provider>
   );
 }
 
@@ -418,6 +443,116 @@ function Centered({ children }: { children: ReactNode }) {
     <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 px-6 py-10 text-sm text-muted-foreground">
       {children}
     </div>
+  );
+}
+
+// ---------- Switching repos ----------
+
+/** The repo in the title, with a searchable list of the others the accounts can see. */
+function RepoPicker({
+  projectId,
+  current,
+  switched,
+  onPick,
+}: {
+  projectId: string;
+  current: GitHubSetup["repo"];
+  switched: boolean;
+  onPick: (repo: RepoRef | undefined) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [repos, setRepos] = useState<GitHubRepoChoice[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || repos) return;
+    request<GitHubRepoChoice[]>({ type: "github.repos", projectId })
+      .then(setRepos)
+      .catch((e) => setError(errText(e)));
+  }, [open, repos, projectId]);
+
+  const name = current ? `${current.owner}/${current.repo}` : "Pick a repository";
+  const own = repos?.find((r) => r.project);
+  const others = repos?.filter((r) => !r.project) ?? [];
+  const pick = (r: GitHubRepoChoice) => {
+    setOpen(false);
+    onPick(r.project ? undefined : { owner: r.owner, repo: r.repo });
+  };
+  const item = (r: GitHubRepoChoice) => (
+    <CommandItem
+      key={`${r.owner}/${r.repo}`}
+      value={`${r.owner}/${r.repo}`}
+      onSelect={() => pick(r)}
+      className="flex items-center gap-2 py-1.5"
+    >
+      <span className="min-w-0 flex-1 truncate">
+        <span className="text-muted-foreground">{r.owner}/</span>
+        {r.repo}
+      </span>
+      {r.private && <span className="text-2xs text-muted-foreground">private</span>}
+      {current &&
+        current.owner.toLowerCase() === r.owner.toLowerCase() &&
+        current.repo.toLowerCase() === r.repo.toLowerCase() && <CheckIcon className="size-3.5" />}
+    </CommandItem>
+  );
+
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 hover:bg-accent"
+            aria-label="Switch repository"
+          >
+            <span className="truncate">{name}</span>
+            <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-80 p-0">
+          <Command>
+            <CommandInput placeholder="Search repositories" />
+            <CommandList className="max-h-72">
+              {error ? (
+                <p className="px-3 py-4 text-xs text-destructive">{error}</p>
+              ) : !repos ? (
+                <div className="flex justify-center py-6">
+                  <Spinner className="size-4" />
+                </div>
+              ) : (
+                <>
+                  <CommandEmpty>No repository matches.</CommandEmpty>
+                  {own && <CommandGroup heading="This project">{item(own)}</CommandGroup>}
+                  {others.length > 0 && (
+                    <CommandGroup heading="Your repositories">{others.map(item)}</CommandGroup>
+                  )}
+                </>
+              )}
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+      {current && (
+        <a
+          href={current.url}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open on GitHub"
+          className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+        >
+          <ExternalLinkIcon className="size-3.5" />
+        </a>
+      )}
+      {switched && (
+        <button
+          type="button"
+          className="shrink-0 rounded px-1 text-2xs font-normal text-muted-foreground hover:text-foreground"
+          onClick={() => onPick(undefined)}
+        >
+          Back to this project's
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -642,6 +777,7 @@ function PrRow({
   projectId: string;
   onDone: () => void;
 } & HostProps) {
+  const pickedRepo = useContext(PickedRepo);
   const methods = pr.mergeMethods ?? data.mergeMethods;
   const [action, setAction] = useState<PrAction | null>(null);
   const [method, setMethod] = useState<GitHubMergeMethod>(methods[0] ?? "merge");
@@ -666,6 +802,7 @@ function PrRow({
               type: "github.mergePr",
               projectId,
               forge,
+              repo: pickedRepo,
               number: pr.number,
               method,
               deleteBranch: canDelete && deleteBranch,
@@ -674,6 +811,7 @@ function PrRow({
               type: "github.closePr",
               projectId,
               forge,
+              repo: pickedRepo,
               number: pr.number,
               deleteBranch: canDelete && deleteBranch,
             });
@@ -836,6 +974,7 @@ function BranchList({
   onDone: () => void;
   empty: string;
 } & HostProps) {
+  const pickedRepo = useContext(PickedRepo);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
@@ -867,6 +1006,7 @@ function BranchList({
         type: "github.deleteBranches",
         projectId,
         forge,
+        repo: pickedRepo,
         branches: names,
       });
       if (res.deleted.length)
@@ -981,23 +1121,29 @@ function BranchList({
 
 // ---------- Issues ----------
 
-function IssuesTab({ projectId, onPick }: { projectId: string; onPick: () => void }) {
+function IssuesTab({
+  projectId,
+  repo,
+  onPick,
+}: {
+  projectId: string;
+  repo: RepoRef | undefined;
+  onPick: () => void;
+}) {
   const [issues, setIssues] = useState<IssuesListResult["issues"] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    request<IssuesListResult>({ type: "issues.list", projectId })
-      .then((res) => {
-        if (cancelled) return;
-        const gh = res.issues.filter((i) => i.tracker === "github");
-        setIssues(gh.length ? gh : res.issues);
-      })
+    setIssues(null);
+    setError(null);
+    request<IssuesListResult>({ type: "github.issues", projectId, repo })
+      .then((res) => !cancelled && setIssues(res.issues))
       .catch((e) => !cancelled && setError(errText(e)));
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, repo]);
 
   if (error)
     return (

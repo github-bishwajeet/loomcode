@@ -41,7 +41,7 @@ type State = {
   queued: Record<string, Queued[]>;
   selectedThreadId: string | null;
   /** Main area: thread, agents, sync, usage, or settings. */
-  view: "thread" | "agents" | "sync" | "usage" | "models" | "activity" | "settings";
+  view: "thread" | "agents" | "sync" | "usage" | "models" | "activity" | "news" | "settings";
   /** Message to scroll to once the thread is shown (from a search hit). */
   focus: { threadId: string; seq: number } | null;
   /** Phone-width layout: the sidebar drawer is open. */
@@ -86,6 +86,7 @@ function readWorkspace(): Workspace | null {
       data.view !== "usage" &&
       data.view !== "models" &&
       data.view !== "activity" &&
+      data.view !== "news" &&
       data.view !== "settings"
     )
       data.view = "thread";

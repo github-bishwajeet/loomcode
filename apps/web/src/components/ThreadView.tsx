@@ -241,6 +241,18 @@ export function ThreadView({ thread }: { thread: Thread }) {
     }
   }, [focus, items, streaming, running, virtualizer]);
 
+  // Keys that scroll up count as the user moving away, like the wheel does.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey))
+        userAway.current = true;
+    };
+    el.addEventListener("keydown", onKey);
+    return () => el.removeEventListener("keydown", onKey);
+  }, []);
+
   // Streaming text / live footer grow without always re-rendering rows — stay pinned.
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -548,24 +560,25 @@ export function ThreadView({ thread }: { thread: Thread }) {
                 if (e.deltaY < 0) userAway.current = true;
               }}
               onPointerDown={(e) => {
-                // Trackpad / touch drag on the scrollbar or content.
-                if (e.pointerType === "touch" || e.pointerType === "pen") userAway.current = true;
+                // Touch drags, and a mouse on the scrollbar (the scroller itself, not its rows).
+                if (e.pointerType !== "mouse" || e.target === e.currentTarget)
+                  userAway.current = true;
               }}
               onScroll={(e) => {
                 if (smoothScrolling.current) return;
                 const el = e.currentTarget;
                 const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-                const nearBottom = dist < 120;
+                const goingUp = el.scrollTop < lastScrollTop.current - 1;
                 lastScrollTop.current = el.scrollTop;
 
-                if (nearBottom) {
+                // Back near the bottom stick again, but not while the user is still moving up:
+                // the next row measuring would snap them straight back down.
+                if (dist < 4 || (dist < 120 && !goingUp)) {
                   userAway.current = false;
                   pinned.current = true;
                   setAtBottom((prev) => (prev ? prev : true));
                   return;
                 }
-
-                // Far from bottom: only show Latest if the user scrolled away (not content resize).
                 if (userAway.current) {
                   pinned.current = false;
                   setAtBottom((prev) => (prev ? false : prev));

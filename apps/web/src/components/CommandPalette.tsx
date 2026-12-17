@@ -9,6 +9,7 @@ import {
   GitBranch,
   MessageSquare,
   MessageSquarePlus,
+  Newspaper,
   PanelLeft,
   PanelTopOpen,
   Rocket,
@@ -64,7 +65,9 @@ export function CommandPalette() {
 
   const close = () => setOpen(false);
 
-  const toggleView = (view: "agents" | "sync" | "usage" | "models" | "activity" | "settings") => {
+  const toggleView = (
+    view: "agents" | "sync" | "usage" | "models" | "activity" | "news" | "settings",
+  ) => {
     const current = get().view;
     set({ view: current === view ? "thread" : view });
   };
@@ -182,6 +185,14 @@ export function CommandPalette() {
       Icon: ActivityIcon,
       run: () => {
         toggleView("activity");
+      },
+    },
+    {
+      id: "news",
+      label: "News and platform status",
+      Icon: Newspaper,
+      run: () => {
+        toggleView("news");
       },
     },
     {

@@ -69,6 +69,9 @@ function itemFromPath(path: string, cwd?: string): MediaItem | null {
     return { id: n, url: n, label: mediaBasename(n) };
   }
 
+  // Only images: a Write/Edit tool's file_path is usually code, and a tile for it fails to load.
+  if (!new RegExp(String.raw`\.(?:${MEDIA_EXT})$`, "i").test(n.replace(/[?#].*$/, ""))) return null;
+
   const absLike = n.startsWith("/") || n.startsWith("~/") || n.startsWith("file://");
   const rel = looksLikeRelativeMediaPath(n);
   const bare =

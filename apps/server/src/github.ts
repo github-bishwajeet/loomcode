@@ -9,9 +9,11 @@ import type {
   GitHubPrActionResult,
   GitHubPrItem,
   GitHubRepo,
+  GitHubRepoChoice,
   GitHubSetup,
   GitHubStatus,
   GitPushResult,
+  IssuesListResult,
   PullRequest,
 } from "@rigcode/contracts";
 import { findBinary } from "./agents/detect.js";
@@ -23,18 +25,34 @@ import {
   saveAccountChoice,
   savedAccountChoice,
 } from "./github-accounts.js";
+import { parseGhIssueList } from "./wave-git.js";
 
 type Out = { code: number; stdout: string; stderr: string };
 
 /** Forces the gh account for calls inside it (trying each account, publishing as one). */
 const runAs = new AsyncLocalStorage<string>();
 
+/** Another repo than the project's own, picked in the GitHub window, for calls inside it. */
+const pickedRepo = new AsyncLocalStorage<GitHubRepo>();
+
+/** Runs `fn` against `repo` instead of the project's GitHub remote (when given). */
+export function withRepo<T>(
+  repo: { owner: string; repo: string } | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!repo) return fn();
+  return pickedRepo.run(
+    { owner: repo.owner, repo: repo.repo, url: `https://github.com/${repo.owner}/${repo.repo}` },
+    fn,
+  );
+}
+
 /** GH_TOKEN for the account this repo uses; nothing when that's gh's active account. */
 async function ghEnv(cwd: string): Promise<Record<string, string>> {
   const forced = runAs.getStore();
   if (forced) return ghEnvFor(forced);
-  const remote = await githubRemote(cwd);
-  return remote ? ghEnvFor(await accountFor(remote.repo.owner, remote.repo.repo)) : {};
+  const repo = await origin(cwd);
+  return repo ? ghEnvFor(await accountFor(repo.owner, repo.repo)) : {};
 }
 
 /** Same, for other modules that run gh in a project. */
@@ -132,8 +150,9 @@ export async function githubRemote(
   return value;
 }
 
+/** The repo GitHub calls are about: the one picked in the window, else the project's. */
 async function origin(cwd: string): Promise<GitHubRepo | null> {
-  return (await githubRemote(cwd))?.repo ?? null;
+  return pickedRepo.getStore() ?? (await githubRemote(cwd))?.repo ?? null;
 }
 
 const NO_REMOTE = "This project isn't on GitHub yet: none of its git remotes point to GitHub.";
@@ -599,8 +618,10 @@ async function deleteRemoteBranch(
   // Already gone (GitHub may delete merged branches by itself) counts as done.
   if (r.code !== 0 && !/Reference does not exist|Not Found/i.test(r.stderr + r.stdout))
     return ghError(r, "GitHub refused to delete the branch");
-  // Drop the stale origin/<branch> ref too; the local branch, if any, is left alone.
-  await exec("git", ["branch", "-dr", `origin/${branch}`], cwd, 5000).catch(() => {});
+  // Drop the stale origin/<branch> ref too (only for the project's own repo); the local branch,
+  // if any, is left alone.
+  if (!pickedRepo.getStore())
+    await exec("git", ["branch", "-dr", `origin/${branch}`], cwd, 5000).catch(() => {});
   return null;
 }
 
@@ -723,14 +744,15 @@ export async function githubSetup(cwd: string): Promise<GitHubSetup> {
   const gitRepo = inside.code === 0 && inside.stdout.trim() === "true";
   const commits = gitRepo ? await exec("git", ["rev-parse", "--verify", "HEAD"], cwd, 5000) : null;
   const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? "project";
+  const switched = pickedRepo.getStore() ?? null;
+  const repo = switched ?? remote?.repo ?? null;
   return {
     ghInstalled: Boolean(gh),
+    switched: Boolean(switched),
     accounts,
-    account: remote
-      ? await accountFor(remote.repo.owner, remote.repo.repo)
-      : (accounts[0]?.login ?? null),
-    picked: remote ? savedAccountChoice(remote.repo.owner, remote.repo.repo) !== null : false,
-    repo: remote?.repo ?? null,
+    account: repo ? await accountFor(repo.owner, repo.repo) : (accounts[0]?.login ?? null),
+    picked: repo ? savedAccountChoice(repo.owner, repo.repo) !== null : false,
+    repo,
     gitRepo,
     hasCommits: commits?.code === 0,
     suggestedName: folder.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "project",
@@ -739,11 +761,11 @@ export async function githubSetup(cwd: string): Promise<GitHubSetup> {
 
 /** Uses `login` for this project's GitHub repo from now on (null: choose by itself again). */
 export async function setGithubAccount(cwd: string, login: string | null): Promise<GitHubSetup> {
-  const remote = await githubRemote(cwd);
-  if (!remote) throw new GitError(NO_REMOTE);
+  const repo = await origin(cwd);
+  if (!repo) throw new GitError(NO_REMOTE);
   if (login && !(await listGitHubAccounts(true)).some((a) => a.login === login))
     throw new GitError(`${login} isn't signed in to gh on this computer.`);
-  saveAccountChoice(remote.repo.owner, remote.repo.repo, login);
+  saveAccountChoice(repo.owner, repo.repo, login);
   return githubSetup(cwd);
 }
 
@@ -794,4 +816,106 @@ export async function publishToGithub(
   }
   saveAccountChoice(opts.account, name, opts.account);
   return githubSetup(cwd);
+}
+
+// ---------- Switching repos in the GitHub window ----------
+
+type ApiRepo = {
+  name: string;
+  owner: { login: string };
+  private: boolean;
+  pushed_at: string | null;
+  description: string | null;
+};
+
+/**
+ * Repos the GitHub window can switch to: this project's GitHub remotes first, then what each
+ * signed-in account can see (its own, collaborations and orgs), most recently pushed first.
+ */
+export async function githubRepos(cwd: string): Promise<GitHubRepoChoice[]> {
+  const gh = ghPath();
+  if (!gh) throw new GitError("Install the GitHub CLI (gh) to use GitHub from Rig.");
+  const [accounts, remote] = await Promise.all([listGitHubAccounts(), githubRemote(cwd)]);
+  const out: GitHubRepoChoice[] = [];
+  const seen = new Set<string>();
+  const add = (c: GitHubRepoChoice) => {
+    const key = `${c.owner}/${c.repo}`.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(c);
+  };
+  const lists = await Promise.all(
+    accounts
+      .filter((a) => a.ok)
+      .map(async (a) => {
+        const r = await runAs.run(a.login, () =>
+          exec(
+            gh,
+            [
+              "api",
+              "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
+            ],
+            cwd,
+            30_000,
+          ),
+        );
+        if (r.code !== 0) return [];
+        try {
+          return (JSON.parse(r.stdout) as ApiRepo[]).map((x) => ({ ...x, account: a.login }));
+        } catch {
+          return [];
+        }
+      }),
+  );
+  const all = lists.flat();
+  if (remote) {
+    const own = all.find(
+      (x) =>
+        x.owner.login.toLowerCase() === remote.repo.owner.toLowerCase() &&
+        x.name.toLowerCase() === remote.repo.repo.toLowerCase(),
+    );
+    add({
+      ...remote.repo,
+      private: own?.private ?? false,
+      account: own?.account ?? (await accountFor(remote.repo.owner, remote.repo.repo)) ?? "",
+      project: true,
+      pushedAt: own?.pushed_at ?? null,
+      description: own?.description ?? null,
+    });
+  }
+  all.sort((a, b) => Date.parse(b.pushed_at ?? "0") - Date.parse(a.pushed_at ?? "0"));
+  for (const x of all)
+    add({
+      owner: x.owner.login,
+      repo: x.name,
+      url: `https://github.com/${x.owner.login}/${x.name}`,
+      private: x.private,
+      account: x.account,
+      project: false,
+      pushedAt: x.pushed_at,
+      description: x.description,
+    });
+  return out;
+}
+
+/** Open issues of the repo (the project's, or the one picked in the window). */
+export async function githubIssues(cwd: string): Promise<IssuesListResult> {
+  const { gh, repo } = await ghRepo(cwd);
+  const r = await exec(
+    gh,
+    [
+      "issue",
+      "list",
+      "--repo",
+      `${repo.owner}/${repo.repo}`,
+      "--json",
+      "number,title,url,state",
+      "--limit",
+      "50",
+    ],
+    cwd,
+    30_000,
+  );
+  if (r.code !== 0) throw new GitError(ghError(r, "Couldn't load issues from GitHub"));
+  return { issues: parseGhIssueList(r.stdout), tracker: "github", implemented: true };
 }

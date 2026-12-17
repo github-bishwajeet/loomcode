@@ -86,13 +86,19 @@ export function MediaGalleryProvider({
   );
 }
 
+/** Images that didn't load this session. */
+const failedMedia = new Set<string>();
+
 /** 3-column equal tiles; click opens the thread lightbox. */
 export function MediaGrid({ items, className }: { items: MediaItem[]; className?: string }) {
   const { open, markFailed } = useMediaGallery();
-  if (!items.length) return null;
+  // Leave out what failed before, so a row remounted by the virtual list keeps its height
+  // (a tile vanishing after mount moves the scroll position).
+  const shown = items.filter((i) => !failedMedia.has(i.url));
+  if (!shown.length) return null;
   return (
     <div className={cn("mt-2 grid grid-cols-3 gap-2", className)}>
-      {items.map((item) => (
+      {shown.map((item) => (
         <MediaTile key={item.id} item={item} onOpen={open} onFailed={markFailed} />
       ))}
     </div>
@@ -125,6 +131,7 @@ function MediaTile({
           alt={name}
           className="size-full bg-background object-contain"
           onError={() => {
+            failedMedia.add(item.url);
             setDead(true);
             onFailed(item.id);
           }}

@@ -16,6 +16,7 @@ import {
   GitBranch,
   MoreHorizontal,
   MoreVertical,
+  Newspaper,
   PanelTopOpen,
   Pencil,
   Plus,
@@ -74,6 +75,7 @@ import { AddProject } from "./AddProject";
 import { BetaBadge } from "./BetaBadge";
 import { confirmAction } from "./confirm";
 import { IconButton } from "./IconButton";
+import { NewsAlertDot } from "./NewsPanel";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProjectRenameInput, RenameInput } from "./RenameInput";
 import { UpdateCard } from "./UpdateCard";
@@ -248,6 +250,12 @@ function WideSidebarFrame() {
             </IconButton>
             <IconButton label="Activity" side="right" onClick={() => set({ view: "activity" })}>
               <ActivityIcon className="size-4" />
+            </IconButton>
+            <IconButton label="News" side="right" onClick={() => set({ view: "news" })}>
+              <span className="relative">
+                <Newspaper className="size-4" />
+                <NewsAlertDot className="absolute -top-0.5 -right-0.5" />
+              </span>
             </IconButton>
             <IconButton
               label="Settings (⌘,)"
@@ -497,6 +505,18 @@ export function Sidebar() {
           )}
         >
           <ActivityIcon /> Activity
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "news" })}
+          title="Tech news, and platforms having trouble"
+          className={cn(
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
+            view === "news" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <Newspaper /> News
+          <NewsAlertDot className="ml-auto" withTip />
         </Button>
         <Button
           variant="ghost"

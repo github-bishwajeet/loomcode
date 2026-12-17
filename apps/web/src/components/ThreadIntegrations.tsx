@@ -16,6 +16,7 @@ import { request } from "../lib/connection";
 import { prefillComposer } from "../lib/shortcuts";
 import { set } from "../store";
 import { GitHubDialog } from "./GitHubDialog";
+import { SlackDialog } from "./SlackDialog";
 import { TrackerDialog } from "./TrackerDialog";
 
 const SETTINGS_TAB_KEY = "rig.settings.tab";
@@ -61,6 +62,7 @@ function pickShown(list: DetectedIntegration[]): DetectedIntegration[] {
       i.presence === "connected" ||
       i.presence === "detected" ||
       i.id === "github" ||
+      i.id === "slack" ||
       i.id === "linear" ||
       i.id === "jira",
   );
@@ -172,6 +174,34 @@ function IntegrationChip({ item, projectId }: { item: DetectedIntegration; proje
     );
   }
 
+  if (item.id === "slack" && item.canBrowse) {
+    return (
+      <>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className={chipClass(item.presence)}
+              aria-label="Slack channels and messages"
+              onClick={() => setOpen(true)}
+            >
+              {mark}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="left" className="max-w-[14rem]">
+            <p className="font-medium">Slack</p>
+            <p className="text-muted-foreground">{item.detail}</p>
+          </TooltipContent>
+        </Tooltip>
+        <SlackDialog
+          mark={<IntegrationMark id="slack" className="size-4" />}
+          open={open}
+          onOpenChange={setOpen}
+        />
+      </>
+    );
+  }
+
   if ((item.id === "linear" || item.id === "jira") && item.canBrowse) {
     return (
       <>
@@ -254,7 +284,12 @@ function chipClass(presence: DetectedIntegration["presence"]) {
 }
 
 function onSetupClick(item: DetectedIntegration) {
-  if (item.id === "linear" || item.id === "jira" || item.id === "bitbucket") {
+  if (
+    item.id === "linear" ||
+    item.id === "jira" ||
+    item.id === "bitbucket" ||
+    item.id === "slack"
+  ) {
     openIntegrationsSettings();
     toast.message(`Add ${item.label} in Integrations`);
     return;
@@ -271,9 +306,9 @@ function onSetupClick(item: DetectedIntegration) {
     );
     return;
   }
-  if (item.id === "slack" || item.id === "teams") {
-    toast.message(`${item.label} is on this computer`, {
-      description: "Reading channels / messages isn’t wired yet — API access comes next.",
+  if (item.id === "teams") {
+    toast.message("Teams is on this computer", {
+      description: "Rig can't read Teams yet. Slack works: connect it in Settings → Integrations.",
     });
     return;
   }

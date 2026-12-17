@@ -1,6 +1,6 @@
 "use client";
 
-import type { IssueTrackersStatus } from "@rigcode/contracts";
+import type { IssueTrackersStatus, SlackStatus } from "@rigcode/contracts";
 import { Check, ExternalLink, KeyRound, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -453,8 +453,141 @@ export function IntegrationsSettings() {
         </p>
       </section>
 
+      <section>
+        <h2 className="mb-2.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          Chat
+        </h2>
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card/60">
+          <SlackCard />
+        </ul>
+      </section>
+
       <PriorityStrip linear={linearOn} jira={jiraOn} />
     </div>
+  );
+}
+
+/** Slack with the user's own token, from a Slack app made from Rig's manifest. */
+function SlackCard() {
+  const [status, setStatus] = useState<SlackStatus | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState<"save" | "remove" | null>(null);
+
+  useEffect(() => {
+    request<SlackStatus>({ type: "slack.status" })
+      .then(setStatus)
+      .catch(() => setStatus(null));
+  }, []);
+
+  const save = async () => {
+    setBusy("save");
+    try {
+      const next = await request<SlackStatus>({ type: "slack.connect", token: token.trim() });
+      setStatus(next);
+      setEditing(false);
+      setToken("");
+      toast.success(`Slack connected: ${next.team} as ${next.user}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async () => {
+    setBusy("remove");
+    try {
+      setStatus(await request<SlackStatus>({ type: "slack.disconnect" }));
+      toast.success("Slack removed from this computer");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const on = Boolean(status?.configured);
+  return (
+    <li className="list-none">
+      <TrackerHeader
+        mark={<SlackMark />}
+        markClass="bg-[#4A154B]/10 text-[#4A154B] dark:bg-[#E01E5A]/15 dark:text-[#ECB22E]"
+        name="Slack"
+        href={status?.url ?? "https://api.slack.com/apps"}
+        blurb={
+          on
+            ? `${status?.team} as ${status?.user}`
+            : "Read channels and DMs, search, and post, from the Slack icon in a thread"
+        }
+        ready={on}
+        busy={busy !== null}
+        editing={editing}
+        onConnect={() => setEditing(true)}
+        onReplace={() => setEditing(true)}
+        onDisconnect={() => void remove()}
+        disconnectBusy={busy === "remove"}
+      />
+      {editing ? (
+        <EditorPanel onCancel={() => setEditing(false)}>
+          <ol className="mb-3 list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
+            <li>
+              <a
+                href={status?.manifestUrl ?? "https://api.slack.com/apps?new_app=1"}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-foreground underline underline-offset-2"
+              >
+                Create Rig's Slack app
+              </a>{" "}
+              (the permissions are filled in), pick your workspace, then Create.
+            </li>
+            <li>
+              Open <span className="text-foreground">OAuth &amp; Permissions</span> and click{" "}
+              <span className="text-foreground">Install to Workspace</span>.
+            </li>
+            <li>
+              Copy the <span className="text-foreground">User OAuth Token</span> (xoxp-…) and paste
+              it here.
+            </li>
+          </ol>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative min-w-0 flex-1">
+              <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
+              <Input
+                type="password"
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="xoxp-…"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && token.trim()) void save();
+                  if (e.key === "Escape") setEditing(false);
+                }}
+                className="pl-8 font-mono text-xs"
+              />
+            </div>
+            <Button size="sm" disabled={busy !== null || !token.trim()} onClick={() => void save()}>
+              {busy === "save" ? <Spinner className="size-3.5" /> : <Check className="size-3.5" />}
+              Connect
+            </Button>
+          </div>
+          <p className="mt-2 text-2xs text-muted-foreground">
+            The app is yours, in your workspace; Rig acts as you. The token is stored only on this
+            computer and only sent to Slack.
+          </p>
+        </EditorPanel>
+      ) : null}
+    </li>
+  );
+}
+
+function SlackMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" aria-hidden fill="currentColor">
+      <path d="M6.2 15.2a2 2 0 1 1-2-2h2v2Zm1 0a2 2 0 1 1 4 0v5a2 2 0 1 1-4 0v-5Zm2-8.2a2 2 0 1 1 2-2v2h-2Zm0 1a2 2 0 1 1 0 4h-5a2 2 0 1 1 0-4h5Zm8.2 2a2 2 0 1 1 2 2h-2v-2Zm-1 0a2 2 0 1 1-4 0v-5a2 2 0 1 1 4 0v5Zm-2 8.2a2 2 0 1 1-2 2v-2h2Zm0-1a2 2 0 1 1 0-4h5a2 2 0 1 1 0 4h-5Z" />
+    </svg>
   );
 }
 

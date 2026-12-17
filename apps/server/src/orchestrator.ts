@@ -53,19 +53,23 @@ import {
   closePr,
   createPr,
   deleteBranches,
+  githubIssues,
   githubOverview,
+  githubRepos,
   githubSetup,
   githubStatus,
   mergePr,
   publishToGithub,
   push,
   setGithubAccount,
+  withRepo,
 } from "./github.js";
 import { gitlabCloseMr, gitlabDeleteBranches, gitlabMergeMr, gitlabOverview } from "./gitlab.js";
 import { detectIntegrations } from "./integrations-detect.js";
 import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
 import { setRunningTurns, stopKeepAwake } from "./keep-awake.js";
 import { LocalModels } from "./local-models.js";
+import { getNews } from "./news.js";
 import {
   loadPairing,
   pairingStatus as readPairingStatus,
@@ -95,6 +99,17 @@ import {
   relayRegister,
   relayStatus,
 } from "./remote.js";
+import {
+  SlackError,
+  slackChannels,
+  slackConnect,
+  slackDisconnect,
+  slackHistory,
+  slackManifestUrl,
+  slackPost,
+  slackSearch,
+  slackStatus,
+} from "./slack.js";
 import { DEFAULT_TITLE, type Store } from "./store.js";
 import { historyCountLabel, loadImportedHistory } from "./sync/history.js";
 import { Terminals } from "./terminals.js";
@@ -361,10 +376,20 @@ export class Orchestrator {
       case "cloud.phoneComputers":
         return this.cloud ? this.cloud.phoneComputers() : [];
       case "github.setup":
-        return this.withGit(() => githubSetup(this.gitCwd(cmd.projectId, cmd.threadId)));
+        return this.withGit(() =>
+          withRepo(cmd.repo, () => githubSetup(this.gitCwd(cmd.projectId, cmd.threadId))),
+        );
       case "github.setAccount":
         return this.withGit(() =>
-          setGithubAccount(this.gitCwd(cmd.projectId, cmd.threadId), cmd.login),
+          withRepo(cmd.repo, () =>
+            setGithubAccount(this.gitCwd(cmd.projectId, cmd.threadId), cmd.login),
+          ),
+        );
+      case "github.repos":
+        return this.withGit(() => githubRepos(this.gitCwd(cmd.projectId, cmd.threadId)));
+      case "github.issues":
+        return this.withGit(() =>
+          withRepo(cmd.repo, () => githubIssues(this.gitCwd(cmd.projectId, cmd.threadId))),
         );
       case "github.publish": {
         const path = this.requireProject(cmd.projectId).path;
@@ -381,7 +406,7 @@ export class Orchestrator {
             ? gitlabOverview(cwd)
             : cmd.forge === "bitbucket"
               ? bitbucketOverview(cwd)
-              : githubOverview(cwd),
+              : withRepo(cmd.repo, () => githubOverview(cwd)),
         );
       }
       case "github.deleteBranches": {
@@ -391,7 +416,7 @@ export class Orchestrator {
             ? gitlabDeleteBranches(cwd, cmd.branches)
             : cmd.forge === "bitbucket"
               ? bitbucketDeleteBranches(cwd, cmd.branches)
-              : deleteBranches(cwd, cmd.branches),
+              : withRepo(cmd.repo, () => deleteBranches(cwd, cmd.branches)),
         );
       }
       case "github.closePr": {
@@ -401,7 +426,7 @@ export class Orchestrator {
             ? gitlabCloseMr(cwd, cmd.number, cmd.deleteBranch)
             : cmd.forge === "bitbucket"
               ? bitbucketDeclinePr(cwd, cmd.number, cmd.deleteBranch)
-              : closePr(cwd, cmd.number, cmd.deleteBranch),
+              : withRepo(cmd.repo, () => closePr(cwd, cmd.number, cmd.deleteBranch)),
         );
       }
       case "github.mergePr": {
@@ -413,7 +438,7 @@ export class Orchestrator {
             ? gitlabMergeMr(cwd, cmd.number, cmd.method, cmd.deleteBranch)
             : cmd.forge === "bitbucket"
               ? bitbucketMergePr(cwd, cmd.number, cmd.method, cmd.deleteBranch)
-              : mergePr(cwd, cmd.number, cmd.method, cmd.deleteBranch),
+              : withRepo(cmd.repo, () => mergePr(cwd, cmd.number, cmd.method, cmd.deleteBranch)),
         );
       }
       case "git.push": {
@@ -914,6 +939,27 @@ export class Orchestrator {
         return this.withTracker(() => trackerSetStatus(cmd.tracker, cmd.issueId, cmd.statusId));
       case "issues.status":
         return getIssueTrackersStatus();
+      case "news.get":
+        return getNews(cmd.refresh);
+      case "slack.status":
+        return { ...slackStatus(), manifestUrl: slackManifestUrl() };
+      case "slack.connect":
+        return this.withSlack(async () => ({
+          ...(await slackConnect(cmd.token)),
+          manifestUrl: slackManifestUrl(),
+        }));
+      case "slack.disconnect":
+        return { ...slackDisconnect(), manifestUrl: slackManifestUrl() };
+      case "slack.channels":
+        return this.withSlack(() => slackChannels());
+      case "slack.history":
+        return this.withSlack(() =>
+          slackHistory(cmd.channel, { threadTs: cmd.threadTs, limit: cmd.limit }),
+        );
+      case "slack.search":
+        return this.withSlack(() => slackSearch(cmd.query));
+      case "slack.post":
+        return this.withSlack(() => slackPost(cmd.channel, cmd.text, cmd.threadTs));
       case "issues.configure":
         return configureIssueTrackers({
           linearApiKey: cmd.linearApiKey,
@@ -1226,6 +1272,15 @@ export class Orchestrator {
       return await fn();
     } catch (e) {
       if (e instanceof GitError) throw new UserError(e.message);
+      throw e;
+    }
+  }
+
+  private async withSlack<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof SlackError) throw new UserError(e.message);
       throw e;
     }
   }

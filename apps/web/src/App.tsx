@@ -10,6 +10,7 @@ import { Intro } from "./components/Intro";
 import { LocalModelsPanel } from "./components/LocalModelsPanel";
 import { MenuButton } from "./components/mobile/MenuButton";
 import { ComputerOnly, PairPhone, PhoneStatus } from "./components/mobile/PairPhone";
+import { NewsPanel } from "./components/NewsPanel";
 import {
   NoticeStack,
   PillButton,
@@ -45,6 +46,7 @@ const VIEW_TITLES: Record<string, string> = {
   usage: "Usage",
   models: "Local models",
   activity: "Activity",
+  news: "News",
   settings: "Settings",
 };
 
@@ -162,6 +164,8 @@ function Main() {
             <LocalModelsPanel />
           ) : view === "activity" ? (
             <ActivityPanel />
+          ) : view === "news" ? (
+            <NewsPanel />
           ) : view === "settings" ? (
             <SettingsPanel />
           ) : thread ? (
@@ -186,10 +190,18 @@ function Main() {
 }
 
 /** Views with their own page, not the thread area. */
-const OWN_PAGES = { agents: 1, sync: 1, usage: 1, models: 1, activity: 1, settings: 1 };
+const OWN_PAGES = {
+  agents: 1,
+  sync: 1,
+  usage: 1,
+  models: 1,
+  activity: 1,
+  news: 1,
+  settings: 1,
+};
 
 /** Pages that only show what's on the computer; the phone app can't show them offline. */
-const COMPUTER_ONLY = { agents: 1, usage: 1, sync: 1, models: 1, activity: 1 };
+const COMPUTER_ONLY = { agents: 1, usage: 1, sync: 1, models: 1, activity: 1, news: 1 };
 
 /** A dropped connection shows at once. The first connect of a reload stays quiet unless it takes a moment. */
 function useConnectionBanner(status: ConnStatus) {

@@ -225,8 +225,21 @@ export type CloudPhoneComputer = {
 export type GitHubAccount = { login: string; active: boolean; ok: boolean; scopes?: string[] };
 
 /** The GitHub window's first look: accounts, and whether the project is on GitHub yet. */
+/** A repo the GitHub window can switch to. */
+export type GitHubRepoChoice = GitHubRepo & {
+  private: boolean;
+  /** The signed-in account that can see it. */
+  account: string;
+  /** One of this project's own remotes. */
+  project: boolean;
+  pushedAt: string | null;
+  description: string | null;
+};
+
 export type GitHubSetup = {
   ghInstalled: boolean;
+  /** The repo is one picked in the GitHub window, not this project's own. */
+  switched?: boolean;
   /** Signed-in accounts, gh's active one first. */
   accounts: GitHubAccount[];
   /** The account Rig uses for this repo (or would publish as). */
@@ -685,6 +698,12 @@ export type ThreadEvent = EventBody & { seq: number; threadId: string; createdAt
 
 // ---------- Client -> Server commands ----------
 
+/** owner/repo of a GitHub repo, as sent by the GitHub window. */
+const GitHubRepoRef = z.object({
+  owner: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/),
+  repo: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/),
+});
+
 export const Command = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("project.add"),
@@ -760,16 +779,33 @@ export const Command = z.discriminatedUnion("type", [
   /** For a paired phone: relay keys and wake details of every cloud computer. */
   z.object({ type: z.literal("cloud.phoneComputers") }),
   /** Signed-in GitHub accounts and whether the project is on GitHub. */
+  /** Repos the signed-in GitHub accounts can see, the project's own first. */
+  z.object({
+    type: z.literal("github.repos"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+  }),
+  /** Open issues of the project's GitHub repo (or the one picked in the GitHub window). */
+  z.object({
+    type: z.literal("github.issues"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    repo: GitHubRepoRef.optional(),
+  }),
   z.object({
     type: z.literal("github.setup"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    /** Another GitHub repo than the project's own, picked in the GitHub window. */
+    repo: GitHubRepoRef.optional(),
   }),
   /** Which gh account to use for the project's GitHub repo (null: choose by itself). */
   z.object({
     type: z.literal("github.setAccount"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    /** Another GitHub repo than the project's own, picked in the GitHub window. */
+    repo: GitHubRepoRef.optional(),
     login: z.string().min(1).max(100).nullable(),
   }),
   /** Creates a GitHub repo for the project as one of the signed-in accounts. */
@@ -785,6 +821,8 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.overview"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    /** Another GitHub repo than the project's own, picked in the GitHub window. */
+    repo: GitHubRepoRef.optional(),
     forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
   }),
   /** Deletes branches on origin (never the default branch). */
@@ -792,6 +830,8 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.deleteBranches"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    /** Another GitHub repo than the project's own, picked in the GitHub window. */
+    repo: GitHubRepoRef.optional(),
     forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
     branches: z.array(z.string().min(1).max(255)).min(1).max(100),
   }),
@@ -800,6 +840,8 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.closePr"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    /** Another GitHub repo than the project's own, picked in the GitHub window. */
+    repo: GitHubRepoRef.optional(),
     forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
     number: z.number().int().positive(),
     deleteBranch: z.boolean(),
@@ -809,6 +851,8 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.mergePr"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    /** Another GitHub repo than the project's own, picked in the GitHub window. */
+    repo: GitHubRepoRef.optional(),
     forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
     number: z.number().int().positive(),
     method: z.enum(["merge", "squash", "rebase", "fast_forward"]),
@@ -1178,6 +1222,36 @@ export const Command = z.discriminatedUnion("type", [
   }),
   /** Wave 5: Linear / Jira credential status (Settings → Integrations). Secrets masked. */
   z.object({ type: z.literal("issues.status") }),
+  /** Tech news and the status of the platforms developers use (cached for a few minutes). */
+  z.object({ type: z.literal("news.get"), refresh: z.boolean().optional() }),
+  /** Slack: whether it's connected, and as whom. */
+  z.object({ type: z.literal("slack.status") }),
+  /** Saves the user's Slack token after Slack accepts it. */
+  z.object({ type: z.literal("slack.connect"), token: z.string().min(10).max(500) }),
+  z.object({ type: z.literal("slack.disconnect") }),
+  /** Channels, private channels, group DMs and DMs the user is in. */
+  z.object({ type: z.literal("slack.channels") }),
+  /** Latest messages of a channel, or the replies of one thread in it. */
+  z.object({
+    type: z.literal("slack.history"),
+    channel: z.string().regex(/^[A-Z0-9]{2,32}$/),
+    threadTs: z
+      .string()
+      .regex(/^\d+\.\d+$/)
+      .optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  }),
+  z.object({ type: z.literal("slack.search"), query: z.string().min(1).max(500) }),
+  /** Posts as the user, in a channel or as a reply in a thread. */
+  z.object({
+    type: z.literal("slack.post"),
+    channel: z.string().regex(/^[A-Z0-9]{2,32}$/),
+    text: z.string().min(1).max(40_000),
+    threadTs: z
+      .string()
+      .regex(/^\d+\.\d+$/)
+      .optional(),
+  }),
   /**
    * Wave 5: save Linear / Jira credentials to ~/.rigcode/issue-trackers.json.
    * Pass null or "" to clear a field; omit to leave unchanged.
@@ -1344,6 +1418,96 @@ export type IssueTrackersStatus = {
   bitbucketUser: string | null;
   bitbucketApiTokenPreview: string | null;
 };
+
+/** The News page: one headline. */
+export type NewsItem = {
+  id: string;
+  /** Feed id: hn, lobsters, verge, ars, techcrunch. */
+  source: string;
+  title: string;
+  url: string;
+  /** Comments page (Hacker News, Lobsters). */
+  discussion: string | null;
+  points: number | null;
+  comments: number | null;
+  at: number;
+};
+
+export type NewsSource = { id: string; name: string; ok: boolean; error: string | null };
+
+export type PlatformIncident = {
+  id: string;
+  title: string;
+  /** investigating, identified, monitoring, resolved, … as the status page says it. */
+  status: string;
+  impact: "none" | "maintenance" | "minor" | "major" | "critical";
+  startedAt: number;
+  updatedAt: number;
+  resolvedAt: number | null;
+  url: string;
+  /** The latest update's text. */
+  update: string | null;
+};
+
+/** One platform's status page, read now. */
+export type PlatformStatus = {
+  id: string;
+  name: string;
+  url: string;
+  group: "ai" | "code" | "cloud" | "work";
+  /** The worst ongoing impact ("none" when all is well). */
+  impact: PlatformIncident["impact"];
+  summary: string;
+  active: PlatformIncident[];
+  /** Resolved in the last two days. */
+  recent: PlatformIncident[];
+  /** The status page couldn't be read. */
+  error: string | null;
+};
+
+export type NewsResult = {
+  at: number;
+  items: NewsItem[];
+  sources: NewsSource[];
+  platforms: PlatformStatus[];
+};
+
+/** Settings → Integrations → Slack, and the Slack window in a thread. */
+export type SlackStatus = {
+  configured: boolean;
+  team: string | null;
+  user: string | null;
+  /** Workspace URL, like https://acme.slack.com/. */
+  url: string | null;
+  tokenPreview: string | null;
+  canSearch: boolean;
+  canPost: boolean;
+  /** Opens Slack's "create app" page with Rig's manifest filled in. */
+  manifestUrl?: string;
+};
+
+export type SlackChannel = {
+  id: string;
+  name: string;
+  kind: "channel" | "private" | "group" | "dm";
+  updated: number | null;
+};
+
+export type SlackMessage = {
+  ts: string;
+  author: string;
+  text: string;
+  at: number;
+  replies: number;
+  threadTs: string | null;
+  link: string;
+  /** Search results only. */
+  channel?: string;
+  channelName?: string;
+};
+
+export type SlackHistory = { channel: string; messages: SlackMessage[]; more: boolean };
+export type SlackSearchResult = { total: number; messages: SlackMessage[] };
 
 /** Known third-party surfaces Rig can detect / connect for issue & chat context. */
 export type IntegrationId =

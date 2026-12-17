@@ -183,7 +183,8 @@ export function SettingsPanel() {
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-2xl px-4 py-6 md:px-6 md:py-8">
+      {/* Wide enough for every tab on one line, without scrolling. */}
+      <div className="mx-auto max-w-3xl px-4 py-6 md:px-6 md:py-8">
         <h1 className="text-lg font-semibold">Settings</h1>
         <p className="mt-1 mb-6 text-[13px] text-muted-foreground">
           These apply to new threads and to this {mobile ? "phone" : "computer"}. Each thread can
