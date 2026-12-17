@@ -268,17 +268,28 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const [renaming, setRenaming] = useState(false);
 
   const cwd = thread.worktree?.path ?? project?.path ?? "";
-  const streamingText = useRig((s) => s.streaming[thread.id] ?? "");
+  // The thread's media is scanned once per event; the streaming reply only adds what it links,
+  // and the selector returns a string, so a frame of new text without new media re-renders nothing.
+  const threadMedia = useMemo(() => collectThreadMedia(events, cwd), [events, cwd]);
+  const streamingMedia = useRig((s) => {
+    const text = s.streaming[thread.id];
+    return text
+      ? extractMediaFromText(text, cwd)
+          .map((m) => m.id)
+          .join("\n")
+      : "";
+  });
   const gallery = useMemo(() => {
-    const items = collectThreadMedia(events, cwd);
+    if (!streamingMedia) return threadMedia;
+    const items = [...threadMedia];
     const seen = new Set(items.map((i) => i.id));
-    for (const m of extractMediaFromText(streamingText, cwd)) {
+    for (const m of extractMediaFromText(useRig.getState().streaming[thread.id] ?? "", cwd)) {
       if (seen.has(m.id)) continue;
       seen.add(m.id);
       items.push(m);
     }
     return items;
-  }, [events, cwd, streamingText]);
+  }, [threadMedia, streamingMedia, thread.id, cwd]);
   // Changes panel: open state is remembered; commits wait until no agent works in the project.
   const [showChanges, setShowChanges] = useState(() => localStorage.getItem("rig.changes") === "1");
   const [changeCount, setChangeCount] = useState<number | null>(null);
@@ -810,7 +821,7 @@ function LiveReply({ threadId, cwd }: { threadId: string; cwd: string }) {
   const media = useMemo(() => extractMediaFromText(text, cwd), [text, cwd]);
   return (
     <div>
-      <Markdown text={text} cwd={cwd} />
+      <Markdown text={text} cwd={cwd} live />
       <MediaGrid items={media} />
     </div>
   );

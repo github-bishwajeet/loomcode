@@ -162,6 +162,9 @@ useRig.subscribe((state, prev) => {
 
 /** Merges events by seq, keeping order and dropping duplicates. */
 export function mergeEvents(a: ThreadEvent[], b: ThreadEvent[]): ThreadEvent[] {
+  // The usual case while a turn runs: newer events go on the end, nothing to sort.
+  const last = a[a.length - 1]?.seq ?? 0;
+  if (b.every((e, i) => e.seq > (i ? (b[i - 1] as ThreadEvent).seq : last))) return [...a, ...b];
   const bySeq = new Map<number, ThreadEvent>();
   for (const e of a) bySeq.set(e.seq, e);
   for (const e of b) bySeq.set(e.seq, e);

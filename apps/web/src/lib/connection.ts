@@ -125,11 +125,7 @@ function rejectInflight(message: string) {
   for (const d of deferred.splice(0)) d.reject(new Error(message));
 }
 
-function sendCommand(
-  command: Command,
-  resolve: (v: unknown) => void,
-  reject: (e: Error) => void,
-) {
+function sendCommand(command: Command, resolve: (v: unknown) => void, reject: (e: Error) => void) {
   const socket = ws;
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     deferred.push({ command, resolve, reject });
@@ -421,7 +417,10 @@ function onMessage(msg: ServerMessage) {
       }
       const list = get().events[threadId];
       // A gap means we missed something (e.g. during a reconnect): fetch it.
-      if (list && contiguousSeq(list) < seq && !loading.has(threadId)) void loadThread(threadId);
+      // Sorted unique seqs ending at n with n entries have no gap; only scan the list otherwise.
+      const whole = !!list && list[list.length - 1]?.seq === list.length;
+      if (list && !whole && contiguousSeq(list) < seq && !loading.has(threadId))
+        void loadThread(threadId);
       return;
     }
     case "providers": {

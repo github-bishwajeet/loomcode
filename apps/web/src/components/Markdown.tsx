@@ -176,11 +176,13 @@ const components = {
 };
 
 /** One stretch of markdown. Memoized, so finished blocks of a streaming reply aren't redone. */
-const Block = memo(function Block({ text }: { text: string }) {
+const Block = memo(function Block({ text, plain }: { text: string; plain?: boolean }) {
   return (
     <ReactMarkdown
       remarkPlugins={remarkPlugins}
-      rehypePlugins={rehypePlugins}
+      // The block a reply is still writing isn't colored: highlighting a long code block on every
+      // frame is the slowest part of streaming. It's colored once it's finished.
+      rehypePlugins={plain ? undefined : rehypePlugins}
       components={components}
       urlTransform={(url) => url}
     >
@@ -227,9 +229,12 @@ export function Markdown({
   text,
   cwd,
   suppressMedia = true,
+  live = false,
 }: {
   text: string;
   cwd?: string;
+  /** Still streaming: the last block isn't syntax-highlighted until more text follows it. */
+  live?: boolean;
   /** Hide inline local media (default); pair with MediaGrid at the message level. */
   suppressMedia?: boolean;
 }) {
@@ -241,7 +246,7 @@ export function Markdown({
           {blocks.map((block, i) => (
             // Blocks only ever grow at the end, so the index is a stable key.
             // biome-ignore lint/suspicious/noArrayIndexKey: see above
-            <Block key={i} text={block} />
+            <Block key={i} text={block} plain={live && i === blocks.length - 1} />
           ))}
         </div>
       </SuppressMediaContext.Provider>

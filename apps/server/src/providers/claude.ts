@@ -3,16 +3,26 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  type PermissionMode,
   type PermissionUpdate,
+  type Query,
   query,
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeNeedsDangerousBypass, claudePermissionMode } from "@rigcode/contracts";
 import { findBinary, runQuick } from "../agents/detect.js";
+import { AsyncQueue } from "../agents/queue.js";
 import { saveImageBlocks } from "../files.js";
 import { jwtExpiredAt } from "./auth.js";
-import type { Detection, ProviderAdapter, ProviderOutput, TurnInput } from "./types.js";
+import type {
+  ApprovalAnswer,
+  ApprovalRequest,
+  Detection,
+  ProviderAdapter,
+  ProviderOutput,
+  TurnInput,
+} from "./types.js";
 
 const MAX_RESULT_CHARS = 20_000;
 
@@ -36,11 +46,8 @@ function stringifyToolResult(content: unknown): string {
     : text;
 }
 
-/** A one-message stream: the text plus each image inline, so Claude sees the pictures. */
-async function* withImages(
-  text: string,
-  images: TurnInput["images"],
-): AsyncGenerator<SDKUserMessage> {
+/** The user's message: the text plus each image inline, so Claude sees the pictures. */
+function userMessage(text: string, images: TurnInput["images"]): SDKUserMessage {
   const content = [
     ...images.map((image) => ({
       type: "image" as const,
@@ -52,7 +59,7 @@ async function* withImages(
     })),
     ...(text.trim() ? [{ type: "text" as const, text }] : []),
   ];
-  yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
+  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
 }
 
 /** Claude's TodoWrite list as plan steps. */
@@ -391,7 +398,9 @@ export async function updateClaudeBedrockToken(token: string): Promise<void> {
     "anthropic.claude-3-haiku-20240307-v1:0";
   const probe = await probeBedrockBearer(trimmed, region, model);
   if (probe === "expired")
-    throw new Error("That Bedrock API key is invalid or expired. Generate a new one and try again.");
+    throw new Error(
+      "That Bedrock API key is invalid or expired. Generate a new one and try again.",
+    );
   if (probe === "unknown")
     throw new Error("Couldn't verify this key — check the network and try again.");
   updateClaudeSettingsEnv("AWS_BEARER_TOKEN_BEDROCK", trimmed);
@@ -539,9 +548,7 @@ export async function detectClaude(): Promise<Detection> {
       claudeEnv(settings, "ANTHROPIC_DEFAULT_HAIKU_MODEL") ||
       "anthropic.claude-3-haiku-20240307-v1:0";
     // Bearer keys live in settings (or the env); Manage can refresh them when not env-only.
-    const tokenUpdate = process.env.AWS_BEARER_TOKEN_BEDROCK?.trim()
-      ? null
-      : BEDROCK_TOKEN_UPDATE;
+    const tokenUpdate = process.env.AWS_BEARER_TOKEN_BEDROCK?.trim() ? null : BEDROCK_TOKEN_UPDATE;
     if (token) {
       const probe = await probeBedrockBearer(token, region, model);
       if (probe === "expired")
@@ -625,48 +632,69 @@ export async function detectClaude(): Promise<Detection> {
   };
 }
 
-export const claudeProvider: ProviderAdapter = {
-  id: "claude",
-  name: "Claude Code",
-  capabilities: { approvals: "per-tool", resume: true },
-  detect: detectClaude,
-  // Aliases resolve to the latest model of each family, also on Bedrock and Vertex.
-  listModels: async () => [
-    { id: "opus", label: "Opus" },
-    { id: "sonnet", label: "Sonnet" },
-    { id: "haiku", label: "Haiku" },
-  ],
-  async *runTurn(input: TurnInput) {
-    const abortController = new AbortController();
-    input.signal.addEventListener("abort", () => abortController.abort(), { once: true });
-    const stderr: string[] = [];
+/** How long an idle Claude process stays open for the next message in its thread. */
+const IDLE_CLOSE_MS = 10 * 60_000;
+/** Open processes at most (each holds a few hundred MB); the least recently used closes first. */
+const MAX_OPEN = 6;
 
-    const q = query({
-      prompt: input.images.length ? withImages(input.prompt, input.images) : input.prompt,
+type Turn = {
+  requestApproval: TurnInput["requestApproval"];
+};
+
+/**
+ * One Claude Code process kept open for a thread. Starting Claude Code (config, plugins, MCP
+ * servers) and resuming the transcript takes seconds; a terminal session pays that once, and so
+ * does this: later messages go into the same process, like typing the next prompt in the CLI.
+ */
+class ClaudeSession {
+  readonly input = new AsyncQueue<SDKUserMessage>();
+  readonly q: Query;
+  private readonly it: AsyncIterator<SDKMessage>;
+  sessionId: string | null;
+  tasks: TaskList;
+  turn: Turn | null = null;
+  closed = false;
+  lastUsed = Date.now();
+  private timer: NodeJS.Timeout | undefined;
+  readonly stderr: string[] = [];
+
+  constructor(
+    readonly key: string,
+    readonly cwd: string,
+    readonly bypass: boolean,
+    public model: string | null,
+    public mode: PermissionMode,
+    resume: string | null,
+    start: typeof query,
+    private onClose: (s: ClaudeSession) => void,
+  ) {
+    this.sessionId = resume;
+    this.tasks = (resume && sessionTasks.get(resume)) || newTaskList();
+    this.q = start({
+      prompt: this.input,
       options: {
-        cwd: input.cwd,
+        cwd,
         pathToClaudeCodeExecutable: claudeExecutable() ?? undefined,
-        resume: input.sessionId ?? undefined,
-        model: input.model ?? undefined,
-        abortController,
+        resume: resume ?? undefined,
+        model: model ?? undefined,
         includePartialMessages: true,
         // Turns on Claude Code's task tools, which Rig shows as the plan above the composer.
         env: { ...process.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
-        permissionMode: claudePermissionMode(input.mode),
-        ...(claudeNeedsDangerousBypass(input.mode)
-          ? { allowDangerouslySkipPermissions: true as const }
-          : {}),
+        permissionMode: mode,
+        ...(bypass ? { allowDangerouslySkipPermissions: true as const } : {}),
         systemPrompt: { type: "preset", preset: "claude_code" },
         stderr: (d) => {
-          stderr.push(d);
-          if (stderr.length > 50) stderr.shift();
+          this.stderr.push(d);
+          if (this.stderr.length > 50) this.stderr.shift();
         },
         canUseTool: async (toolName, toolInput, { signal, suggestions }) => {
           // Searching the web only reads; Claude Code asks anyway, which gets tiring fast.
           if (toolName === "WebSearch") return { behavior: "allow", updatedInput: toolInput };
+          const turn = this.turn;
+          if (!turn) return { behavior: "deny", message: "No turn is running." };
           const always = alwaysFor(toolName, toolInput, suggestions);
-          const { decision } = await input.requestApproval(
-            { toolName, input: toolInput, always },
+          const { decision }: ApprovalAnswer = await turn.requestApproval(
+            { toolName, input: toolInput, always } satisfies ApprovalRequest,
             signal,
           );
           return decision === "allow"
@@ -675,19 +703,135 @@ export const claudeProvider: ProviderAdapter = {
         },
       },
     });
+    this.it = this.q[Symbol.asyncIterator]();
+  }
 
+  next() {
+    return this.it.next();
+  }
+
+  /** Close after a while without messages. */
+  idle() {
+    this.lastUsed = Date.now();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.close(), IDLE_CLOSE_MS);
+    this.timer.unref?.();
+  }
+
+  busy() {
+    clearTimeout(this.timer);
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.input.end();
     try {
-      let tasks = (input.sessionId && sessionTasks.get(input.sessionId)) || newTaskList();
-      for await (const m of q) {
-        if (m.type === "system" && m.subtype === "init") {
-          tasks = sessionTasks.get(m.session_id) ?? tasks;
-          sessionTasks.set(m.session_id, tasks);
+      this.q.close();
+    } catch {
+      /* already gone */
+    }
+    this.onClose(this);
+  }
+}
+
+/** Claude processes by Rig thread (keyed by Claude session id once known). Exported for tests. */
+export class ClaudeSessions {
+  private open = new Map<string, ClaudeSession>();
+  private nextKey = 0;
+
+  constructor(private start: typeof query = query) {}
+
+  get size() {
+    return this.open.size;
+  }
+
+  private take(input: TurnInput): ClaudeSession {
+    const bypass = claudeNeedsDangerousBypass(input.mode);
+    const mode = claudePermissionMode(input.mode);
+    const reuse = input.sessionId ? this.open.get(input.sessionId) : undefined;
+    if (reuse && !reuse.closed && !reuse.turn && reuse.cwd === input.cwd && reuse.bypass === bypass)
+      return reuse;
+    reuse?.close();
+    while (this.open.size >= MAX_OPEN) {
+      const idle = [...this.open.values()]
+        .filter((s) => !s.turn)
+        .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+      if (!idle) break;
+      idle.close();
+    }
+    const key = input.sessionId ?? `new-${++this.nextKey}`;
+    const s = new ClaudeSession(
+      key,
+      input.cwd,
+      bypass,
+      input.model,
+      mode,
+      input.sessionId,
+      this.start,
+      (closed) => {
+        for (const [k, v] of this.open) if (v === closed) this.open.delete(k);
+      },
+    );
+    this.open.set(key, s);
+    return s;
+  }
+
+  async *runTurn(input: TurnInput): AsyncGenerator<ProviderOutput> {
+    const s = this.take(input);
+    s.busy();
+    s.turn = { requestApproval: input.requestApproval };
+    // Stop ends the turn right away, whether or not the closing process says anything more.
+    let stopped: () => void = () => {};
+    const aborted = new Promise<IteratorResult<SDKMessage>>((resolve) => {
+      stopped = () => resolve({ done: true, value: undefined });
+    });
+    const stop = () => {
+      s.close();
+      stopped();
+    };
+    if (input.signal.aborted) stop();
+    input.signal.addEventListener("abort", stop, { once: true });
+    let finished = false;
+    try {
+      // Settings the user changed since the last message, applied to the open process.
+      const mode = claudePermissionMode(input.mode);
+      if (mode !== s.mode) {
+        await s.q.setPermissionMode(mode);
+        s.mode = mode;
+      }
+      if (input.model !== s.model) {
+        await s.q.setModel(input.model ?? undefined);
+        s.model = input.model;
+      }
+      s.input.push(userMessage(input.prompt, input.images));
+      for (;;) {
+        const r = await Promise.race([s.next(), aborted]);
+        if (r.done) {
+          if (input.signal.aborted) return;
+          throw new Error("Claude Code exited before finishing the reply.");
         }
-        yield* translate(m, tasks);
+        const m = r.value;
+        if (m.type === "system" && m.subtype === "init") {
+          s.tasks = sessionTasks.get(m.session_id) ?? s.tasks;
+          sessionTasks.set(m.session_id, s.tasks);
+          if (s.sessionId !== m.session_id || s.key !== m.session_id) {
+            for (const [k, v] of this.open) if (v === s) this.open.delete(k);
+            this.open.set(m.session_id, s);
+          }
+          s.sessionId = m.session_id;
+        }
+        yield* translate(m, s.tasks);
+        if (m.type === "result") {
+          finished = true;
+          return;
+        }
       }
     } catch (err) {
+      s.close();
       if (input.signal.aborted) return; // orchestrator records the interruption
-      const detail = stderr.join("").trim().split("\n").slice(-5).join("\n");
+      const detail = s.stderr.join("").trim().split("\n").slice(-5).join("\n");
       const message = err instanceof Error ? err.message : String(err);
       const raw = detail ? `${message}\n${detail}` : message;
       if (
@@ -700,6 +844,34 @@ export const claudeProvider: ProviderAdapter = {
         );
       }
       throw new Error(raw);
+    } finally {
+      input.signal.removeEventListener("abort", stop);
+      s.turn = null;
+      // A turn that didn't reach its result (stopped, or the consumer let go) leaves the process
+      // mid-reply; don't hand that to the next message.
+      if (finished && !s.closed) s.idle();
+      else s.close();
     }
-  },
+  }
+
+  closeAll() {
+    for (const s of [...this.open.values()]) s.close();
+  }
+}
+
+const claudeSessions = new ClaudeSessions();
+
+export const claudeProvider: ProviderAdapter = {
+  id: "claude",
+  name: "Claude Code",
+  capabilities: { approvals: "per-tool", resume: true },
+  detect: detectClaude,
+  // Aliases resolve to the latest model of each family, also on Bedrock and Vertex.
+  listModels: async () => [
+    { id: "opus", label: "Opus" },
+    { id: "sonnet", label: "Sonnet" },
+    { id: "haiku", label: "Haiku" },
+  ],
+  runTurn: (input: TurnInput) => claudeSessions.runTurn(input),
+  shutdown: async () => claudeSessions.closeAll(),
 };

@@ -647,8 +647,11 @@ export class Store {
       | undefined;
     if (!row) return;
     const sameSession = row.session_id != null && row.session_id === row.usage_session_id;
-    const dCost = sameSession ? Math.max(0, cost - (row.usage_session_cost ?? 0)) : cost;
-    const dTok = sameSession ? Math.max(0, tok - (row.usage_session_tokens ?? 0)) : tok;
+    // A lower total means Claude Code restarted (it counts per process): this is all new usage.
+    const prevCost = row.usage_session_cost ?? 0;
+    const prevTok = row.usage_session_tokens ?? 0;
+    const dCost = sameSession && cost >= prevCost ? cost - prevCost : cost;
+    const dTok = sameSession && tok >= prevTok ? tok - prevTok : tok;
     this.db
       .prepare(
         `UPDATE threads SET
