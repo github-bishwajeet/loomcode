@@ -174,6 +174,8 @@ export function GitHubDialog({
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<Tab>("open");
   const [picked, setPicked] = useState<RepoRef | undefined>(undefined);
+  /** The account picked in the window: the repo list shows its repos. */
+  const [browseAs, setBrowseAs] = useState<string | undefined>(undefined);
   const repoArg = forge === "github" ? picked : undefined;
   const [onlyMine, setOnlyMine] = useState(() => {
     try {
@@ -224,15 +226,40 @@ export function GitHubDialog({
     setPicked(r);
   };
 
+  /**
+   * Another account: list what it can see and open its most recently pushed repo (this project's
+   * when that's the newest), using that account for it from now on.
+   */
   const pickAccount = async (login: string) => {
     if (!setup || login === setup.account) return;
     setData(null);
     setLoading(true);
+    setError(null);
     try {
+      const repos = await request<GitHubRepoChoice[]>({
+        type: "github.repos",
+        projectId,
+        account: login,
+      });
+      // rig-cloud is Rig's own snapshot repo: pushed every few minutes, never the one wanted.
+      const newest = repos
+        .filter((r) => r.project || r.repo !== "rig-cloud")
+        .sort((a, b) => Date.parse(b.pushedAt ?? "0") - Date.parse(a.pushedAt ?? "0"))[0];
+      if (!newest) {
+        toast.message(`@${login} has no repositories yet`);
+        setLoading(false);
+        void load();
+        return;
+      }
+      const ref = newest.project ? undefined : { owner: newest.owner, repo: newest.repo };
       setSetup(
-        await request<GitHubSetup>({ type: "github.setAccount", projectId, login, repo: repoArg }),
+        await request<GitHubSetup>({ type: "github.setAccount", projectId, login, repo: ref }),
       );
-      await load();
+      setBrowseAs(login);
+      const same = ref?.owner === picked?.owner && ref?.repo === picked?.repo;
+      setTab((t) => (t === "issues" ? t : "open"));
+      setPicked(ref);
+      if (same) await load();
     } catch (e) {
       setError(errText(e));
       setLoading(false);
@@ -280,9 +307,13 @@ export function GitHubDialog({
               {forge === "github" && setup?.ghInstalled && setup.accounts.length > 0 ? (
                 <RepoPicker
                   projectId={projectId}
+                  account={browseAs}
                   current={setup.repo}
                   switched={Boolean(setup.switched)}
-                  onPick={switchRepo}
+                  onPick={(r) => {
+                    if (!r) setBrowseAs(undefined);
+                    switchRepo(r);
+                  }}
                 />
               ) : data ? (
                 <a
@@ -451,11 +482,14 @@ function Centered({ children }: { children: ReactNode }) {
 /** The repo in the title, with a searchable list of the others the accounts can see. */
 function RepoPicker({
   projectId,
+  account,
   current,
   switched,
   onPick,
 }: {
   projectId: string;
+  /** Only this account's repos (picked in the window). */
+  account?: string;
   current: GitHubSetup["repo"];
   switched: boolean;
   onPick: (repo: RepoRef | undefined) => void;
@@ -464,12 +498,26 @@ function RepoPicker({
   const [repos, setRepos] = useState<GitHubRepoChoice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // A different account lists different repos.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the account changes
+  useEffect(() => {
+    setRepos(null);
+    setError(null);
+  }, [account]);
   useEffect(() => {
     if (!open || repos) return;
-    request<GitHubRepoChoice[]>({ type: "github.repos", projectId })
-      .then(setRepos)
+    request<GitHubRepoChoice[]>({ type: "github.repos", projectId, account })
+      .then((list) =>
+        setRepos(
+          [...list].sort(
+            (a, b) =>
+              Number(b.project) - Number(a.project) ||
+              Date.parse(b.pushedAt ?? "0") - Date.parse(a.pushedAt ?? "0"),
+          ),
+        ),
+      )
       .catch((e) => setError(errText(e)));
-  }, [open, repos, projectId]);
+  }, [open, repos, projectId, account]);
 
   const name = current ? `${current.owner}/${current.repo}` : "Pick a repository";
   const own = repos?.find((r) => r.project);
@@ -524,7 +572,15 @@ function RepoPicker({
                   <CommandEmpty>No repository matches.</CommandEmpty>
                   {own && <CommandGroup heading="This project">{item(own)}</CommandGroup>}
                   {others.length > 0 && (
-                    <CommandGroup heading="Your repositories">{others.map(item)}</CommandGroup>
+                    <CommandGroup
+                      heading={
+                        account
+                          ? `@${account}'s repositories, newest first`
+                          : "Your repositories, newest first"
+                      }
+                    >
+                      {others.map(item)}
+                    </CommandGroup>
                   )}
                 </>
               )}

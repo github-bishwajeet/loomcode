@@ -784,6 +784,8 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("github.repos"),
     projectId: z.string(),
     threadId: z.string().optional(),
+    /** Only this signed-in account's repos. */
+    account: z.string().min(1).max(100).optional(),
   }),
   /** Open issues of the project's GitHub repo (or the one picked in the GitHub window). */
   z.object({
@@ -1223,7 +1225,15 @@ export const Command = z.discriminatedUnion("type", [
   /** Wave 5: Linear / Jira credential status (Settings → Integrations). Secrets masked. */
   z.object({ type: z.literal("issues.status") }),
   /** Tech news and the status of the platforms developers use (cached for a few minutes). */
-  z.object({ type: z.literal("news.get"), refresh: z.boolean().optional() }),
+  z.object({
+    type: z.literal("news.get"),
+    refresh: z.boolean().optional(),
+    /** Platform ids to check; the popular ones when left out. */
+    platforms: z
+      .array(z.string().regex(/^[a-z0-9-]{1,40}$/))
+      .max(200)
+      .optional(),
+  }),
   /** Slack: whether it's connected, and as whom. */
   z.object({ type: z.literal("slack.status") }),
   /** Saves the user's Slack token after Slack accepts it. */
@@ -1242,6 +1252,8 @@ export const Command = z.discriminatedUnion("type", [
     limit: z.number().int().min(1).max(100).optional(),
   }),
   z.object({ type: z.literal("slack.search"), query: z.string().min(1).max(500) }),
+  /** Where the user was @mentioned in the last two weeks, and whether they answered. */
+  z.object({ type: z.literal("slack.mentions"), refresh: z.boolean().optional() }),
   /** Posts as the user, in a channel or as a reply in a thread. */
   z.object({
     type: z.literal("slack.post"),
@@ -1454,7 +1466,7 @@ export type PlatformStatus = {
   id: string;
   name: string;
   url: string;
-  group: "ai" | "code" | "cloud" | "work";
+  group: "ai" | "dev" | "cloud" | "data" | "comms" | "work" | "commerce";
   /** The worst ongoing impact ("none" when all is well). */
   impact: PlatformIncident["impact"];
   summary: string;
@@ -1469,7 +1481,12 @@ export type NewsResult = {
   at: number;
   items: NewsItem[];
   sources: NewsSource[];
+  /** The platforms asked for. */
   platforms: PlatformStatus[];
+  /** Every platform Rig can watch. */
+  catalog?: { id: string; name: string; group: PlatformStatus["group"]; popular: boolean }[];
+  /** Watched when the user hasn't picked any. */
+  defaults?: string[];
 };
 
 /** Settings → Integrations → Slack, and the Slack window in a thread. */
@@ -1491,22 +1508,40 @@ export type SlackChannel = {
   name: string;
   kind: "channel" | "private" | "group" | "dm";
   updated: number | null;
+  /** Newest message in the last week (from search), or null when quiet. */
+  lastActivity?: number | null;
+  topic?: string | null;
+  /** DMs: the other person's avatar and id. */
+  image?: string | null;
+  userId?: string | null;
 };
 
 export type SlackMessage = {
   ts: string;
   author: string;
+  authorId?: string | null;
+  authorImage?: string | null;
   text: string;
   at: number;
   replies: number;
   threadTs: string | null;
   link: string;
-  /** Search results only. */
+  reactions?: { name: string; count: number }[];
+  /** Search results and mentions only. */
   channel?: string;
   channelName?: string;
+  /** Mentions only: the user replied after it, or reacted to it. */
+  answered?: boolean;
 };
 
-export type SlackHistory = { channel: string; messages: SlackMessage[]; more: boolean };
+export type SlackHistory = {
+  channel: string;
+  messages: SlackMessage[];
+  more: boolean;
+  /** The signed-in user's Slack id. */
+  me?: string;
+};
+export type SlackMentions = { me: string; messages: SlackMessage[] };
 export type SlackSearchResult = { total: number; messages: SlackMessage[] };
 
 /** Known third-party surfaces Rig can detect / connect for issue & chat context. */

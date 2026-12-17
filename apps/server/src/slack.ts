@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type {
   SlackChannel,
   SlackHistory,
+  SlackMentions,
   SlackMessage,
   SlackSearchResult,
   SlackStatus,
@@ -177,6 +178,8 @@ export async function slackConnect(token: string): Promise<SlackStatus> {
   };
   writeFileSync(path(), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
   users = null;
+  activity = null;
+  mentionCache = null;
   return slackStatus();
 }
 
@@ -193,30 +196,33 @@ type SlackUser = {
   name: string;
   deleted?: boolean;
   is_bot?: boolean;
-  profile?: { display_name?: string; real_name?: string };
+  profile?: { display_name?: string; real_name?: string; image_48?: string; image_72?: string };
   real_name?: string;
 };
-let users: { at: number; byId: Map<string, string> } | null = null;
+type Person = { name: string; image: string | null };
+let users: { at: number; byId: Map<string, Person> } | null = null;
 
-async function userNames(token: string): Promise<Map<string, string>> {
+async function people(token: string): Promise<Map<string, Person>> {
   if (users && Date.now() - users.at < 10 * 60_000) return users.byId;
-  const byId = new Map<string, string>();
+  const byId = new Map<string, Person>();
   let cursor: string | undefined;
   for (let page = 0; page < 10; page++) {
     const { body } = await call<
       SlackReply & { members: SlackUser[]; response_metadata?: { next_cursor?: string } }
     >(token, "users.list", { limit: 500, cursor });
     for (const u of body.members)
-      byId.set(
-        u.id,
-        u.profile?.display_name || u.profile?.real_name || u.real_name || u.name || u.id,
-      );
+      byId.set(u.id, {
+        name: u.profile?.display_name || u.profile?.real_name || u.real_name || u.name || u.id,
+        image: u.profile?.image_72 ?? u.profile?.image_48 ?? null,
+      });
     cursor = body.response_metadata?.next_cursor || undefined;
     if (!cursor) break;
   }
   users = { at: Date.now(), byId };
   return byId;
 }
+
+const nameMap = (p: Map<string, Person>) => new Map([...p].map(([id, v]) => [id, v.name]));
 
 /** Slack's markup to plain text: mentions, channel links and links. */
 export function slackText(text: string, names: Map<string, string>): string {
@@ -229,6 +235,52 @@ export function slackText(text: string, names: Map<string, string>): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
+}
+
+// ---------- Recent activity ----------
+
+type SearchMatch = RawMessage & {
+  channel: { id: string; name?: string; is_im?: boolean; is_mpim?: boolean };
+  permalink?: string;
+};
+
+async function search(token: string, query: string, pages = 1, count = 100) {
+  const out: SearchMatch[] = [];
+  let total = 0;
+  for (let page = 1; page <= pages; page++) {
+    const { body } = await call<
+      SlackReply & {
+        messages: { total: number; matches: SearchMatch[]; paging?: { pages?: number } };
+      }
+    >(token, "search.messages", { query, count, page, sort: "timestamp" });
+    total = body.messages.total;
+    out.push(...body.messages.matches);
+    if (page >= (body.messages.paging?.pages ?? 1)) break;
+  }
+  return { total, matches: out };
+}
+
+const day = (daysAgo: number) =>
+  new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+
+let activity: { at: number; last: Map<string, number> } | null = null;
+
+/** When each conversation last had a message, from a search of the last week. */
+async function recentActivity(token: string, canSearch: boolean): Promise<Map<string, number>> {
+  if (!canSearch) return new Map();
+  if (activity && Date.now() - activity.at < 3 * 60_000) return activity.last;
+  const last = new Map<string, number>();
+  try {
+    const { matches } = await search(token, `after:${day(8)}`, 3);
+    for (const m of matches) {
+      const at = Math.round(Number(m.ts) * 1000);
+      if (at > (last.get(m.channel.id) ?? 0)) last.set(m.channel.id, at);
+    }
+  } catch {
+    // Activity is a nicety; the channel list works without it.
+  }
+  activity = { at: Date.now(), last };
+  return last;
 }
 
 // ---------- Channels and messages ----------
@@ -244,11 +296,14 @@ type RawChannel = {
   user?: string;
   updated?: number;
   purpose?: { value?: string };
+  topic?: { value?: string };
 };
+
+const canSearch = (s: SlackFile) => s.scopes.length === 0 || s.scopes.includes("search:read");
 
 export async function slackChannels(): Promise<SlackChannel[]> {
   const s = saved();
-  const names = await userNames(s.token);
+  const [who, last] = await Promise.all([people(s.token), recentActivity(s.token, canSearch(s))]);
   const out: SlackChannel[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 10; page++) {
@@ -263,8 +318,9 @@ export async function slackChannels(): Promise<SlackChannel[]> {
     for (const c of body.channels) {
       if (c.is_archived) continue;
       const kind = c.is_im ? "dm" : c.is_mpim ? "group" : c.is_private ? "private" : "channel";
+      const person = c.is_im ? who.get(c.user ?? "") : undefined;
       const name = c.is_im
-        ? (names.get(c.user ?? "") ?? c.user ?? "Direct message")
+        ? (person?.name ?? c.user ?? "Direct message")
         : c.is_mpim
           ? (c.name ?? "Group")
               .replace(/^mpdm-/, "")
@@ -272,12 +328,21 @@ export async function slackChannels(): Promise<SlackChannel[]> {
               .split("--")
               .join(", ")
           : (c.name ?? c.id);
-      out.push({ id: c.id, name, kind, updated: c.updated ?? null });
+      out.push({
+        id: c.id,
+        name,
+        kind,
+        updated: c.updated ?? null,
+        lastActivity: last.get(c.id) ?? null,
+        topic: c.topic?.value || c.purpose?.value || null,
+        image: person?.image ?? null,
+        userId: c.is_im ? (c.user ?? null) : null,
+      });
     }
     cursor = body.response_metadata?.next_cursor || undefined;
     if (!cursor) break;
   }
-  const rank = { channel: 0, private: 1, group: 2, dm: 3 } as const;
+  const rank = { channel: 0, private: 0, group: 1, dm: 1 } as const;
   out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.name.localeCompare(b.name));
   return out;
 }
@@ -286,29 +351,37 @@ type RawMessage = {
   ts: string;
   user?: string;
   username?: string;
-  bot_profile?: { name?: string };
+  bot_profile?: { name?: string; icons?: { image_72?: string; image_48?: string } };
   text?: string;
   thread_ts?: string;
   reply_count?: number;
   subtype?: string;
   files?: { name?: string }[];
+  reactions?: { name: string; count: number; users?: string[] }[];
 };
 
-function toMessage(m: RawMessage, names: Map<string, string>, base: string, channel: string) {
+function toMessage(m: RawMessage, who: Map<string, Person>, base: string, channel: string) {
   const files = (m.files ?? []).map((f) => f.name).filter(Boolean);
   const text =
-    slackText(m.text ?? "", names) + (files.length ? `\n[files: ${files.join(", ")}]` : "");
+    slackText(m.text ?? "", nameMap(who)) + (files.length ? `\n[files: ${files.join(", ")}]` : "");
+  const person = m.user ? who.get(m.user) : undefined;
   const msg: SlackMessage = {
     ts: m.ts,
-    author: m.user ? (names.get(m.user) ?? m.user) : (m.bot_profile?.name ?? m.username ?? "Slack"),
+    author: person?.name ?? (m.user || m.bot_profile?.name || m.username || "Slack"),
+    authorId: m.user ?? null,
+    authorImage:
+      person?.image ?? m.bot_profile?.icons?.image_72 ?? m.bot_profile?.icons?.image_48 ?? null,
     text,
     at: Math.round(Number(m.ts) * 1000),
     replies: m.reply_count ?? 0,
     threadTs: m.thread_ts ?? null,
+    reactions: (m.reactions ?? []).map((r) => ({ name: r.name, count: r.count })),
     link: `${base.replace(/\/$/, "")}/archives/${channel}/p${m.ts.replace(".", "")}`,
   };
   return msg;
 }
+
+const SHOWN_SUBTYPES = ["bot_message", "thread_broadcast", "file_share", "me_message"];
 
 /** The latest messages in a channel or DM (oldest first), or the replies of one thread. */
 export async function slackHistory(
@@ -316,8 +389,8 @@ export async function slackHistory(
   opts: { threadTs?: string; limit?: number } = {},
 ): Promise<SlackHistory> {
   const s = saved();
-  const names = await userNames(s.token);
-  const limit = Math.min(Math.max(opts.limit ?? 40, 1), 100);
+  const who = await people(s.token);
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 100);
   const { body } = opts.threadTs
     ? await call<SlackReply & { messages: RawMessage[]; has_more?: boolean }>(
         s.token,
@@ -329,39 +402,100 @@ export async function slackHistory(
         "conversations.history",
         { channel, limit },
       );
-  const shown = body.messages.filter(
-    (m) =>
-      !m.subtype ||
-      ["bot_message", "thread_broadcast", "file_share", "me_message"].includes(m.subtype),
-  );
-  const messages = shown.map((m) => toMessage(m, names, s.url, channel));
+  const shown = body.messages.filter((m) => !m.subtype || SHOWN_SUBTYPES.includes(m.subtype));
+  const messages = shown.map((m) => toMessage(m, who, s.url, channel));
   messages.sort((a, b) => a.at - b.at);
-  return { channel, messages, more: Boolean(body.has_more) };
+  return { channel, messages, more: Boolean(body.has_more), me: s.userId };
+}
+
+function channelLabel(c: SearchMatch["channel"]) {
+  return c.is_im ? "Direct message" : c.is_mpim ? "Group message" : `#${c.name ?? c.id}`;
 }
 
 export async function slackSearch(query: string): Promise<SlackSearchResult> {
   const s = saved();
-  const names = await userNames(s.token);
-  const { body } = await call<
-    SlackReply & {
-      messages: {
-        total: number;
-        matches: (RawMessage & {
-          channel: { id: string; name?: string; is_im?: boolean };
-          permalink?: string;
-        })[];
-      };
-    }
-  >(s.token, "search.messages", { query, count: 30, sort: "timestamp" });
+  const who = await people(s.token);
+  const { total, matches } = await search(s.token, query, 1, 30);
   return {
-    total: body.messages.total,
-    messages: body.messages.matches.map((m) => ({
-      ...toMessage(m, names, s.url, m.channel.id),
+    total,
+    messages: matches.map((m) => ({
+      ...toMessage(m, who, s.url, m.channel.id),
       ...(m.permalink ? { link: m.permalink } : {}),
+      threadTs: m.thread_ts ?? threadOf(m.permalink) ?? null,
       channel: m.channel.id,
-      channelName: m.channel.is_im ? "Direct message" : `#${m.channel.name ?? m.channel.id}`,
+      channelName: channelLabel(m.channel),
     })),
   };
+}
+
+/** A search hit's thread, from its permalink (…?thread_ts=…). */
+function threadOf(permalink?: string): string | null {
+  return permalink ? (/[?&]thread_ts=(\d+\.\d+)/.exec(permalink)?.[1] ?? null) : null;
+}
+
+let mentionCache: { at: number; value: SlackMentions } | null = null;
+
+/**
+ * Where the user was @mentioned in the last two weeks, and whether they answered: a reply of
+ * theirs later in the same thread (or, outside threads, later in the conversation), or a reaction
+ * on the message. Also DMs whose last message is someone else's.
+ */
+export async function slackMentions(refresh = false): Promise<SlackMentions> {
+  const s = saved();
+  if (!canSearch(s))
+    throw new SlackError(
+      "Finding mentions needs Slack's search:read permission. Add it to the app, reinstall it, and connect again.",
+    );
+  if (!refresh && mentionCache && Date.now() - mentionCache.at < 2 * 60_000)
+    return mentionCache.value;
+  const who = await people(s.token);
+  const { matches } = await search(s.token, `<@${s.userId}> after:${day(15)}`, 1, 40);
+  const mine = (m: RawMessage) => m.user === s.userId;
+  const items = matches.filter((m) => !mine(m)).slice(0, 30);
+
+  const answered = async (m: SearchMatch): Promise<boolean> => {
+    const root = m.thread_ts ?? threadOf(m.permalink) ?? m.ts;
+    try {
+      const { body } = await call<SlackReply & { messages: RawMessage[] }>(
+        s.token,
+        "conversations.replies",
+        { channel: m.channel.id, ts: root, limit: 100 },
+      );
+      const self = body.messages.find((x) => x.ts === m.ts);
+      if (self?.reactions?.some((r) => r.users?.includes(s.userId))) return true;
+      if (body.messages.some((x) => mine(x) && Number(x.ts) > Number(m.ts))) return true;
+      // Not in a thread: a message of theirs later in the conversation counts.
+      if (body.messages.length <= 1) {
+        const later = await call<SlackReply & { messages: RawMessage[] }>(
+          s.token,
+          "conversations.history",
+          { channel: m.channel.id, oldest: m.ts, limit: 50 },
+        );
+        return later.body.messages.some((x) => mine(x));
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const out: SlackMessage[] = [];
+  for (let i = 0; i < items.length; i += 4) {
+    const batch = items.slice(i, i + 4);
+    const done = await Promise.all(batch.map(answered));
+    for (const [j, m] of batch.entries())
+      out.push({
+        ...toMessage(m, who, s.url, m.channel.id),
+        ...(m.permalink ? { link: m.permalink } : {}),
+        threadTs: m.thread_ts ?? threadOf(m.permalink) ?? null,
+        channel: m.channel.id,
+        channelName: channelLabel(m.channel),
+        answered: done[j],
+      });
+  }
+  const value: SlackMentions = { me: s.userId, messages: out };
+  mentionCache = { at: Date.now(), value };
+  return value;
 }
 
 /** Posts as the user. */

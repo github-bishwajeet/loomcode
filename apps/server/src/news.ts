@@ -19,7 +19,8 @@ let fetcher: typeof fetch = (...a) => globalThis.fetch(...a);
 /** Tests swap the network out. */
 export function setNewsFetch(f: typeof fetch) {
   fetcher = f;
-  cache = null;
+  platformCache.clear();
+  feedCache = null;
 }
 
 async function get(url: string): Promise<Response> {
@@ -38,18 +39,22 @@ const text = async (url: string) => (await get(url)).text();
 type Feed = { id: string; name: string; load: () => Promise<NewsItem[]> };
 
 function decode(s: string): string {
-  return s
-    .replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, "$1")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(Number.parseInt(n, 16)))
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;|&#039;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .trim();
+  return (
+    s
+      .replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, "$1")
+      // A space, so "UTC</small><b>Resolved" doesn't run the words together.
+      .replace(/<[^>]+>/g, " ")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(Number.parseInt(n, 16)))
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;|&#039;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .trim()
+  );
 }
 
 const tag = (xml: string, name: string) =>
@@ -161,41 +166,581 @@ const FEEDS: Feed[] = [
 // ---------- Platform status ----------
 
 type Impact = PlatformIncident["impact"];
+type Group = PlatformStatus["group"];
 
-/** Pages on Atlassian Statuspage (or a compatible API): /api/v2/summary.json and incidents.json. */
-const STATUSPAGES: { id: string; name: string; url: string; group: PlatformStatus["group"] }[] = [
-  { id: "github", name: "GitHub", url: "https://www.githubstatus.com", group: "code" },
-  { id: "claude", name: "Claude", url: "https://status.claude.com", group: "ai" },
-  { id: "openai", name: "OpenAI", url: "https://status.openai.com", group: "ai" },
-  { id: "cursor", name: "Cursor", url: "https://status.cursor.com", group: "ai" },
-  { id: "cloudflare", name: "Cloudflare", url: "https://www.cloudflarestatus.com", group: "cloud" },
-  { id: "vercel", name: "Vercel", url: "https://www.vercel-status.com", group: "cloud" },
-  { id: "netlify", name: "Netlify", url: "https://www.netlifystatus.com", group: "cloud" },
-  { id: "supabase", name: "Supabase", url: "https://status.supabase.com", group: "cloud" },
+/**
+ * Every platform the News page can watch, and how to read its status page:
+ * - statuspage: Atlassian Statuspage's /api/v2 (or a compatible one), optionally one component
+ * - betterstack: Better Stack's /index.json
+ * - instatus: Instatus's /summary.json
+ * - rss: an incident feed (active ones are the recent items not marked resolved)
+ * - google: Google's incidents.json (Cloud, Firebase, Workspace)
+ */
+type Source =
+  | { kind: "statuspage"; component?: string }
+  | { kind: "betterstack" }
+  | { kind: "instatus" }
+  | { kind: "rss"; feed: string; listedIsActive?: boolean }
+  | { kind: "google"; feed: string }
+  | { kind: "slack" }
+  | { kind: "aws" };
+
+type Platform = { id: string; name: string; group: Group; url: string; popular?: boolean } & {
+  source: Source;
+};
+
+const sp = (component?: string): Source => ({ kind: "statuspage", component });
+const bs: Source = { kind: "betterstack" };
+
+export const PLATFORMS: Platform[] = [
+  // AI
   {
-    id: "digitalocean",
-    name: "DigitalOcean",
-    url: "https://status.digitalocean.com",
-    group: "cloud",
+    id: "openai",
+    name: "OpenAI (ChatGPT, API)",
+    group: "ai",
+    url: "https://status.openai.com",
+    source: sp(),
+    popular: true,
   },
-  { id: "npm", name: "npm", url: "https://status.npmjs.org", group: "code" },
-  { id: "docker", name: "Docker", url: "https://www.dockerstatus.com", group: "code" },
+  {
+    id: "claude",
+    name: "Claude",
+    group: "ai",
+    url: "https://status.claude.com",
+    source: sp(),
+    popular: true,
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    group: "ai",
+    url: "https://status.cursor.com",
+    source: sp(),
+    popular: true,
+  },
+  {
+    id: "windsurf",
+    name: "Windsurf",
+    group: "ai",
+    url: "https://status.windsurf.com",
+    source: sp(),
+  },
+  { id: "mistral", name: "Mistral", group: "ai", url: "https://status.mistral.ai", source: sp() },
+  { id: "groq", name: "Groq", group: "ai", url: "https://groqstatus.com", source: sp() },
+  {
+    id: "perplexity",
+    name: "Perplexity",
+    group: "ai",
+    url: "https://status.perplexity.com",
+    source: sp(),
+  },
+  { id: "cohere", name: "Cohere", group: "ai", url: "https://status.cohere.com", source: sp() },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    group: "ai",
+    url: "https://status.deepseek.com",
+    source: { kind: "rss", feed: "https://status.deepseek.com/history.rss" },
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    group: "ai",
+    url: "https://status.openrouter.ai",
+    source: { kind: "rss", feed: "https://status.openrouter.ai/history.rss" },
+  },
+  {
+    id: "huggingface",
+    name: "Hugging Face",
+    group: "ai",
+    url: "https://status.huggingface.co",
+    source: bs,
+  },
+  {
+    id: "together",
+    name: "Together AI",
+    group: "ai",
+    url: "https://status.together.ai",
+    source: bs,
+  },
+  {
+    id: "replicate",
+    name: "Replicate",
+    group: "ai",
+    url: "https://www.cloudflarestatus.com",
+    source: sp("Replicate"),
+  },
+  {
+    id: "fal",
+    name: "fal",
+    group: "ai",
+    url: "https://status.fal.ai",
+    source: { kind: "instatus" },
+  },
+  { id: "modal", name: "Modal", group: "ai", url: "https://status.modal.com", source: bs },
+  { id: "runpod", name: "Runpod", group: "ai", url: "https://uptime.runpod.io", source: bs },
+  {
+    id: "elevenlabs",
+    name: "ElevenLabs",
+    group: "ai",
+    url: "https://status.elevenlabs.io",
+    source: sp(),
+  },
+  {
+    id: "deepgram",
+    name: "Deepgram",
+    group: "ai",
+    url: "https://status.deepgram.com",
+    source: sp(),
+  },
+  {
+    id: "assemblyai",
+    name: "AssemblyAI",
+    group: "ai",
+    url: "https://status.assemblyai.com",
+    source: sp(),
+  },
+  {
+    id: "stability",
+    name: "Stability AI",
+    group: "ai",
+    url: "https://status.stability.ai",
+    source: sp(),
+  },
+  { id: "runway", name: "Runway", group: "ai", url: "https://status.runwayml.com", source: sp() },
+  {
+    id: "pinecone",
+    name: "Pinecone",
+    group: "ai",
+    url: "https://status.pinecone.io",
+    source: sp(),
+  },
+  { id: "vapi", name: "Vapi", group: "ai", url: "https://status.vapi.ai", source: bs },
+  { id: "lovable", name: "Lovable", group: "ai", url: "https://status.lovable.dev", source: sp() },
+  { id: "bolt", name: "Bolt", group: "ai", url: "https://status.bolt.new", source: sp() },
+  { id: "replit", name: "Replit", group: "ai", url: "https://status.replit.com", source: sp() },
+  // Code and tools
+  {
+    id: "github",
+    name: "GitHub",
+    group: "dev",
+    url: "https://www.githubstatus.com",
+    source: sp(),
+    popular: true,
+  },
+  {
+    id: "gitlab",
+    name: "GitLab",
+    group: "dev",
+    url: "https://status.gitlab.com",
+    source: { kind: "rss", feed: "https://status.gitlab.com/pages/5b36dc6502d06804c08349f7/rss" },
+  },
   {
     id: "bitbucket",
     name: "Bitbucket",
+    group: "dev",
     url: "https://bitbucket.status.atlassian.com",
-    group: "code",
+    source: sp(),
   },
-  { id: "linear", name: "Linear", url: "https://linearstatus.com", group: "work" },
-  { id: "figma", name: "Figma", url: "https://status.figma.com", group: "work" },
-  { id: "discord", name: "Discord", url: "https://discordstatus.com", group: "work" },
+  {
+    id: "npm",
+    name: "npm",
+    group: "dev",
+    url: "https://status.npmjs.org",
+    source: sp(),
+    popular: true,
+  },
+  { id: "pypi", name: "PyPI", group: "dev", url: "https://status.python.org", source: sp() },
+  { id: "docker", name: "Docker", group: "dev", url: "https://www.dockerstatus.com", source: sp() },
+  {
+    id: "circleci",
+    name: "CircleCI",
+    group: "dev",
+    url: "https://status.circleci.com",
+    source: sp(),
+  },
+  {
+    id: "buildkite",
+    name: "Buildkite",
+    group: "dev",
+    url: "https://www.buildkitestatus.com",
+    source: sp(),
+  },
+  {
+    id: "travis",
+    name: "Travis CI",
+    group: "dev",
+    url: "https://www.traviscistatus.com",
+    source: sp(),
+  },
+  { id: "bitrise", name: "Bitrise", group: "dev", url: "https://status.bitrise.io", source: sp() },
+  { id: "expo", name: "Expo", group: "dev", url: "https://status.expo.dev", source: sp() },
+  { id: "codecov", name: "Codecov", group: "dev", url: "https://status.codecov.com", source: sp() },
+  { id: "snyk", name: "Snyk", group: "dev", url: "https://status.snyk.io", source: sp() },
+  { id: "sentry", name: "Sentry", group: "dev", url: "https://status.sentry.io", source: sp() },
+  {
+    id: "datadog",
+    name: "Datadog",
+    group: "dev",
+    url: "https://status.datadoghq.com",
+    source: { kind: "rss", feed: "https://status.datadoghq.com/history.rss" },
+  },
+  {
+    id: "newrelic",
+    name: "New Relic",
+    group: "dev",
+    url: "https://status.newrelic.com",
+    source: sp(),
+  },
+  {
+    id: "grafana",
+    name: "Grafana Cloud",
+    group: "dev",
+    url: "https://status.grafana.com",
+    source: sp(),
+  },
+  {
+    id: "posthog",
+    name: "PostHog",
+    group: "dev",
+    url: "https://www.posthogstatus.com",
+    source: { kind: "rss", feed: "https://www.posthogstatus.com/feed.rss" },
+  },
+  {
+    id: "launchdarkly",
+    name: "LaunchDarkly",
+    group: "dev",
+    url: "https://status.launchdarkly.com",
+    source: sp(),
+  },
+  { id: "postman", name: "Postman", group: "dev", url: "https://status.postman.com", source: sp() },
+  { id: "jfrog", name: "JFrog", group: "dev", url: "https://status.jfrog.io", source: sp() },
+  { id: "clerk", name: "Clerk", group: "dev", url: "https://status.clerk.com", source: sp() },
+  {
+    id: "codesandbox",
+    name: "CodeSandbox",
+    group: "dev",
+    url: "https://status.codesandbox.io",
+    source: bs,
+  },
+  {
+    id: "trigger",
+    name: "Trigger.dev",
+    group: "dev",
+    url: "https://status.trigger.dev",
+    source: bs,
+  },
+  { id: "inngest", name: "Inngest", group: "dev", url: "https://status.inngest.com", source: sp() },
+  {
+    id: "temporal",
+    name: "Temporal Cloud",
+    group: "dev",
+    url: "https://status.temporal.io",
+    source: sp(),
+  },
+  // Cloud and hosting
+  {
+    id: "aws",
+    name: "AWS",
+    group: "cloud",
+    url: "https://health.aws.amazon.com/health/status",
+    source: { kind: "aws" },
+    popular: true,
+  },
+  {
+    id: "gcp",
+    name: "Google Cloud",
+    group: "cloud",
+    url: "https://status.cloud.google.com",
+    source: { kind: "google", feed: "https://status.cloud.google.com/incidents.json" },
+    popular: true,
+  },
+  {
+    id: "azure",
+    name: "Azure",
+    group: "cloud",
+    url: "https://azure.status.microsoft",
+    source: {
+      kind: "rss",
+      feed: "https://azure.status.microsoft/en-us/status/feed/",
+      listedIsActive: true,
+    },
+    popular: true,
+  },
+  {
+    id: "cloudflare",
+    name: "Cloudflare",
+    group: "cloud",
+    url: "https://www.cloudflarestatus.com",
+    source: sp(),
+    popular: true,
+  },
+  {
+    id: "vercel",
+    name: "Vercel",
+    group: "cloud",
+    url: "https://www.vercel-status.com",
+    source: sp(),
+    popular: true,
+  },
+  {
+    id: "netlify",
+    name: "Netlify",
+    group: "cloud",
+    url: "https://www.netlifystatus.com",
+    source: sp(),
+  },
+  { id: "render", name: "Render", group: "cloud", url: "https://status.render.com", source: sp() },
+  { id: "fly", name: "Fly.io", group: "cloud", url: "https://status.flyio.net", source: sp() },
+  {
+    id: "digitalocean",
+    name: "DigitalOcean",
+    group: "cloud",
+    url: "https://status.digitalocean.com",
+    source: sp(),
+  },
+  {
+    id: "linode",
+    name: "Linode (Akamai Cloud)",
+    group: "cloud",
+    url: "https://status.linode.com",
+    source: sp(),
+  },
+  {
+    id: "akamai",
+    name: "Akamai",
+    group: "cloud",
+    url: "https://www.akamaistatus.com",
+    source: sp(),
+  },
+  {
+    id: "firebase",
+    name: "Firebase",
+    group: "cloud",
+    url: "https://status.firebase.google.com",
+    source: { kind: "google", feed: "https://status.firebase.google.com/incidents.json" },
+  },
+  { id: "bunny", name: "bunny.net", group: "cloud", url: "https://status.bunny.net", source: sp() },
+  {
+    id: "cloudinary",
+    name: "Cloudinary",
+    group: "cloud",
+    url: "https://status.cloudinary.com",
+    source: sp(),
+  },
+  { id: "wasabi", name: "Wasabi", group: "cloud", url: "https://status.wasabi.com", source: sp() },
+  { id: "mux", name: "Mux", group: "cloud", url: "https://status.mux.com", source: sp() },
+  {
+    id: "livekit",
+    name: "LiveKit",
+    group: "cloud",
+    url: "https://status.livekit.io",
+    source: sp(),
+  },
+  { id: "pusher", name: "Pusher", group: "cloud", url: "https://status.pusher.com", source: sp() },
+  { id: "ably", name: "Ably", group: "cloud", url: "https://status.ably.com", source: sp() },
+  // Databases
+  {
+    id: "supabase",
+    name: "Supabase",
+    group: "data",
+    url: "https://status.supabase.com",
+    source: sp(),
+    popular: true,
+  },
+  {
+    id: "mongodb",
+    name: "MongoDB Atlas",
+    group: "data",
+    url: "https://status.mongodb.com",
+    source: sp(),
+  },
+  {
+    id: "planetscale",
+    name: "PlanetScale",
+    group: "data",
+    url: "https://www.planetscalestatus.com",
+    source: sp(),
+  },
+  {
+    id: "upstash",
+    name: "Upstash",
+    group: "data",
+    url: "https://status.upstash.com",
+    source: sp(),
+  },
+  {
+    id: "cockroach",
+    name: "CockroachDB Cloud",
+    group: "data",
+    url: "https://status.cockroachlabs.cloud",
+    source: sp(),
+  },
+  { id: "convex", name: "Convex", group: "data", url: "https://status.convex.dev", source: sp() },
+  { id: "turso", name: "Turso", group: "data", url: "https://status.turso.tech", source: bs },
+  {
+    id: "elastic",
+    name: "Elastic Cloud",
+    group: "data",
+    url: "https://status.elastic.co",
+    source: sp(),
+  },
+  // Messaging
+  {
+    id: "slack",
+    name: "Slack",
+    group: "comms",
+    url: "https://slack-status.com",
+    source: { kind: "slack" },
+    popular: true,
+  },
+  {
+    id: "discord",
+    name: "Discord",
+    group: "comms",
+    url: "https://discordstatus.com",
+    source: sp(),
+  },
+  { id: "zoom", name: "Zoom", group: "comms", url: "https://www.zoomstatus.com", source: sp() },
+  {
+    id: "twilio",
+    name: "Twilio (and SendGrid)",
+    group: "comms",
+    url: "https://status.twilio.com",
+    source: sp(),
+  },
+  { id: "resend", name: "Resend", group: "comms", url: "https://resend-status.com", source: sp() },
+  {
+    id: "mailgun",
+    name: "Mailgun",
+    group: "comms",
+    url: "https://status.mailgun.com",
+    source: sp(),
+  },
+  // Work
+  {
+    id: "workspace",
+    name: "Google Workspace",
+    group: "work",
+    url: "https://www.google.com/appsstatus/dashboard",
+    source: { kind: "google", feed: "https://www.google.com/appsstatus/dashboard/incidents.json" },
+  },
+  {
+    id: "jira",
+    name: "Jira",
+    group: "work",
+    url: "https://jira-software.status.atlassian.com",
+    source: sp(),
+  },
+  {
+    id: "confluence",
+    name: "Confluence",
+    group: "work",
+    url: "https://confluence.status.atlassian.com",
+    source: sp(),
+  },
+  { id: "linear", name: "Linear", group: "work", url: "https://linearstatus.com", source: sp() },
+  {
+    id: "notion",
+    name: "Notion",
+    group: "work",
+    url: "https://www.notion-status.com",
+    source: sp(),
+  },
+  { id: "figma", name: "Figma", group: "work", url: "https://status.figma.com", source: sp() },
+  { id: "asana", name: "Asana", group: "work", url: "https://status.asana.com", source: sp() },
+  { id: "miro", name: "Miro", group: "work", url: "https://status.miro.com", source: sp() },
+  { id: "canva", name: "Canva", group: "work", url: "https://www.canvastatus.com", source: sp() },
+  {
+    id: "dropbox",
+    name: "Dropbox",
+    group: "work",
+    url: "https://status.dropbox.com",
+    source: sp(),
+  },
+  {
+    id: "hubspot",
+    name: "HubSpot",
+    group: "work",
+    url: "https://status.hubspot.com",
+    source: sp(),
+  },
+  { id: "framer", name: "Framer", group: "work", url: "https://www.framerstatus.com", source: bs },
+  {
+    id: "webflow",
+    name: "Webflow",
+    group: "work",
+    url: "https://status.webflow.com",
+    source: sp(),
+  },
+  {
+    id: "mixpanel",
+    name: "Mixpanel",
+    group: "work",
+    url: "https://www.mixpanelstatus.com",
+    source: sp(),
+  },
+  {
+    id: "segment",
+    name: "Segment",
+    group: "work",
+    url: "https://status.segment.com",
+    source: sp(),
+  },
+  // Payments and shops
+  {
+    id: "shopify",
+    name: "Shopify",
+    group: "commerce",
+    url: "https://www.shopifystatus.com",
+    source: sp(),
+  },
+  {
+    id: "square",
+    name: "Square",
+    group: "commerce",
+    url: "https://www.issquareup.com",
+    source: sp(),
+  },
+  { id: "plaid", name: "Plaid", group: "commerce", url: "https://status.plaid.com", source: sp() },
+  {
+    id: "coinbase",
+    name: "Coinbase",
+    group: "commerce",
+    url: "https://status.coinbase.com",
+    source: sp(),
+  },
+  { id: "wix", name: "Wix", group: "commerce", url: "https://status.wix.com", source: sp() },
+  {
+    id: "squarespace",
+    name: "Squarespace",
+    group: "commerce",
+    url: "https://status.squarespace.com",
+    source: sp(),
+  },
 ];
+
+export const DEFAULT_PLATFORMS = PLATFORMS.filter((p) => p.popular).map((p) => p.id);
 
 const RECENT = 48 * 3600_000;
 const RANK: Record<Impact, number> = { none: 0, maintenance: 1, minor: 2, major: 3, critical: 4 };
 
 function worst(list: PlatformIncident[]): Impact {
   return list.reduce<Impact>((w, i) => (RANK[i.impact] > RANK[w] ? i.impact : w), "none");
+}
+
+type Read = Pick<PlatformStatus, "impact" | "summary" | "active" | "recent">;
+
+function allClear(active: PlatformIncident[], recent: PlatformIncident[] = []): Read {
+  const impact = worst(active);
+  return {
+    impact,
+    summary: active.length
+      ? `${active.length} ongoing incident${active.length === 1 ? "" : "s"}`
+      : "All Systems Operational",
+    active,
+    recent,
+  };
 }
 
 type SpIncident = {
@@ -208,6 +753,7 @@ type SpIncident = {
   resolved_at?: string | null;
   shortlink?: string;
   incident_updates?: { body: string }[];
+  components?: { name: string }[];
 };
 
 function spIncident(i: SpIncident, page: string): PlatformIncident {
@@ -227,35 +773,203 @@ function spIncident(i: SpIncident, page: string): PlatformIncident {
   };
 }
 
-async function statuspage(p: (typeof STATUSPAGES)[number]): Promise<PlatformStatus> {
+const COMPONENT: Record<string, Impact> = {
+  operational: "none",
+  degraded_performance: "minor",
+  partial_outage: "major",
+  major_outage: "critical",
+  under_maintenance: "maintenance",
+};
+
+async function statuspage(url: string, component?: string): Promise<Read> {
   const [summary, history] = await Promise.all([
-    json<{ status: { indicator: string; description: string }; incidents?: SpIncident[] }>(
-      `${p.url}/api/v2/summary.json`,
-    ),
-    json<{ incidents?: SpIncident[] }>(`${p.url}/api/v2/incidents.json`).catch(() => ({
+    json<{
+      status: { indicator: string; description: string };
+      incidents?: SpIncident[];
+      components?: { name: string; status: string }[];
+    }>(`${url}/api/v2/summary.json`),
+    json<{ incidents?: SpIncident[] }>(`${url}/api/v2/incidents.json`).catch(() => ({
       incidents: [] as SpIncident[],
     })),
   ]);
-  const active = (summary.incidents ?? []).map((i) => spIncident(i, p.url));
+  // One service on someone else's page (Replicate on Cloudflare's).
+  const about = (i: SpIncident) =>
+    !component ||
+    (i.components ?? []).some((c) => c.name.toLowerCase() === component.toLowerCase());
+  const active = (summary.incidents ?? []).filter(about).map((i) => spIncident(i, url));
   const recent = (history.incidents ?? [])
-    .filter((i) => ["resolved", "postmortem"].includes(i.status))
-    .map((i) => spIncident(i, p.url))
+    .filter((i) => ["resolved", "postmortem"].includes(i.status) && about(i))
+    .map((i) => spIncident(i, url))
     .filter((i) => Date.now() - (i.resolvedAt ?? i.updatedAt) < RECENT);
+  if (component) {
+    const c = summary.components?.find((x) => x.name.toLowerCase() === component.toLowerCase());
+    const impact = c ? (COMPONENT[c.status] ?? "minor") : worst(active);
+    return {
+      impact: RANK[impact] >= RANK[worst(active)] ? impact : worst(active),
+      summary: impact === "none" ? "All Systems Operational" : (c?.status ?? "").replace(/_/g, " "),
+      active,
+      recent,
+    };
+  }
   const indicator = summary.status.indicator as Impact;
   return {
-    id: p.id,
-    name: p.name,
-    url: p.url,
-    group: p.group,
     impact: RANK[indicator] !== undefined ? indicator : worst(active),
     summary: summary.status.description,
     active,
     recent,
-    error: null,
   };
 }
 
-async function slackPlatform(): Promise<PlatformStatus> {
+async function betterstack(url: string): Promise<Read> {
+  type Item = { id: string; type: string; attributes: Record<string, unknown> };
+  const r = await json<{
+    data: { attributes: { aggregate_state: string } };
+    included?: Item[];
+  }>(`${url}/index.json`);
+  const reports = (r.included ?? []).filter((i) => i.type === "status_report");
+  const conv = (i: Item): PlatformIncident => {
+    const a = i.attributes as {
+      title?: string;
+      aggregate_state?: string;
+      starts_at?: string;
+      ends_at?: string | null;
+      report_type?: string;
+    };
+    const state = a.aggregate_state ?? "degraded";
+    return {
+      id: i.id,
+      title: a.title ?? "Incident",
+      status:
+        state === "resolved"
+          ? "resolved"
+          : a.report_type === "maintenance"
+            ? "maintenance"
+            : "ongoing",
+      impact:
+        state === "downtime"
+          ? "major"
+          : state === "maintenance"
+            ? "maintenance"
+            : state === "resolved"
+              ? "none"
+              : "minor",
+      startedAt: Date.parse(a.starts_at ?? "") || Date.now(),
+      updatedAt: Date.parse(a.ends_at ?? a.starts_at ?? "") || Date.now(),
+      resolvedAt: a.ends_at ? Date.parse(a.ends_at) : null,
+      url,
+      update: null,
+    };
+  };
+  const all = reports.map(conv);
+  const active = all.filter((i) => i.status !== "resolved" && !i.resolvedAt);
+  const recent = all.filter((i) => i.resolvedAt && Date.now() - i.resolvedAt < RECENT);
+  const state = r.data.attributes.aggregate_state;
+  const impact: Impact =
+    state === "downtime"
+      ? "major"
+      : state === "degraded"
+        ? "minor"
+        : state === "maintenance"
+          ? "maintenance"
+          : worst(active);
+  return { ...allClear(active, recent), impact };
+}
+
+async function instatus(url: string): Promise<Read> {
+  type Inc = {
+    id?: string;
+    name?: string;
+    started?: string;
+    status?: string;
+    impact?: string;
+    url?: string;
+  };
+  const r = await json<{
+    page: { status: string };
+    activeIncidents?: Inc[];
+    activeMaintenances?: Inc[];
+  }>(`${url}/summary.json`);
+  const conv = (i: Inc, maintenance = false): PlatformIncident => ({
+    id: i.id ?? i.name ?? "incident",
+    title: i.name ?? "Incident",
+    status: (i.status ?? "ongoing").toLowerCase(),
+    impact: maintenance ? "maintenance" : /major|outage/i.test(i.impact ?? "") ? "major" : "minor",
+    startedAt: Date.parse(i.started ?? "") || Date.now(),
+    updatedAt: Date.parse(i.started ?? "") || Date.now(),
+    resolvedAt: null,
+    url: i.url ?? url,
+    update: null,
+  });
+  const active = [
+    ...(r.activeIncidents ?? []).map((i) => conv(i)),
+    ...(r.activeMaintenances ?? []).map((i) => conv(i, true)),
+  ];
+  const s = r.page.status;
+  const impact: Impact =
+    s === "MAJOROUTAGE"
+      ? "major"
+      : s === "HASISSUES" || s === "PARTIALOUTAGE"
+        ? "minor"
+        : s === "UNDERMAINTENANCE"
+          ? "maintenance"
+          : worst(active);
+  return { ...allClear(active), impact };
+}
+
+const STAGE = [
+  "scheduled",
+  "investigating",
+  "identified",
+  "in progress",
+  "verifying",
+  "monitoring",
+];
+
+/** An incident feed: items not marked resolved from the last three days are ongoing. */
+async function rss(feed: string, page: string, listedIsActive = false): Promise<Read> {
+  const xml = await text(feed);
+  const items = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) ?? [];
+  const all = items.slice(0, 30).map<PlatformIncident>((b) => {
+    const title = decode(tag(b, "title") ?? "Incident");
+    const link = decode(tag(b, "link") ?? "") || page;
+    // Escaped HTML comes back as tags after decoding; drop those too.
+    const body = decode(tag(b, "description") ?? "").replace(/<[^>]+>/g, " ");
+    const at = Date.parse(decode(tag(b, "pubDate") ?? "")) || Date.now();
+    // Feeds that list every update: "Investigating - …", "Resolved - …".
+    const labels = [
+      ...body.matchAll(
+        /\b(Investigating|Identified|Monitoring|Resolved|Completed|Verifying|Scheduled|In progress)\s+-/g,
+      ),
+    ];
+    // Some feeds list updates newest first, others oldest first: any "Resolved" settles it.
+    const said = labels.map((l) => l[1]?.toLowerCase() ?? "");
+    const status =
+      said.find((l) => l === "resolved" || l === "completed") ??
+      // Incidents move forward, so the furthest stage is the current one either way.
+      [...said].sort((x, y) => STAGE.indexOf(y) - STAGE.indexOf(x))[0] ??
+      /Status:\s*([A-Za-z ]+?)(?:\s{2,}|[.\n]|Affected|$)/i.exec(body)?.[1]?.trim().toLowerCase() ??
+      (/\b(resolved|completed)\b/i.test(`${title} ${body.slice(0, 300)}`) ? "resolved" : "ongoing");
+    const resolved = !listedIsActive && /resolved|completed|postmortem/.test(status);
+    return {
+      id: link,
+      title,
+      status: resolved ? "resolved" : status,
+      impact: /outage|unavailable|down\b/i.test(title) ? "major" : "minor",
+      startedAt: at,
+      updatedAt: at,
+      resolvedAt: resolved ? at : null,
+      url: link,
+      update: body.replace(/\s+/g, " ").slice(0, 500) || null,
+    };
+  });
+  const active = all.filter(
+    (i) => !i.resolvedAt && (listedIsActive || Date.now() - i.updatedAt < 3 * 86_400_000),
+  );
+  const recent = all.filter((i) => i.resolvedAt && Date.now() - i.resolvedAt < RECENT);
+  return allClear(active, recent);
+}
+
+async function slackStatusPage(): Promise<Read> {
   type SlackIncident = {
     id: number;
     title: string;
@@ -281,20 +995,15 @@ async function slackPlatform(): Promise<PlatformStatus> {
   }));
   const impact = worst(active);
   return {
-    id: "slack",
-    name: "Slack",
-    url: "https://slack-status.com",
-    group: "work",
     impact,
     summary: impact === "none" ? "All Systems Operational" : "Having trouble",
     active,
     recent: [],
-    error: null,
   };
 }
 
-async function googleCloud(): Promise<PlatformStatus> {
-  type GcpIncident = {
+async function google(feed: string, page: string): Promise<Read> {
+  type GIncident = {
     id: string;
     external_desc: string;
     begin: string;
@@ -302,38 +1011,27 @@ async function googleCloud(): Promise<PlatformStatus> {
     modified: string;
     severity: "low" | "medium" | "high";
     uri: string;
-    status_impact?: string;
     most_recent_update?: { text?: string; status?: string };
   };
-  const list = await json<GcpIncident[]>("https://status.cloud.google.com/incidents.json");
-  const conv = (i: GcpIncident): PlatformIncident => ({
+  const list = await json<GIncident[]>(feed);
+  const conv = (i: GIncident): PlatformIncident => ({
     id: i.id,
-    title: i.external_desc,
+    title: i.external_desc.replace(/^\*\*Title\*\*\s*/i, "").split("\n")[0] ?? "Incident",
     status: i.end ? "resolved" : (i.most_recent_update?.status ?? "ongoing").toLowerCase(),
     impact: i.severity === "high" ? "major" : i.severity === "medium" ? "minor" : "none",
     startedAt: Date.parse(i.begin),
     updatedAt: Date.parse(i.modified),
     resolvedAt: i.end ? Date.parse(i.end) : null,
-    url: `https://status.cloud.google.com/${i.uri}`,
+    url: `${page}/${i.uri}`,
     update: i.most_recent_update?.text?.slice(0, 500) ?? null,
   });
-  const active = list.filter((i) => !i.end).map(conv);
-  const recent = list.filter((i) => i.end && Date.now() - Date.parse(i.end) < RECENT).map(conv);
-  const impact = worst(active);
-  return {
-    id: "gcp",
-    name: "Google Cloud",
-    url: "https://status.cloud.google.com",
-    group: "cloud",
-    impact,
-    summary: active.length ? `${active.length} ongoing` : "All Systems Operational",
-    active,
-    recent,
-    error: null,
-  };
+  return allClear(
+    list.filter((i) => !i.end).map(conv),
+    list.filter((i) => i.end && Date.now() - Date.parse(i.end) < RECENT).map(conv),
+  );
 }
 
-async function aws(): Promise<PlatformStatus> {
+async function aws(): Promise<Read> {
   type AwsEvent = {
     date: string;
     arn: string;
@@ -353,122 +1051,127 @@ async function aws(): Promise<PlatformStatus> {
     .decode(buf)
     .replace(/^\uFEFF/, "");
   const events = body.trim() ? (JSON.parse(body) as AwsEvent[]) : [];
-  const active = events.map<PlatformIncident>((e) => {
-    const last = e.event_log?.at(-1);
-    const level = Number(e.status);
-    return {
-      id: e.arn,
-      title: `${e.service_name} (${e.region_name}): ${e.summary}`,
-      status: "ongoing",
-      impact: level >= 3 ? "major" : level === 2 ? "minor" : "none",
-      startedAt: Number(e.date) * 1000,
-      updatedAt: last ? last.timestamp * 1000 : Number(e.date) * 1000,
-      resolvedAt: null,
-      url: "https://health.aws.amazon.com/health/status",
-      update: last?.message?.slice(0, 500) ?? null,
-    };
-  });
-  const impact = worst(active);
-  return {
-    id: "aws",
-    name: "AWS",
-    url: "https://health.aws.amazon.com/health/status",
-    group: "cloud",
-    impact,
-    summary: active.length ? `${active.length} ongoing` : "All Systems Operational",
-    active,
-    recent: [],
-    error: null,
-  };
+  return allClear(
+    events.map<PlatformIncident>((e) => {
+      const last = e.event_log?.at(-1);
+      const level = Number(e.status);
+      return {
+        id: e.arn,
+        title: `${e.service_name} (${e.region_name}): ${e.summary}`,
+        status: "ongoing",
+        impact: level >= 3 ? "major" : level === 2 ? "minor" : "none",
+        startedAt: Number(e.date) * 1000,
+        updatedAt: last ? last.timestamp * 1000 : Number(e.date) * 1000,
+        resolvedAt: null,
+        url: "https://health.aws.amazon.com/health/status",
+        update: last?.message?.slice(0, 500) ?? null,
+      };
+    }),
+  );
 }
 
-const PLATFORMS: {
-  id: string;
-  name: string;
-  url: string;
-  group: PlatformStatus["group"];
-  load: () => Promise<PlatformStatus>;
-}[] = [
-  ...STATUSPAGES.map((p) => ({ ...p, load: () => statuspage(p) })),
-  {
-    id: "slack",
-    name: "Slack",
-    url: "https://slack-status.com",
-    group: "work",
-    load: slackPlatform,
-  },
-  {
-    id: "gcp",
-    name: "Google Cloud",
-    url: "https://status.cloud.google.com",
-    group: "cloud",
-    load: googleCloud,
-  },
-  {
-    id: "aws",
-    name: "AWS",
-    url: "https://health.aws.amazon.com/health/status",
-    group: "cloud",
-    load: aws,
-  },
-];
+function read(p: Platform): Promise<Read> {
+  const s = p.source;
+  switch (s.kind) {
+    case "statuspage":
+      return statuspage(p.url, s.component);
+    case "betterstack":
+      return betterstack(p.url);
+    case "instatus":
+      return instatus(p.url);
+    case "rss":
+      return rss(s.feed, p.url, s.listedIsActive);
+    case "google":
+      return google(s.feed, p.url);
+    case "slack":
+      return slackStatusPage();
+    case "aws":
+      return aws();
+  }
+}
 
-// ---------- Both, cached ----------
+// ---------- Cached ----------
 
-let cache: { at: number; value: NewsResult } | null = null;
-let inflight: Promise<NewsResult> | null = null;
+const platformCache = new Map<string, { at: number; value: PlatformStatus }>();
+let feedCache: { at: number; items: NewsItem[]; sources: NewsSource[] } | null = null;
 
-async function load(): Promise<NewsResult> {
+async function platformStatus(p: Platform, refresh: boolean): Promise<PlatformStatus> {
+  const hit = platformCache.get(p.id);
+  if (!refresh && hit && Date.now() - hit.at < TTL) return hit.value;
+  const base = { id: p.id, name: p.name, url: p.url, group: p.group };
+  let value: PlatformStatus;
+  try {
+    value = { ...base, ...(await read(p)), error: null };
+  } catch (e) {
+    value = {
+      ...base,
+      impact: "none",
+      summary: "Couldn't check",
+      active: [],
+      recent: [],
+      error: (e as Error).message,
+    };
+  }
+  platformCache.set(p.id, { at: Date.now(), value });
+  return value;
+}
+
+async function feeds(refresh: boolean) {
+  if (!refresh && feedCache && Date.now() - feedCache.at < TTL) return feedCache;
   const sources: NewsSource[] = [];
-  const [news, platforms] = await Promise.all([
-    Promise.all(
-      FEEDS.map(async (f) => {
-        try {
-          const items = await f.load();
-          sources.push({ id: f.id, name: f.name, ok: true, error: null });
-          return items;
-        } catch (e) {
-          sources.push({ id: f.id, name: f.name, ok: false, error: (e as Error).message });
-          return [];
-        }
-      }),
-    ),
-    Promise.all(
-      PLATFORMS.map(async (p) => {
-        try {
-          return await p.load();
-        } catch (e) {
-          return {
-            id: p.id,
-            name: p.name,
-            url: p.url,
-            group: p.group,
-            impact: "none",
-            summary: "Couldn't check",
-            active: [],
-            recent: [],
-            error: (e as Error).message,
-          } satisfies PlatformStatus;
-        }
-      }),
-    ),
-  ]);
+  const lists = await Promise.all(
+    FEEDS.map(async (f) => {
+      try {
+        const items = await f.load();
+        sources.push({ id: f.id, name: f.name, ok: true, error: null });
+        return items;
+      } catch (e) {
+        sources.push({ id: f.id, name: f.name, ok: false, error: (e as Error).message });
+        return [];
+      }
+    }),
+  );
   sources.sort(
     (a, b) => FEEDS.findIndex((f) => f.id === a.id) - FEEDS.findIndex((f) => f.id === b.id),
   );
-  const items = news.flat().sort((a, b) => b.at - a.at);
-  return { at: Date.now(), items, sources, platforms };
+  feedCache = { at: Date.now(), items: lists.flat().sort((a, b) => b.at - a.at), sources };
+  return feedCache;
 }
 
-export async function getNews(refresh = false): Promise<NewsResult> {
-  if (!refresh && cache && Date.now() - cache.at < TTL) return cache.value;
-  inflight ??= load()
-    .then((value) => {
-      cache = { at: Date.now(), value };
-      return value;
-    })
-    .finally(() => {
-      inflight = null;
-    });
+let inflight: Promise<NewsResult> | null = null;
+let inflightKey = "";
+
+/** Headlines, and the status of the platforms asked for (the popular ones by default). */
+export async function getNews(
+  opts: { refresh?: boolean; platforms?: string[] } | boolean = {},
+): Promise<NewsResult> {
+  const o = typeof opts === "boolean" ? { refresh: opts } : opts;
+  const ids = new Set(o.platforms ?? DEFAULT_PLATFORMS);
+  const key = `${o.refresh ? 1 : 0}:${[...ids].sort().join(",")}`;
+  if (inflight && inflightKey === key) return inflight;
+  inflightKey = key;
+  inflight = (async () => {
+    const [f, platforms] = await Promise.all([
+      feeds(Boolean(o.refresh)),
+      Promise.all(
+        PLATFORMS.filter((p) => ids.has(p.id)).map((p) => platformStatus(p, Boolean(o.refresh))),
+      ),
+    ]);
+    return {
+      at: Date.now(),
+      items: f.items,
+      sources: f.sources,
+      platforms,
+      catalog: PLATFORMS.map((p) => ({
+        id: p.id,
+        name: p.name,
+        group: p.group,
+        popular: Boolean(p.popular),
+      })),
+      defaults: DEFAULT_PLATFORMS,
+    };
+  })().finally(() => {
+    inflight = null;
+  });
   return inflight;
 }

@@ -106,6 +106,7 @@ import {
   slackDisconnect,
   slackHistory,
   slackManifestUrl,
+  slackMentions,
   slackPost,
   slackSearch,
   slackStatus,
@@ -386,7 +387,9 @@ export class Orchestrator {
           ),
         );
       case "github.repos":
-        return this.withGit(() => githubRepos(this.gitCwd(cmd.projectId, cmd.threadId)));
+        return this.withGit(() =>
+          githubRepos(this.gitCwd(cmd.projectId, cmd.threadId), cmd.account),
+        );
       case "github.issues":
         return this.withGit(() =>
           withRepo(cmd.repo, () => githubIssues(this.gitCwd(cmd.projectId, cmd.threadId))),
@@ -940,7 +943,7 @@ export class Orchestrator {
       case "issues.status":
         return getIssueTrackersStatus();
       case "news.get":
-        return getNews(cmd.refresh);
+        return getNews({ refresh: cmd.refresh, platforms: cmd.platforms });
       case "slack.status":
         return { ...slackStatus(), manifestUrl: slackManifestUrl() };
       case "slack.connect":
@@ -958,6 +961,8 @@ export class Orchestrator {
         );
       case "slack.search":
         return this.withSlack(() => slackSearch(cmd.query));
+      case "slack.mentions":
+        return this.withSlack(() => slackMentions(cmd.refresh));
       case "slack.post":
         return this.withSlack(() => slackPost(cmd.channel, cmd.text, cmd.threadTs));
       case "issues.configure":

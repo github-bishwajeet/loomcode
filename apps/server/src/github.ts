@@ -832,10 +832,12 @@ type ApiRepo = {
  * Repos the GitHub window can switch to: this project's GitHub remotes first, then what each
  * signed-in account can see (its own, collaborations and orgs), most recently pushed first.
  */
-export async function githubRepos(cwd: string): Promise<GitHubRepoChoice[]> {
+export async function githubRepos(cwd: string, only?: string): Promise<GitHubRepoChoice[]> {
   const gh = ghPath();
   if (!gh) throw new GitError("Install the GitHub CLI (gh) to use GitHub from Rig.");
-  const [accounts, remote] = await Promise.all([listGitHubAccounts(), githubRemote(cwd)]);
+  const [signedIn, remote] = await Promise.all([listGitHubAccounts(), githubRemote(cwd)]);
+  // One account's repos when it was picked in the window.
+  const accounts = only ? signedIn.filter((a) => a.login === only) : signedIn;
   const out: GitHubRepoChoice[] = [];
   const seen = new Set<string>();
   const add = (c: GitHubRepoChoice) => {
@@ -874,14 +876,16 @@ export async function githubRepos(cwd: string): Promise<GitHubRepoChoice[]> {
         x.owner.login.toLowerCase() === remote.repo.owner.toLowerCase() &&
         x.name.toLowerCase() === remote.repo.repo.toLowerCase(),
     );
-    add({
-      ...remote.repo,
-      private: own?.private ?? false,
-      account: own?.account ?? (await accountFor(remote.repo.owner, remote.repo.repo)) ?? "",
-      project: true,
-      pushedAt: own?.pushed_at ?? null,
-      description: own?.description ?? null,
-    });
+    // Listing one account: the project's repo only when that account can see it.
+    if (!only || own)
+      add({
+        ...remote.repo,
+        private: own?.private ?? false,
+        account: own?.account ?? (await accountFor(remote.repo.owner, remote.repo.repo)) ?? "",
+        project: true,
+        pushedAt: own?.pushed_at ?? null,
+        description: own?.description ?? null,
+      });
   }
   all.sort((a, b) => Date.parse(b.pushed_at ?? "0") - Date.parse(a.pushed_at ?? "0"));
   for (const x of all)

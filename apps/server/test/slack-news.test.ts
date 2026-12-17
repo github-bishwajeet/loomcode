@@ -225,4 +225,33 @@ describe("news", () => {
     });
     expect(r.platforms.find((p) => p.id === "aws")?.error).toBeTruthy();
   });
+
+  it("reads incident feeds that list updates oldest or newest first", async () => {
+    const now = new Date().toUTCString();
+    const item = (title: string, body: string) =>
+      `<item><title>${title}</title><link>https://s.example/${encodeURIComponent(title)}</link><pubDate>${now}</pubDate><description><![CDATA[${body}]]></description></item>`;
+    setNewsFetch(async (url) => {
+      const u = String(url);
+      if (u.includes("status.gitlab.com"))
+        return new Response(
+          `<rss><channel>${item("Slow downloads", "<small>17:54 UTC</small><br /><b>Investigating</b> - Looking.<br /><small>18:08 UTC</small><br /><b>Monitoring</b> - Better.")}${item("Repo access", "<small>14:40 UTC</small><b>Investigating</b> - Hm.<small>16:00 UTC</small><b>Resolved</b> - Fixed.")}</channel></rss>`,
+        );
+      if (u.includes("datadoghq.com"))
+        return new Response(
+          `<rss><channel>${item("Delayed monitors", "&lt;p&gt;&lt;small&gt;15:47 UTC&lt;/small&gt;&lt;strong&gt;Resolved&lt;/strong&gt; - Done.&lt;/p&gt;&lt;p&gt;&lt;strong&gt;Monitoring&lt;/strong&gt; - Watching.&lt;/p&gt;")}</channel></rss>`,
+        );
+      return new Response("nope", { status: 503 });
+    });
+    const r = await getNews({ refresh: true, platforms: ["gitlab", "datadog"] });
+    const gitlab = r.platforms.find((p) => p.id === "gitlab");
+    expect(gitlab?.active.map((i) => [i.title, i.status])).toEqual([
+      ["Slow downloads", "monitoring"],
+    ]);
+    expect(gitlab?.recent.map((i) => i.title)).toEqual(["Repo access"]);
+    const datadog = r.platforms.find((p) => p.id === "datadog");
+    expect(datadog?.active).toEqual([]);
+    expect(datadog?.recent.map((i) => i.title)).toEqual(["Delayed monitors"]);
+    expect(r.catalog?.length).toBeGreaterThan(100);
+    expect(r.platforms.map((p) => p.id).sort()).toEqual(["datadog", "gitlab"]);
+  });
 });
