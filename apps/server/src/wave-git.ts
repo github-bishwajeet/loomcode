@@ -13,6 +13,7 @@ import type {
 } from "@rigcode/contracts";
 import { findBinary } from "./agents/detect.js";
 import { listRemotes } from "./git.js";
+import { ghEnvForCwd } from "./github.js";
 
 const KIND_LABEL: Record<ForgeKind, string> = {
   github: "GitHub",
@@ -161,7 +162,9 @@ function emptyIssues(tracker: IssueTrackerKind): IssuesListResult {
   return { issues: [], tracker, implemented: true };
 }
 
-function defaultExecGh(bin: string, args: string[], cwd: string): Promise<GhOut> {
+async function defaultExecGh(bin: string, args: string[], cwd: string): Promise<GhOut> {
+  // The account picked for this repo in the GitHub window, not just gh's active one.
+  const account = await ghEnvForCwd(cwd).catch(() => ({}));
   return new Promise((resolve, reject) => {
     execFile(
       bin,
@@ -170,7 +173,13 @@ function defaultExecGh(bin: string, args: string[], cwd: string): Promise<GhOut>
         cwd,
         timeout: 20_000,
         maxBuffer: 8 * 1024 * 1024,
-        env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0" },
+        env: {
+          ...process.env,
+          GH_PROMPT_DISABLED: "1",
+          NO_COLOR: "1",
+          GIT_TERMINAL_PROMPT: "0",
+          ...account,
+        },
       },
       (err, stdout, stderr) => {
         const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;

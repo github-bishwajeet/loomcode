@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import type {
   CreatePrResult,
@@ -8,16 +9,39 @@ import type {
   GitHubPrActionResult,
   GitHubPrItem,
   GitHubRepo,
+  GitHubSetup,
   GitHubStatus,
   GitPushResult,
   PullRequest,
 } from "@rigcode/contracts";
 import { findBinary } from "./agents/detect.js";
 import { GitError } from "./git.js";
+import {
+  accountFor,
+  ghEnvFor,
+  listGitHubAccounts,
+  saveAccountChoice,
+  savedAccountChoice,
+} from "./github-accounts.js";
 
 type Out = { code: number; stdout: string; stderr: string };
 
-function exec(cmd: string, args: string[], cwd: string, timeoutMs: number): Promise<Out> {
+/** Forces the gh account for calls inside it (trying each account, publishing as one). */
+const runAs = new AsyncLocalStorage<string>();
+
+/** GH_TOKEN for the account this repo uses; nothing when that's gh's active account. */
+async function ghEnv(cwd: string): Promise<Record<string, string>> {
+  const forced = runAs.getStore();
+  if (forced) return ghEnvFor(forced);
+  const remote = await githubRemote(cwd);
+  return remote ? ghEnvFor(await accountFor(remote.repo.owner, remote.repo.repo)) : {};
+}
+
+/** Same, for other modules that run gh in a project. */
+export const ghEnvForCwd = ghEnv;
+
+async function exec(cmd: string, args: string[], cwd: string, timeoutMs: number): Promise<Out> {
+  const extra = cmd === ghPath() ? await ghEnv(cwd) : {};
   return new Promise((resolve, reject) => {
     execFile(
       cmd,
@@ -27,7 +51,13 @@ function exec(cmd: string, args: string[], cwd: string, timeoutMs: number): Prom
         timeout: timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
         // Never wait for a password prompt nobody can see.
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", NO_COLOR: "1" },
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GH_PROMPT_DISABLED: "1",
+          NO_COLOR: "1",
+          ...extra,
+        },
       },
       (err, stdout, stderr) => {
         const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
@@ -54,10 +84,57 @@ export function parseGitHubRemote(url: string): GitHubRepo | null {
   return { owner: m[1], repo: m[2], url: `https://github.com/${m[1]}/${m[2]}` };
 }
 
-async function origin(cwd: string): Promise<GitHubRepo | null> {
-  const r = await exec("git", ["remote", "get-url", "origin"], cwd, 5000);
-  return r.code === 0 ? parseGitHubRemote(r.stdout) : null;
+/** `git@work:o/r.git` with `Host work` → github.com in ~/.ssh/config is GitHub too. */
+async function sshAliasIsGitHub(alias: string, cwd: string): Promise<boolean> {
+  if (!/^[A-Za-z0-9._-]+$/.test(alias)) return false;
+  const r = await exec("ssh", ["-G", alias], cwd, 3000).catch(() => null);
+  const host = /^hostname\s+(\S+)/m.exec(r?.stdout ?? "")?.[1]?.toLowerCase();
+  return host === "github.com" || host === "ssh.github.com";
 }
+
+/** owner/repo of a remote URL, SSH host aliases included. */
+async function remoteRepo(url: string, cwd: string): Promise<GitHubRepo | null> {
+  const direct = parseGitHubRemote(url);
+  if (direct) return direct;
+  const m = /^(?:ssh:\/\/)?[^@\s]+@([^:/\s]+)[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim());
+  if (!m?.[1] || !m[2] || !m[3] || !(await sshAliasIsGitHub(m[1], cwd))) return null;
+  return { owner: m[2], repo: m[3], url: `https://github.com/${m[2]}/${m[3]}` };
+}
+
+const remoteCache = new Map<
+  string,
+  { at: number; value: { name: string; repo: GitHubRepo } | null }
+>();
+
+/** The repo's GitHub remote: origin when it's on GitHub, else the first remote that is. */
+async function githubRemote(cwd: string): Promise<{ name: string; repo: GitHubRepo } | null> {
+  const hit = remoteCache.get(cwd);
+  if (hit && Date.now() - hit.at < 10_000) return hit.value;
+  const r = await exec("git", ["remote", "-v"], cwd, 5000);
+  const remotes = new Map<string, string>();
+  if (r.code === 0)
+    for (const line of r.stdout.split("\n")) {
+      const [name, url] = line.split(/\s+/);
+      if (name && url && !remotes.has(name)) remotes.set(name, url);
+    }
+  const order = [...remotes.keys()].sort((a, b) => Number(b === "origin") - Number(a === "origin"));
+  let value: { name: string; repo: GitHubRepo } | null = null;
+  for (const name of order) {
+    const repo = await remoteRepo(remotes.get(name) ?? "", cwd);
+    if (repo) {
+      value = { name, repo };
+      break;
+    }
+  }
+  remoteCache.set(cwd, { at: Date.now(), value });
+  return value;
+}
+
+async function origin(cwd: string): Promise<GitHubRepo | null> {
+  return (await githubRemote(cwd))?.repo ?? null;
+}
+
+const NO_REMOTE = "This project isn't on GitHub yet: none of its git remotes point to GitHub.";
 
 async function currentBranch(cwd: string): Promise<string | null> {
   const r = await exec("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], cwd, 5000);
@@ -161,16 +238,16 @@ function pushError(stderr: string): string {
 export async function push(cwd: string): Promise<GitPushResult> {
   const branch = await currentBranch(cwd);
   if (!branch) throw new GitError("Check out a branch before pushing (HEAD is detached).");
-  if (!(await origin(cwd)))
-    throw new GitError("This repository has no GitHub remote named origin.");
+  const remote = await githubRemote(cwd);
+  if (!remote) throw new GitError(NO_REMOTE);
   const r = await exec(
     "git",
-    ["push", "--set-upstream", "origin", `HEAD:refs/heads/${branch}`],
+    ["push", "--set-upstream", remote.name, `HEAD:refs/heads/${branch}`],
     cwd,
     120_000,
   );
   if (r.code !== 0) throw new GitError(pushError(r.stderr));
-  return { branch, remote: "origin" };
+  return { branch, remote: remote.name };
 }
 
 export async function createPr(
@@ -178,7 +255,7 @@ export async function createPr(
   opts: { title: string; body: string; base: string; draft: boolean },
 ): Promise<CreatePrResult> {
   const repo = await origin(cwd);
-  if (!repo) throw new GitError("This repository has no GitHub remote named origin.");
+  if (!repo) throw new GitError(NO_REMOTE);
   const { branch } = await push(cwd);
   if (branch === opts.base)
     throw new GitError(
@@ -412,7 +489,7 @@ function ghError(r: Out, fallback: string): string {
 /** The repo and a ready gh binary, or a clear reason why not. */
 async function ghRepo(cwd: string): Promise<{ gh: string; repo: GitHubRepo }> {
   const repo = await origin(cwd);
-  if (!repo) throw new GitError("This repository has no GitHub remote named origin.");
+  if (!repo) throw new GitError(NO_REMOTE);
   const gh = ghPath();
   if (!gh) throw new GitError("Install the GitHub CLI (gh) to manage pull requests from Rig.");
   if ((await ghState(cwd)) !== "ready")
@@ -438,7 +515,36 @@ type RefsPage = {
   } | null;
 };
 
+/**
+ * The overview as the repo's account. When GitHub can't see the repo with it and no account was
+ * picked by hand, the other signed-in accounts get a try, and the one that works is remembered.
+ */
 export async function githubOverview(cwd: string): Promise<GitHubOverview> {
+  const repo = await origin(cwd);
+  if (!repo) throw new GitError(NO_REMOTE);
+  const first = await accountFor(repo.owner, repo.repo);
+  try {
+    return await overviewOnce(cwd);
+  } catch (e) {
+    const notFound = /Could not resolve to a Repository|didn't return this repository/i.test(
+      (e as Error).message,
+    );
+    if (!notFound || savedAccountChoice(repo.owner, repo.repo)) throw e;
+    for (const a of await listGitHubAccounts()) {
+      if (!a.ok || a.login === first) continue;
+      try {
+        const o = await runAs.run(a.login, () => overviewOnce(cwd));
+        saveAccountChoice(repo.owner, repo.repo, a.login);
+        return o;
+      } catch {}
+    }
+    throw new GitError(
+      `None of the GitHub accounts signed in here can see ${repo.owner}/${repo.repo}. Sign in to one that can with: gh auth login`,
+    );
+  }
+}
+
+async function overviewOnce(cwd: string): Promise<GitHubOverview> {
   const { gh, repo } = await ghRepo(cwd);
   const vars = { owner: repo.owner, name: repo.repo };
   const refsAll = async () => {
@@ -600,4 +706,90 @@ export async function mergePr(
     if (r.code !== 0) throw new GitError(ghError(r, `Couldn't merge #${n}`));
   }
   return afterPr(gh, repo, cwd, head, n, deleteBranch);
+}
+
+// ---------- Accounts and publishing ----------
+
+/** What the GitHub window needs before anything else: accounts, and whether it's on GitHub. */
+export async function githubSetup(cwd: string): Promise<GitHubSetup> {
+  const gh = ghPath();
+  const [accounts, remote, inside] = await Promise.all([
+    gh ? listGitHubAccounts(true) : Promise.resolve([]),
+    githubRemote(cwd),
+    exec("git", ["rev-parse", "--is-inside-work-tree"], cwd, 5000),
+  ]);
+  const gitRepo = inside.code === 0 && inside.stdout.trim() === "true";
+  const commits = gitRepo ? await exec("git", ["rev-parse", "--verify", "HEAD"], cwd, 5000) : null;
+  const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? "project";
+  return {
+    ghInstalled: Boolean(gh),
+    accounts,
+    account: remote
+      ? await accountFor(remote.repo.owner, remote.repo.repo)
+      : (accounts[0]?.login ?? null),
+    picked: remote ? savedAccountChoice(remote.repo.owner, remote.repo.repo) !== null : false,
+    repo: remote?.repo ?? null,
+    gitRepo,
+    hasCommits: commits?.code === 0,
+    suggestedName: folder.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "project",
+  };
+}
+
+/** Uses `login` for this project's GitHub repo from now on (null: choose by itself again). */
+export async function setGithubAccount(cwd: string, login: string | null): Promise<GitHubSetup> {
+  const remote = await githubRemote(cwd);
+  if (!remote) throw new GitError(NO_REMOTE);
+  if (login && !(await listGitHubAccounts(true)).some((a) => a.login === login))
+    throw new GitError(`${login} isn't signed in to gh on this computer.`);
+  saveAccountChoice(remote.repo.owner, remote.repo.repo, login);
+  return githubSetup(cwd);
+}
+
+/**
+ * Creates a GitHub repo for the project as `account` and adds it as a remote (origin, or
+ * "github" when origin is taken), pushing when there are commits. A folder that isn't a git
+ * repo yet becomes one; nothing is committed for the user.
+ */
+export async function publishToGithub(
+  cwd: string,
+  opts: { account: string; name: string; private: boolean },
+): Promise<GitHubSetup> {
+  const gh = ghPath();
+  if (!gh) throw new GitError("Install the GitHub CLI (gh) to publish from Rig.");
+  if (await githubRemote(cwd)) throw new GitError("This project is already on GitHub.");
+  if (!(await listGitHubAccounts(true)).some((a) => a.login === opts.account && a.ok))
+    throw new GitError(`${opts.account} isn't signed in to gh on this computer.`);
+  const name = opts.name.trim();
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(name))
+    throw new GitError("Use letters, numbers, dots, dashes or underscores for the repo name.");
+  const inside = await exec("git", ["rev-parse", "--is-inside-work-tree"], cwd, 5000);
+  if (inside.code !== 0) {
+    const init = await exec("git", ["init"], cwd, 10_000);
+    if (init.code !== 0) throw new GitError(init.stderr.trim() || "git init failed");
+  }
+  const hasCommits = (await exec("git", ["rev-parse", "--verify", "HEAD"], cwd, 5000)).code === 0;
+  const taken = (await exec("git", ["remote", "get-url", "origin"], cwd, 5000)).code === 0;
+  const args = [
+    "repo",
+    "create",
+    `${opts.account}/${name}`,
+    opts.private ? "--private" : "--public",
+    "--source",
+    ".",
+    "--remote",
+    taken ? "github" : "origin",
+  ];
+  if (hasCommits) args.push("--push");
+  const r = await runAs.run(opts.account, () => exec(gh, args, cwd, 120_000));
+  remoteCache.delete(cwd);
+  if (r.code !== 0) {
+    const msg = (r.stderr || r.stdout).trim();
+    throw new GitError(
+      /Name already exists/i.test(msg)
+        ? `${opts.account} already has a repo named ${name}. Pick another name.`
+        : msg.split("\n").slice(-2).join("\n") || "gh repo create failed",
+    );
+  }
+  saveAccountChoice(opts.account, name, opts.account);
+  return githubSetup(cwd);
 }

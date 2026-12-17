@@ -5,11 +5,13 @@ import type {
   GitHubOverview,
   GitHubPrActionResult,
   GitHubPrItem,
+  GitHubSetup,
   HostedForge,
   IssuesListResult,
 } from "@rigcode/contracts";
 import {
   CheckIcon,
+  ChevronDownIcon,
   CircleDotIcon,
   ExternalLinkIcon,
   GitBranchIcon,
@@ -29,6 +31,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -134,6 +146,8 @@ export function GitHubDialog({
 }) {
   const host = HOSTS[forge];
   const [data, setData] = useState<GitHubOverview | null>(null);
+  /** GitHub only: signed-in accounts, and whether the project is on GitHub at all. */
+  const [setup, setSetup] = useState<GitHubSetup | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<Tab>("open");
@@ -149,7 +163,21 @@ export function GitHubDialog({
     setLoading(true);
     setError(null);
     try {
-      setData(await request<GitHubOverview>({ type: "github.overview", projectId, forge }));
+      if (forge === "github") {
+        const s = await request<GitHubSetup>({ type: "github.setup", projectId });
+        setSetup(s);
+        if (!s.repo || !s.ghInstalled || !s.accounts.length) {
+          setData(null);
+          return;
+        }
+      }
+      const o = await request<GitHubOverview>({ type: "github.overview", projectId, forge });
+      setData(o);
+      // The overview may have found the repo with another account; show the one it used.
+      if (forge === "github")
+        setSetup((s) =>
+          s && o.viewer && s.account !== o.viewer ? { ...s, account: o.viewer } : s,
+        );
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -160,6 +188,22 @@ export function GitHubDialog({
   useEffect(() => {
     if (open) void load();
   }, [open, load]);
+
+  const pickAccount = async (login: string) => {
+    if (!setup || login === setup.account) return;
+    setData(null);
+    setLoading(true);
+    try {
+      setSetup(await request<GitHubSetup>({ type: "github.setAccount", projectId, login }));
+      await load();
+    } catch (e) {
+      setError(errText(e));
+      setLoading(false);
+    }
+  };
+  const notOnGithub = forge === "github" && setup !== null && !setup.repo;
+  const noGh =
+    forge === "github" && setup !== null && (!setup.ghInstalled || !setup.accounts.length);
 
   const toggleMine = (v: boolean) => {
     setOnlyMine(v);
@@ -212,12 +256,23 @@ export function GitHubDialog({
             )}
           </DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span>
-              {data
-                ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
-                : `${host.noun[0]?.toUpperCase()}${host.noun.slice(1)}s and leftover branches`}
-            </span>
-            <span className="ml-auto flex items-center gap-3">
+            {setup && setup.accounts.length > 0 ? (
+              <AccountPicker
+                setup={setup}
+                readOnly={data ? !data.canWrite : false}
+                disabled={loading}
+                onPick={(login) => void pickAccount(login)}
+              />
+            ) : (
+              <span>
+                {data
+                  ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
+                  : `${host.noun[0]?.toUpperCase()}${host.noun.slice(1)}s and leftover branches`}
+              </span>
+            )}
+            <span
+              className={cn("ml-auto flex items-center gap-3", (notOnGithub || noGh) && "hidden")}
+            >
               <label className="flex cursor-pointer items-center gap-1.5 text-foreground/80">
                 <Switch checked={onlyMine} onCheckedChange={toggleMine} />
                 Only mine
@@ -235,109 +290,124 @@ export function GitHubDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs
-          value={tab}
-          onValueChange={(v) => setTab(v as Tab)}
-          className="flex min-h-0 flex-1 flex-col gap-0"
-        >
-          <div className="overflow-x-auto border-b px-3 py-2">
-            <TabsList className="flex-nowrap">
-              {tabs.map((t) => (
-                <TabsTrigger key={t.id} value={t.id} className="shrink-0 gap-1.5">
-                  {t.label}
-                  {t.count !== undefined && (
-                    <span className="rounded-full bg-foreground/8 px-1.5 text-2xs tabular-nums text-muted-foreground">
-                      {t.count}
-                    </span>
-                  )}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
+        {noGh ? (
+          <Centered>
+            <p className="max-w-sm text-center">
+              {setup?.ghInstalled
+                ? "Sign in to GitHub once in a terminal with: gh auth login"
+                : "Install the GitHub CLI (gh) and sign in with gh auth login to use GitHub from Rig."}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              Check again
+            </Button>
+          </Centered>
+        ) : notOnGithub && setup ? (
+          <PublishPanel projectId={projectId} setup={setup} onDone={load} />
+        ) : (
+          <Tabs
+            value={tab}
+            onValueChange={(v) => setTab(v as Tab)}
+            className="flex min-h-0 flex-1 flex-col gap-0"
+          >
+            <div className="overflow-x-auto border-b px-3 py-2">
+              <TabsList className="flex-nowrap">
+                {tabs.map((t) => (
+                  <TabsTrigger key={t.id} value={t.id} className="shrink-0 gap-1.5">
+                    {t.label}
+                    {t.count !== undefined && (
+                      <span className="rounded-full bg-foreground/8 px-1.5 text-2xs tabular-nums text-muted-foreground">
+                        {t.count}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
 
-          <div className="rig-scroll min-h-0 flex-1 overflow-y-auto">
-            {tab === "issues" ? (
-              <TabsContent value="issues">
-                <IssuesTab projectId={projectId} onPick={() => onOpenChange(false)} />
-              </TabsContent>
-            ) : error ? (
-              <Centered>
-                <p className="max-w-sm text-center text-destructive">{error}</p>
-                <Button variant="outline" size="sm" onClick={() => void load()}>
-                  Try again
-                </Button>
-              </Centered>
-            ) : !data || !lists ? (
-              <Centered>
-                <Spinner className="size-4" />
-              </Centered>
-            ) : (
-              <>
-                <TabsContent value="open">
-                  <PrList
-                    items={lists.open}
-                    data={data}
-                    projectId={projectId}
-                    host={host}
-                    forge={forge}
-                    onDone={load}
-                    empty={`No open ${host.noun}s.`}
-                  />
+            <div className="rig-scroll min-h-0 flex-1 overflow-y-auto">
+              {tab === "issues" ? (
+                <TabsContent value="issues">
+                  <IssuesTab projectId={projectId} onPick={() => onOpenChange(false)} />
                 </TabsContent>
-                <TabsContent value="stale">
-                  <PrList
-                    items={lists.stale}
-                    data={data}
-                    projectId={projectId}
-                    host={host}
-                    forge={forge}
-                    onDone={load}
-                    empty={`No ${host.noun}s left without an update for ${data.staleDays} days.`}
-                  />
-                </TabsContent>
-                <TabsContent value="merged">
-                  <BranchList
-                    items={lists.merged}
-                    data={data}
-                    projectId={projectId}
-                    host={host}
-                    forge={forge}
-                    onDone={load}
-                    empty={`No branches left over from merged ${host.noun}s.`}
-                  />
-                </TabsContent>
-                <TabsContent value="closed">
-                  <BranchList
-                    items={lists.closed}
-                    data={data}
-                    projectId={projectId}
-                    host={host}
-                    forge={forge}
-                    onDone={load}
-                    empty={`No branches left over from ${host.closed.toLowerCase()} ${host.noun}s.`}
-                  />
-                </TabsContent>
-                <TabsContent value="old">
-                  <BranchList
-                    items={lists.old}
-                    data={data}
-                    projectId={projectId}
-                    host={host}
-                    forge={forge}
-                    onDone={load}
-                    empty={`No branches without a ${host.noun} and older than ${data.oldBranchDays} days.`}
-                  />
-                </TabsContent>
-                {data.truncated && (
-                  <p className="px-5 pb-4 text-2xs text-muted-foreground">
-                    Only the first 500 branches and the 100 most recently updated open {host.noun}s
-                    are listed.
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-        </Tabs>
+              ) : error ? (
+                <Centered>
+                  <p className="max-w-sm text-center text-destructive">{error}</p>
+                  <Button variant="outline" size="sm" onClick={() => void load()}>
+                    Try again
+                  </Button>
+                </Centered>
+              ) : !data || !lists ? (
+                <Centered>
+                  <Spinner className="size-4" />
+                </Centered>
+              ) : (
+                <>
+                  <TabsContent value="open">
+                    <PrList
+                      items={lists.open}
+                      data={data}
+                      projectId={projectId}
+                      host={host}
+                      forge={forge}
+                      onDone={load}
+                      empty={`No open ${host.noun}s.`}
+                    />
+                  </TabsContent>
+                  <TabsContent value="stale">
+                    <PrList
+                      items={lists.stale}
+                      data={data}
+                      projectId={projectId}
+                      host={host}
+                      forge={forge}
+                      onDone={load}
+                      empty={`No ${host.noun}s left without an update for ${data.staleDays} days.`}
+                    />
+                  </TabsContent>
+                  <TabsContent value="merged">
+                    <BranchList
+                      items={lists.merged}
+                      data={data}
+                      projectId={projectId}
+                      host={host}
+                      forge={forge}
+                      onDone={load}
+                      empty={`No branches left over from merged ${host.noun}s.`}
+                    />
+                  </TabsContent>
+                  <TabsContent value="closed">
+                    <BranchList
+                      items={lists.closed}
+                      data={data}
+                      projectId={projectId}
+                      host={host}
+                      forge={forge}
+                      onDone={load}
+                      empty={`No branches left over from ${host.closed.toLowerCase()} ${host.noun}s.`}
+                    />
+                  </TabsContent>
+                  <TabsContent value="old">
+                    <BranchList
+                      items={lists.old}
+                      data={data}
+                      projectId={projectId}
+                      host={host}
+                      forge={forge}
+                      onDone={load}
+                      empty={`No branches without a ${host.noun} and older than ${data.oldBranchDays} days.`}
+                    />
+                  </TabsContent>
+                  {data.truncated && (
+                    <p className="px-5 pb-4 text-2xs text-muted-foreground">
+                      Only the first 500 branches and the 100 most recently updated open {host.noun}
+                      s are listed.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          </Tabs>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -347,6 +417,175 @@ function Centered({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 px-6 py-10 text-sm text-muted-foreground">
       {children}
+    </div>
+  );
+}
+
+// ---------- Accounts and publishing ----------
+
+/** Which signed-in gh account this repo uses. Shows plain text with only one account. */
+function AccountPicker({
+  setup,
+  readOnly,
+  disabled,
+  onPick,
+}: {
+  setup: GitHubSetup;
+  readOnly: boolean;
+  disabled: boolean;
+  onPick: (login: string) => void;
+}) {
+  const label = setup.account ? `@${setup.account}` : "an account";
+  const suffix = readOnly ? ", read only on this repo" : "";
+  if (setup.accounts.length < 2 || !setup.repo)
+    return <span>{setup.repo ? `Signed in as ${label}${suffix}` : "Not on GitHub yet"}</span>;
+  return (
+    <span className="flex items-center gap-1">
+      Using
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild disabled={disabled}>
+          <button
+            type="button"
+            className="inline-flex items-center gap-0.5 rounded px-1 font-medium text-foreground hover:bg-accent"
+          >
+            {label}
+            <ChevronDownIcon className="size-3 opacity-60" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="min-w-52 p-1.5">
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+            Accounts signed in to gh on this computer
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuRadioGroup value={setup.account ?? ""} onValueChange={onPick}>
+            {setup.accounts.map((a) => (
+              <DropdownMenuRadioItem
+                key={a.login}
+                value={a.login}
+                disabled={!a.ok}
+                className="py-1.5"
+              >
+                @{a.login}
+                {a.active && <span className="text-2xs text-muted-foreground">gh default</span>}
+                {!a.ok && <span className="text-2xs text-destructive">signed out</span>}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <p className="px-1.5 py-1 text-2xs text-muted-foreground">
+            Add another with gh auth login. Your terminal's gh account doesn't change.
+          </p>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {suffix && <span>{suffix.slice(2)}</span>}
+    </span>
+  );
+}
+
+/** The project has no GitHub remote: create a repo for it as one of the signed-in accounts. */
+function PublishPanel({
+  projectId,
+  setup,
+  onDone,
+}: {
+  projectId: string;
+  setup: GitHubSetup;
+  onDone: () => Promise<void>;
+}) {
+  const usable = setup.accounts.filter((a) => a.ok);
+  const [account, setAccount] = useState(usable[0]?.login ?? "");
+  const [name, setName] = useState(setup.suggestedName);
+  const [priv, setPriv] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const publish = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const s = await request<GitHubSetup>({
+        type: "github.publish",
+        projectId,
+        account,
+        name: name.trim(),
+        private: priv,
+      });
+      toast.success(
+        s.hasCommits
+          ? `Published to github.com/${account}/${name.trim()}`
+          : `Created github.com/${account}/${name.trim()}. Commit your files, then push.`,
+      );
+      await onDone();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-1 items-center justify-center px-6 py-8">
+      <div className="w-full max-w-sm space-y-4 text-sm">
+        <div className="space-y-1">
+          <p className="font-medium">This project isn't on GitHub yet</p>
+          <p className="text-[13px] text-muted-foreground">
+            {setup.gitRepo
+              ? "None of its git remotes point to GitHub. Create a repo for it to see pull requests and branches here."
+              : "It isn't a git repository either. Publishing makes it one and creates the repo on GitHub."}
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <span className="text-xs text-muted-foreground">Account</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="w-full justify-between font-normal">
+                @{account}
+                <ChevronDownIcon className="opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="min-w-(--radix-dropdown-menu-trigger-width) p-1.5"
+            >
+              <DropdownMenuRadioGroup value={account} onValueChange={setAccount}>
+                {usable.map((a) => (
+                  <DropdownMenuRadioItem key={a.login} value={a.login} className="py-1.5">
+                    @{a.login}
+                    {a.active && <span className="text-2xs text-muted-foreground">gh default</span>}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <label className="block space-y-1.5">
+          <span className="text-xs text-muted-foreground">Repository name</span>
+          <Input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between gap-3">
+          <span>
+            Private
+            <span className="block text-xs text-muted-foreground">
+              {priv ? "Only you and people you invite can see it." : "Anyone can see it."}
+            </span>
+          </span>
+          <Switch checked={priv} onCheckedChange={setPriv} />
+        </label>
+        {!setup.hasCommits && (
+          <p className="text-xs text-muted-foreground">
+            There are no commits yet, so nothing is uploaded. Commit your files, then push.
+          </p>
+        )}
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <Button
+          className="w-full"
+          disabled={busy || !account || !name.trim()}
+          onClick={() => void publish()}
+        >
+          {busy && <Spinner />}
+          Publish to GitHub
+        </Button>
+      </div>
     </div>
   );
 }

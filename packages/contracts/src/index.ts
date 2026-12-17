@@ -158,6 +158,25 @@ export type GitStatus = {
 /** The repository's GitHub remote, when `origin` points at GitHub. */
 export type GitHubRepo = { owner: string; repo: string; url: string };
 
+/** An account gh is signed in to on this computer. */
+export type GitHubAccount = { login: string; active: boolean; ok: boolean };
+
+/** The GitHub window's first look: accounts, and whether the project is on GitHub yet. */
+export type GitHubSetup = {
+  ghInstalled: boolean;
+  /** Signed-in accounts, gh's active one first. */
+  accounts: GitHubAccount[];
+  /** The account Rig uses for this repo (or would publish as). */
+  account: string | null;
+  /** The account was picked by hand (or found by trying), not just guessed. */
+  picked: boolean;
+  repo: GitHubRepo | null;
+  gitRepo: boolean;
+  hasCommits: boolean;
+  /** Repo name to suggest when publishing: the folder name. */
+  suggestedName: string;
+};
+
 /** Pull request of the current branch, as `gh` reports it. */
 export type PullRequest = {
   number: number;
@@ -655,6 +674,27 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("git.github"),
     projectId: z.string(),
     threadId: z.string().optional(),
+  }),
+  /** Signed-in GitHub accounts and whether the project is on GitHub. */
+  z.object({
+    type: z.literal("github.setup"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+  }),
+  /** Which gh account to use for the project's GitHub repo (null: choose by itself). */
+  z.object({
+    type: z.literal("github.setAccount"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    login: z.string().min(1).max(100).nullable(),
+  }),
+  /** Creates a GitHub repo for the project as one of the signed-in accounts. */
+  z.object({
+    type: z.literal("github.publish"),
+    projectId: z.string(),
+    account: z.string().min(1).max(100),
+    name: z.string().min(1).max(100),
+    private: z.boolean(),
   }),
   /** The repo's open pull requests and leftover branches, sorted for cleanup. */
   z.object({

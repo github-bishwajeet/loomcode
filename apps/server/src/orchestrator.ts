@@ -52,9 +52,12 @@ import {
   createPr,
   deleteBranches,
   githubOverview,
+  githubSetup,
   githubStatus,
   mergePr,
+  publishToGithub,
   push,
+  setGithubAccount,
 } from "./github.js";
 import { gitlabCloseMr, gitlabDeleteBranches, gitlabMergeMr, gitlabOverview } from "./gitlab.js";
 import { detectIntegrations } from "./integrations-detect.js";
@@ -317,6 +320,20 @@ export class Orchestrator {
         return this.withGit(() => this.status(cmd.projectId, cmd.threadId));
       case "git.github":
         return githubStatus(this.gitCwd(cmd.projectId, cmd.threadId));
+      case "github.setup":
+        return this.withGit(() => githubSetup(this.gitCwd(cmd.projectId, cmd.threadId)));
+      case "github.setAccount":
+        return this.withGit(() =>
+          setGithubAccount(this.gitCwd(cmd.projectId, cmd.threadId), cmd.login),
+        );
+      case "github.publish": {
+        const path = this.requireProject(cmd.projectId).path;
+        return this.serial(path, () =>
+          this.withGit(() =>
+            publishToGithub(path, { account: cmd.account, name: cmd.name, private: cmd.private }),
+          ),
+        );
+      }
       case "github.overview": {
         const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
         return this.withGit(() =>
