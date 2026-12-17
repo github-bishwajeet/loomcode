@@ -78,8 +78,8 @@ own service exactly as it does in a terminal. Rig sends nothing else unless you 
   **Settings → About**.
 - **Rig account (optional):** only used so your phone can find your computer.
 - **Relay (off until you turn it on):** when the phone is away from your Wi‑Fi, its messages go
-  through `relay.jeetstack.com` (`apps/relay`). They are end-to-end encrypted with a key only your
-  computer and your paired phones have, so the relay can't read or change them.
+  through `relay.jeetstack.com` (`apps/relay`). They (chat images included) are end-to-end encrypted with a
+  key only your computer and your paired phones have, so the relay can't read or change them.
 
 ## Developing Rig
 

@@ -16,7 +16,7 @@ import {
 } from "@rigcode/contracts";
 import { dataDir } from "./config.js";
 import { systemChecks } from "./doctor.js";
-import { saveImages, searchFiles } from "./files.js";
+import { mediaOverSocket, saveImages, searchFiles } from "./files.js";
 import {
   accountStatus,
   clearAccount,
@@ -558,6 +558,8 @@ export class Orchestrator {
         applyRelay();
         return this.pairingStatus(true);
       }
+      case "media.get":
+        return mediaOverSocket(cmd.url);
       case "pairing.setRelay": {
         setRelayEnabled(cmd.enabled);
         applyRelay();

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -329,4 +330,41 @@ export async function searchFiles(cwd: string, query: string, max = 30): Promise
     .sort((a, b) => b[1] - a[1])
     .slice(0, max)
     .map(([f]) => f);
+}
+
+/** Biggest image `media.get` sends over the socket (base64 adds a third on top). */
+export const MAX_SOCKET_MEDIA_BYTES = 10 * 1024 * 1024;
+
+/**
+ * The image behind a `/__rig/attachments/…` or `/__rig/local-file?…` URL, for clients that can
+ * only reach Rig over the socket (phones on the relay). Same files the HTTP routes serve, but
+ * images only: HTML previews need the sandboxed HTTP response.
+ */
+export function mediaOverSocket(url: string): { contentType: string; base64: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url, "http://rig.local");
+  } catch {
+    return null;
+  }
+  let media: { path: string; contentType: string } | null = null;
+  if (parsed.pathname.startsWith("/__rig/attachments/")) {
+    const file = attachmentFile(decodeURIComponent(parsed.pathname.slice(19)));
+    const type = {
+      png: "image/png",
+      jpg: "image/jpeg",
+      gif: "image/gif",
+      webp: "image/webp",
+      svg: "image/svg+xml",
+    }[extname(file ?? "").slice(1)];
+    if (file && type && existsSync(file)) media = { path: file, contentType: type };
+  } else if (parsed.pathname === "/__rig/local-file") {
+    media = resolveLocalMedia(
+      parsed.searchParams.get("path") ?? "",
+      parsed.searchParams.get("cwd") || undefined,
+    );
+  }
+  if (!media?.contentType.startsWith("image/")) return null;
+  if (statSync(media.path).size > MAX_SOCKET_MEDIA_BYTES) return null;
+  return { contentType: media.contentType, base64: readFileSync(media.path).toString("base64") };
 }

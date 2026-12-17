@@ -11,6 +11,7 @@ import { activeComputer, updateComputer, useComputers } from "./computers";
 import { mobile, native } from "./native";
 import { draftsOf, drainQueue, isDraftId, offlineRequest, syncDrafts } from "./offline";
 import { applyPopOutSelection, bootPopOutParams } from "./pop-out-params";
+import { useRelayed } from "./media-src";
 import { RelaySocket } from "./relay-socket";
 import { notify } from "./settings";
 
@@ -290,6 +291,8 @@ export async function connect(quiet = false) {
 /** Makes `socket` the connection: wires its events and sends what was waiting. */
 function adoptSocket(socket: Sock) {
   ws = socket;
+  const relayed = socket instanceof RelaySocket;
+  if (useRelayed.getState().on !== relayed) useRelayed.setState({ on: relayed });
   doorbell?.close();
   doorbell = null;
   const opened = () => {

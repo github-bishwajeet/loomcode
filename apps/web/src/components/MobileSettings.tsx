@@ -161,8 +161,7 @@ export function MobileSettings() {
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               Paired phones connect through the Rig relay when they aren't on this Wi‑Fi. Messages
-              are end-to-end encrypted, so the relay can't read them. Chat images only load on Wi‑Fi
-              for now.
+              and images are end-to-end encrypted, so the relay can't read them.
             </p>
           </div>
           <Switch

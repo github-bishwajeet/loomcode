@@ -625,6 +625,11 @@ export const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pairing.status") }),
   z.object({ type: z.literal("pairing.setEnabled"), enabled: z.boolean() }),
   z.object({ type: z.literal("pairing.rotateToken") }),
+  /**
+   * An image the UI would load from `/__rig/attachments/…` or `/__rig/local-file?…`, sent over
+   * the socket instead (phones on the relay can't reach the Mac's HTTP server).
+   */
+  z.object({ type: z.literal("media.get"), url: z.string().max(4096) }),
   /** Reach this Mac through the Rig relay when the phone is away from its Wi‑Fi. */
   z.object({ type: z.literal("pairing.setRelay"), enabled: z.boolean() }),
   /** Rig account (Clerk): status / link after Google or GitHub sign-in / unlink. */
