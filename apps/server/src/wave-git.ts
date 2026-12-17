@@ -335,7 +335,7 @@ type JiraSearchIssue = {
   } | null;
 };
 
-/** Map Jira `/rest/api/3/search` issues to IssueLink[]. Exported for tests. */
+/** Map Jira `/rest/api/3/search/jql` issues to IssueLink[]. Exported for tests. */
 export function parseJiraSearchIssues(issues: unknown, baseUrl: string): IssueLink[] {
   if (!Array.isArray(issues)) return [];
   const base = baseUrl.replace(/\/+$/, "");
@@ -381,9 +381,10 @@ export async function listJiraIssues(
   // Cheap JQL: free-text when query present, else recently updated.
   const jql = q
     ? `text ~ "${q.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}" ORDER BY updated DESC`
-    : "ORDER BY updated DESC";
+    : // /search/jql refuses unbounded queries.
+      "updated >= -90d ORDER BY updated DESC";
   const url =
-    `${baseUrl.replace(/\/+$/, "")}/rest/api/3/search` +
+    `${baseUrl.replace(/\/+$/, "")}/rest/api/3/search/jql` +
     `?maxResults=50&fields=summary,status` +
     `&jql=${encodeURIComponent(jql)}`;
   const auth = Buffer.from(`${email}:${token}`).toString("base64");

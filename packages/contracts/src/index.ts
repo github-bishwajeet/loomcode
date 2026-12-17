@@ -257,6 +257,39 @@ export type GitHubBranchDeleteResult = {
 
 export type GitHubPrActionResult = { number: number; branchDeleted: boolean };
 
+export type TrackerKind = "linear" | "jira";
+/** Where a status sits on the board, whatever the team called it. */
+export type TrackerStatusGroup = "backlog" | "todo" | "in_progress" | "done" | "canceled";
+/**
+ * A status an issue is in or can move to. For Jira, `id` of a status offered as a move is the
+ * transition id that leads there.
+ */
+export type TrackerStatus = {
+  id: string;
+  name: string;
+  group: TrackerStatusGroup;
+  color: string | null;
+};
+export type TrackerIssue = {
+  /** Linear issue id, or the Jira key. */
+  id: string;
+  key: string;
+  title: string;
+  url: string;
+  status: TrackerStatus;
+  priority: string | null;
+  updatedAt: string | null;
+  /** Linear team or Jira project. */
+  project: string | null;
+};
+/** Issues assigned to you that aren't finished, plus ones finished recently. */
+export type TrackerBoard = {
+  tracker: TrackerKind;
+  viewer: string | null;
+  issues: TrackerIssue[];
+  recentDoneDays: number;
+};
+
 export type GitPushResult = { branch: string; remote: string };
 export type CreatePrResult = { url: string; created: boolean };
 
@@ -990,6 +1023,21 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("issues.list"),
     projectId: z.string().optional(),
     query: z.string().max(200).optional(),
+  }),
+  /** Issues assigned to you in Linear or Jira — returns TrackerBoard. */
+  z.object({ type: z.literal("tracker.board"), tracker: z.enum(["linear", "jira"]) }),
+  /** Statuses an issue can move to — returns TrackerStatus[]. */
+  z.object({
+    type: z.literal("tracker.statuses"),
+    tracker: z.enum(["linear", "jira"]),
+    issueId: z.string().min(1).max(200),
+  }),
+  /** Moves an issue to a status (Jira: a transition id) — returns the updated TrackerIssue. */
+  z.object({
+    type: z.literal("tracker.setStatus"),
+    tracker: z.enum(["linear", "jira"]),
+    issueId: z.string().min(1).max(200),
+    statusId: z.string().min(1).max(200),
   }),
   /** Wave 5: Linear / Jira credential status (Settings → Integrations). Secrets masked. */
   z.object({ type: z.literal("issues.status") }),

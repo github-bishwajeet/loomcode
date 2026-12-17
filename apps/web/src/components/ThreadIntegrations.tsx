@@ -16,6 +16,7 @@ import { request } from "../lib/connection";
 import { prefillComposer } from "../lib/shortcuts";
 import { set } from "../store";
 import { GitHubDialog } from "./GitHubDialog";
+import { TrackerDialog } from "./TrackerDialog";
 
 const SETTINGS_TAB_KEY = "rig.settings.tab";
 
@@ -157,6 +158,35 @@ function IntegrationChip({ item, projectId }: { item: DetectedIntegration; proje
           </TooltipContent>
         </Tooltip>
         <GitHubDialog projectId={projectId} open={open} onOpenChange={setOpen} />
+      </>
+    );
+  }
+
+  if ((item.id === "linear" || item.id === "jira") && item.canBrowse) {
+    return (
+      <>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className={chipClass(item.presence)}
+              aria-label={`My ${item.label} issues`}
+              onClick={() => setOpen(true)}
+            >
+              {mark}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="left" className="max-w-[14rem]">
+            <p className="font-medium">{item.label}</p>
+            <p className="text-muted-foreground">Your issues by status</p>
+          </TooltipContent>
+        </Tooltip>
+        <TrackerDialog
+          tracker={item.id}
+          mark={<IntegrationMark id={item.id} className="size-4" />}
+          open={open}
+          onOpenChange={setOpen}
+        />
       </>
     );
   }

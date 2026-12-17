@@ -86,6 +86,7 @@ import {
 import { DEFAULT_TITLE, type Store } from "./store.js";
 import { historyCountLabel, loadImportedHistory } from "./sync/history.js";
 import { Terminals } from "./terminals.js";
+import { TrackerError, trackerBoard, trackerSetStatus, trackerStatuses } from "./tracker-board.js";
 import { buildHandoffSeed, handoffResult, listSubagents } from "./wave-agents.js";
 import { listForges, listIssues, listPrStacks, listRepos } from "./wave-git.js";
 import {
@@ -818,6 +819,12 @@ export class Orchestrator {
         const cwd = cmd.projectId ? this.requireProject(cmd.projectId).path : undefined;
         return listIssues({ cwd, projectId: cmd.projectId, query: cmd.query });
       }
+      case "tracker.board":
+        return this.withTracker(() => trackerBoard(cmd.tracker));
+      case "tracker.statuses":
+        return this.withTracker(() => trackerStatuses(cmd.tracker, cmd.issueId));
+      case "tracker.setStatus":
+        return this.withTracker(() => trackerSetStatus(cmd.tracker, cmd.issueId, cmd.statusId));
       case "issues.status":
         return getIssueTrackersStatus();
       case "issues.configure":
@@ -1124,6 +1131,16 @@ export class Orchestrator {
       return await fn();
     } catch (e) {
       if (e instanceof GitError) throw new UserError(e.message);
+      throw e;
+    }
+  }
+
+  /** Turns Linear / Jira failures into user-facing errors. */
+  private async withTracker<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof TrackerError) throw new UserError(e.message);
       throw e;
     }
   }
