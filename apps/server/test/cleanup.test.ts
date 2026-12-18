@@ -196,3 +196,60 @@ describe("Cleanup", () => {
     expect(removed).toEqual(["qwen3:8b"]);
   });
 });
+
+describe("more places to clean", () => {
+  it("finds app caches, installers, old agent versions and big files", async () => {
+    // Electron-style caches in the app's own folder (Linux keeps them in ~/.config).
+    fill(join(home, ".config", "SomeApp", "Cache"));
+    fill(join(home, ".config", "SomeApp", "Partitions", "p1", "Code Cache"));
+    mkdirSync(join(home, ".config", "SomeApp", "Local Storage"), { recursive: true });
+    // An installer and a big video.
+    mkdirSync(join(home, "Downloads"), { recursive: true });
+    writeFileSync(join(home, "Downloads", "Tool-1.2.dmg"), Buffer.alloc(25 * MB, 1));
+    mkdirSync(join(home, "Movies"), { recursive: true });
+    writeFileSync(join(home, "Movies", "trip.mov"), Buffer.alloc(101 * MB, 1));
+    // Two Cursor Agent versions: the one the command points at stays.
+    const versions = join(home, ".local", "share", "cursor-agent", "versions");
+    fill(join(versions, "2026.01.01-old"));
+    fill(join(versions, "2026.02.01-new"));
+    mkdirSync(join(versions, ".2026.03.01-unpacking"), { recursive: true });
+    mkdirSync(join(home, ".local", "bin"), { recursive: true });
+    symlinkSync(join(versions, "2026.02.01-new"), join(home, ".local", "bin", "cursor-agent"));
+
+    const c = make();
+    const scan = await c.scan();
+    const byId = new Map(scan.items.map((i) => [i.id, i]));
+    const app = byId.get(`appdata:${join(home, ".config", "SomeApp")}`);
+    expect(app?.paths.sort()).toEqual(
+      [
+        join(home, ".config", "SomeApp", "Cache"),
+        join(home, ".config", "SomeApp", "Partitions", "p1", "Code Cache"),
+      ].sort(),
+    );
+    const installer = byId.get(`installer:${join(home, "Downloads", "Tool-1.2.dmg")}`);
+    expect(installer?.trash).toBe(true);
+    const versionsItem = scan.items.find((i) => i.group === "agents");
+    expect(versionsItem?.paths).toEqual([join(versions, "2026.01.01-old")]);
+    const video = byId.get(`file:${join(home, "Movies", "trip.mov")}`);
+    expect(video).toMatchObject({ group: "files", kind: "video", safe: false });
+
+    // The video goes to the Trash, not away for good.
+    const r = await c.run([`file:${join(home, "Movies", "trip.mov")}`]);
+    expect(r.removed).toHaveLength(1);
+    expect(existsSync(join(home, "Movies", "trip.mov"))).toBe(false);
+    expect(existsSync(join(home, ".local", "share", "Trash", "files", "trip.mov"))).toBe(true);
+    // App caches go, the app's own data stays.
+    await c.run([`appdata:${join(home, ".config", "SomeApp")}`]);
+    expect(existsSync(join(home, ".config", "SomeApp", "Cache"))).toBe(false);
+    expect(existsSync(join(home, ".config", "SomeApp", "Local Storage"))).toBe(true);
+  });
+
+  it("reads Docker's sizes", async () => {
+    const { dockerBytes, fileKind } = await import("../src/cleanup.js");
+    expect(dockerBytes("9.12GB (57%)")).toBe(9_120_000_000);
+    expect(dockerBytes("512.3MB")).toBe(512_300_000);
+    expect(dockerBytes("0B")).toBe(0);
+    expect(fileKind("/a/b/Export.JSON")).toBe("data");
+    expect(fileKind("/a/b/backup.tar")).toBe("archive");
+  });
+});

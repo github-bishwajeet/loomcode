@@ -574,7 +574,29 @@ export interface ActivitySuggestion {
 }
 
 /** Where a Clean up item comes from. */
-export type CleanupGroup = "rig" | "projects" | "caches" | "trash" | "models";
+export type CleanupGroup =
+  | "rig"
+  | "projects"
+  | "caches"
+  | "apps"
+  | "installers"
+  | "docker"
+  | "emulators"
+  | "agents"
+  | "trash"
+  | "models"
+  /** Big files of any kind, listed so you can decide; never selected for you. */
+  | "files";
+
+export type CleanupFileKind =
+  | "video"
+  | "image"
+  | "audio"
+  | "archive"
+  | "disk-image"
+  | "document"
+  | "data"
+  | "other";
 
 /** Something on disk that Clean up can remove to free space. */
 export interface CleanupItem {
@@ -592,6 +614,10 @@ export interface CleanupItem {
   lastUsedAt: number | null;
   /** Why it can't be removed right now (an agent is working there, say), or null. */
   blocked: string | null;
+  /** Removing moves it to the Trash instead of deleting it. */
+  trash?: boolean;
+  /** What a file in "files" is. */
+  kind?: CleanupFileKind;
 }
 
 export interface CleanupScan {

@@ -1,9 +1,11 @@
 /**
  * Clean up: finds disk space that can be freed without losing work, and removes only what the
- * user picks. Everything it offers is rebuilt on demand: worktrees of finished threads (their
- * branches stay), gitignored build output and dependencies in Rig's projects, package manager
- * and Xcode caches, the Trash, and local models. It never touches anything outside the home
- * folder, Rig's data folder or Rig's projects, and re-checks every path before removing it.
+ * user picks. Worktrees of finished threads (their branches stay), gitignored build output and
+ * dependencies in Rig's projects, package manager, Xcode and app caches, old installers, what
+ * Docker can prune, emulators, old agent versions, the Trash and local models. It also lists the
+ * biggest files, which are never selected for you and go to the Trash. It never touches anything
+ * outside the home folder, Rig's data folder or Rig's projects, and re-checks every path before
+ * removing it.
  */
 import { execFile } from "node:child_process";
 import {
@@ -14,11 +16,17 @@ import {
   realpathSync,
   statfsSync,
 } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import type { CleanupGroup, CleanupItem, CleanupResult, CleanupScan } from "@rigcode/contracts";
+import type {
+  CleanupFileKind,
+  CleanupGroup,
+  CleanupItem,
+  CleanupResult,
+  CleanupScan,
+} from "@rigcode/contracts";
 
 const run = promisify(execFile);
 const DAY = 24 * 60 * 60 * 1000;
@@ -71,7 +79,11 @@ type Action =
   | { kind: "paths"; paths: string[] }
   | { kind: "children"; dir: string }
   | { kind: "worktree"; path: string }
-  | { kind: "model"; id: string };
+  | { kind: "model"; id: string }
+  /** Moved to the Trash, so it can be put back. */
+  | { kind: "trash"; paths: string[] }
+  /** Docker's own prune commands: unused images, stopped containers, build cache. */
+  | { kind: "docker"; bin: string };
 
 type Found = CleanupItem & { action: Action };
 
@@ -226,6 +238,96 @@ function cacheDirs(home: string, platform: NodeJS.Platform) {
       },
     );
   return list;
+}
+
+/**
+ * Folders Chromium and Electron apps fill with caches they rebuild: the browser cache, compiled
+ * code, GPU shaders, service worker caches, downloaded components and logs. Profiles, history,
+ * cookies, settings and extensions are never in these.
+ */
+const APP_CACHE_DIRS = new Set([
+  "Cache",
+  "Code Cache",
+  "GPUCache",
+  "CachedData",
+  "CachedExtensionVSIXs",
+  "DawnCache",
+  "DawnGraphiteCache",
+  "DawnWebGPUCache",
+  "GrShaderCache",
+  "ShaderCache",
+  "GraphiteDawnCache",
+  "component_crx_cache",
+  "crx_cache",
+  "logs",
+  "Crashpad",
+]);
+const SERVICE_WORKER_CACHES = new Set(["CacheStorage", "ScriptCache"]);
+/** Never walked into: user data that only looks like it could hold caches. */
+const APP_SKIP = new Set([
+  "node_modules",
+  "globalStorage",
+  "workspaceStorage",
+  "History",
+  "IndexedDB",
+  "Local Storage",
+  "Session Storage",
+  "databases",
+  "Extensions",
+  "extensions",
+]);
+
+/** Installers people download and forget once the app is installed. */
+const INSTALLER_EXT = new Set([
+  ".dmg",
+  ".pkg",
+  ".mpkg",
+  ".iso",
+  ".xip",
+  ".exe",
+  ".msi",
+  ".appimage",
+  ".deb",
+  ".rpm",
+  ".apk",
+  ".aab",
+  ".snap",
+]);
+
+const KINDS: Record<string, CleanupFileKind> = {};
+for (const [kind, exts] of Object.entries({
+  video: "mp4 mov m4v mkv avi webm wmv flv mts m2ts prores braw r3d",
+  image: "jpg jpeg png heic heif gif tif tiff raw cr2 cr3 nef arw dng psd psb webp exr",
+  audio: "mp3 wav aif aiff flac m4a aac ogg caf",
+  archive: "zip rar 7z tar gz tgz bz2 xz zst",
+  "disk-image": "dmg iso img vmdk vdi qcow2 vhd vhdx sparseimage sparsebundle xip pkg",
+  document: "pdf doc docx ppt pptx key pages numbers xls xlsx epub",
+  data: "json jsonl ndjson bson csv tsv sql sqlite sqlite3 db parquet log",
+}))
+  for (const e of exts.split(" ")) KINDS[`.${e}`] = kind as CleanupFileKind;
+
+export function fileKind(path: string): CleanupFileKind {
+  return KINDS[extname(path).toLowerCase()] ?? "other";
+}
+
+/** Files at least this big show under Largest files. */
+const BIG_FILE = 100 * MB;
+
+/** "com.tinyspeck.slackmacgap" → "slackmacgap", "@granoladesktop-updater" → "granoladesktop-updater". */
+function appName(dir: string): string {
+  const n = dir.replace(/^@/, "");
+  const parts = n.split(".");
+  if (parts.length >= 3 && /^(com|org|io|net|dev|app|co|ai)$/.test(parts[0] ?? ""))
+    return parts.slice(2).join(".");
+  return n;
+}
+
+/** Docker's sizes ("9.12GB", "512.3MB", "0B") in bytes. Exported for tests. */
+export function dockerBytes(text: string): number {
+  const m = /([\d.]+)\s*([kKMGT]?)B/.exec(text);
+  if (!m) return 0;
+  const mult = { "": 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12 }[m[2] ?? ""] ?? 1;
+  return Math.round(Number(m[1]) * mult);
 }
 
 /** Size of a folder in bytes: `du` where it exists (fast), a walk otherwise. */
@@ -424,12 +526,26 @@ export class Cleanup {
   }
 
   private async doScan(): Promise<CleanupScan> {
+    const procs = await this.processes();
     const found = (
-      await Promise.all([this.worktrees(), this.projects(), this.caches(), this.trash()])
+      await Promise.all([
+        this.worktrees(),
+        this.projects(),
+        this.caches(),
+        this.appCaches(procs),
+        this.installers(),
+        this.docker(),
+        this.emulators(procs),
+        this.agentLeftovers(),
+        this.trash(),
+      ])
     ).flat();
+    // Big files last, leaving out what another row already covers.
+    const covered = found.flatMap((f) => f.paths).map(real);
+    for (const f of await this.bigFiles(covered)) found.push(f);
     for (const m of await this.models()) found.push(m);
     const items = found
-      .filter((f) => f.bytes >= MIN_BYTES || f.group === "models")
+      .filter((f) => f.bytes >= MIN_BYTES || f.group === "models" || f.group === "files")
       .sort((a, b) => b.bytes - a.bytes);
     this.last = new Map(items.map((i) => [i.id, i]));
     return {
@@ -569,6 +685,543 @@ export class Cleanup {
     }));
   }
 
+  /** Paths of running programs, lowercased, to tell whether an app is open. */
+  private async processes(): Promise<string> {
+    if (this.platform === "win32") return "";
+    try {
+      const { stdout } = await run("ps", ["-axo", "comm="], { timeout: 5000, maxBuffer: 8 * MB });
+      return stdout.toLowerCase();
+    } catch {
+      return "";
+    }
+  }
+
+  /** Caches apps keep and rebuild: ~/Library/Caches and the Chromium-style caches apps keep. */
+  private async appCaches(procs: string): Promise<Found[]> {
+    const mac = this.platform === "darwin";
+    const out: Found[] = [];
+    const known = new Set(cacheDirs(this.home, this.platform).map((c) => real(c.path)));
+    const running = (name: string) => {
+      const n = name.toLowerCase();
+      const alias: Record<string, string> = { google: "google chrome", code: "visual studio code" };
+      const look = alias[n] ?? n;
+      return look.length >= 3 && procs.includes(look);
+    };
+
+    // 1. Everything in ~/Library/Caches (macOS), except what Developer caches already lists.
+    if (mac) {
+      const dir = join(this.home, "Library", "Caches");
+      const names = this.list(dir).filter(
+        (n) => !n.startsWith("com.apple.") && isDir(join(dir, n)) && !known.has(real(join(dir, n))),
+      );
+      const sized = await pool(names, 4, async (n) => ({
+        n,
+        bytes: await sizeOf(join(dir, n), this.platform),
+      }));
+      for (const { n, bytes } of sized) {
+        if (bytes < MIN_BYTES) continue;
+        const name = n === "Google" ? "Chrome" : appName(n);
+        const updater = /updater|shipit/i.test(n);
+        const open = !updater && running(n === "Google" ? n : (name.split(/[-_.]/)[0] ?? name));
+        out.push({
+          id: `appcache:${n}`,
+          group: "apps",
+          title: updater
+            ? `${name.replace(/[-_.]?updater$/i, "")} update downloads`
+            : `${name} cache`,
+          detail: updater
+            ? "Updates the app already downloaded and installed."
+            : `Files ${name} keeps to work faster. It rebuilds them.`,
+          paths: [join(dir, n)],
+          bytes,
+          safe: updater || !open,
+          lastUsedAt: null,
+          blocked: open ? `Quit ${name} first. It's using these files.` : null,
+          action: { kind: "children", dir: join(dir, n) },
+        });
+      }
+    }
+
+    // 2. Chromium and Electron caches inside each app's own folder.
+    const roots = mac
+      ? [join(this.home, "Library", "Application Support")]
+      : this.platform === "win32"
+        ? [process.env.APPDATA || join(this.home, "AppData", "Roaming")]
+        : [process.env.XDG_CONFIG_HOME || join(this.home, ".config")];
+    const apps = roots.flatMap((r) =>
+      this.list(r)
+        .filter((n) => isDir(join(r, n)) && !/installer/i.test(n))
+        .map((n) => ({ name: n, path: join(r, n) })),
+    );
+    const found = await pool(apps, 4, async (a) => {
+      const dirs = this.appCacheDirs(a.path);
+      if (!dirs.length) return null;
+      const sizes = await pool(dirs, 4, (d) => sizeOf(d, this.platform));
+      return { a, dirs, bytes: sizes.reduce((x, y) => x + y, 0) };
+    });
+    for (const f of found) {
+      if (!f || f.bytes < MIN_BYTES) continue;
+      const name = f.a.name === "Google" ? "Chrome" : f.a.name;
+      const open = running(f.a.name);
+      out.push({
+        id: `appdata:${f.a.path}`,
+        group: "apps",
+        title: `${name}: caches and logs`,
+        detail: `Its browser cache, compiled code, shader caches, logs and downloaded components, which ${name} rebuilds. Settings, history, sign-ins and extensions stay.`,
+        paths: f.dirs,
+        bytes: f.bytes,
+        safe: !open,
+        lastUsedAt: null,
+        blocked: open ? `Quit ${name} first. It's using these files.` : null,
+        action: { kind: "paths", paths: f.dirs },
+      });
+    }
+
+    // 3. Sandboxed apps (macOS): their own Caches folder.
+    if (mac) {
+      const dir = join(this.home, "Library", "Containers");
+      const ids = this.list(dir).filter((n) => !n.startsWith("com.apple."));
+      const sized = await pool(ids, 4, async (id) => {
+        const caches = join(dir, id, "Data", "Library", "Caches");
+        if (!isDir(caches)) return null;
+        return { id, caches, bytes: await sizeOf(caches, this.platform) };
+      });
+      for (const c of sized) {
+        if (!c || c.bytes < MIN_BYTES) continue;
+        const name = appName(c.id);
+        out.push({
+          id: `container:${c.id}`,
+          group: "apps",
+          title: `${name} cache`,
+          detail: `Files ${name} keeps to work faster. It rebuilds them; quit it first.`,
+          paths: [c.caches],
+          bytes: c.bytes,
+          safe: false,
+          lastUsedAt: null,
+          blocked: null,
+          action: { kind: "children", dir: c.caches },
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Cache folders under one app's folder, a few levels deep. */
+  private appCacheDirs(root: string): string[] {
+    const hits: string[] = [];
+    const stack: { dir: string; depth: number }[] = [{ dir: root, depth: 0 }];
+    let budget = 3000;
+    while (stack.length && budget-- > 0) {
+      const { dir, depth } = stack.pop() as { dir: string; depth: number };
+      for (const name of this.list(dir)) {
+        const p = join(dir, name);
+        if (!isDir(p) || APP_SKIP.has(name)) continue;
+        if (
+          APP_CACHE_DIRS.has(name) ||
+          (basename(dir) === "Service Worker" && SERVICE_WORKER_CACHES.has(name))
+        )
+          hits.push(p);
+        else if (depth < 3) stack.push({ dir: p, depth: depth + 1 });
+      }
+    }
+    return hits;
+  }
+
+  private list(dir: string): string[] {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Installers left in Downloads and on the Desktop, and installer apps' leftover downloads. */
+  private async installers(): Promise<Found[]> {
+    const out: Found[] = [];
+    const now = this.now();
+    for (const folder of ["Downloads", "Desktop"]) {
+      const root = join(this.home, folder);
+      const stack: { dir: string; depth: number }[] = [{ dir: root, depth: 0 }];
+      while (stack.length) {
+        const { dir, depth } = stack.pop() as { dir: string; depth: number };
+        for (const name of this.list(dir)) {
+          if (name.startsWith(".")) continue;
+          const p = join(dir, name);
+          let st: import("node:fs").Stats;
+          try {
+            st = lstatSync(p);
+          } catch {
+            continue;
+          }
+          if (st.isDirectory()) {
+            if (depth < 1 && !name.endsWith(".app")) stack.push({ dir: p, depth: depth + 1 });
+            continue;
+          }
+          if (
+            !st.isFile() ||
+            st.size < MIN_BYTES ||
+            !INSTALLER_EXT.has(extname(name).toLowerCase())
+          )
+            continue;
+          const age = now - st.mtimeMs;
+          out.push({
+            id: `installer:${p}`,
+            group: "installers",
+            title: name,
+            detail: `In ${relative(this.home, dir) || "your home folder"}, downloaded ${ago(age)}. Apps you installed from it keep working.`,
+            paths: [p],
+            bytes: st.size,
+            safe: age > 3 * DAY,
+            lastUsedAt: st.mtimeMs,
+            blocked: null,
+            trash: true,
+            action: { kind: "trash", paths: [p] },
+          });
+        }
+      }
+    }
+    if (this.platform === "darwin") {
+      const support = join(this.home, "Library", "Application Support");
+      for (const name of this.list(support).filter((n) => /installer/i.test(n))) {
+        const p = join(support, name);
+        if (!isDir(p)) continue;
+        out.push({
+          id: `installer-app:${name}`,
+          group: "installers",
+          title: `${name.replace(/^(com|org|io|net)\./, "").replaceAll(".", " ")} leftovers`,
+          detail:
+            "Files an installer downloaded to set an app up. Running the installer again downloads them again.",
+          paths: [p],
+          bytes: await sizeOf(p, this.platform),
+          safe: false,
+          lastUsedAt: null,
+          blocked: null,
+          action: { kind: "paths", paths: [p] },
+        });
+      }
+    }
+    return out;
+  }
+
+  /** What Docker can let go of. Volumes hold data and are never included. */
+  private async docker(): Promise<Found[]> {
+    const bin = ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/usr/bin/docker"].find((b) =>
+      existsSync(b),
+    );
+    if (!bin) return [];
+    let stdout = "";
+    try {
+      ({ stdout } = await run(bin, ["system", "df", "--format", "{{json .}}"], {
+        timeout: 15_000,
+      }));
+    } catch {
+      // Docker isn't running: show its disk image so the space isn't a mystery.
+      const vms = join(this.home, "Library", "Containers", "com.docker.docker", "Data", "vms");
+      if (this.platform !== "darwin" || !isDir(vms)) return [];
+      return [
+        {
+          id: "docker",
+          group: "docker",
+          title: "Docker Desktop's disk",
+          detail:
+            "Where Docker keeps images, containers, volumes and build cache. Start Docker Desktop and scan again to see what it can let go of.",
+          paths: [vms],
+          bytes: await sizeOf(vms, this.platform),
+          safe: false,
+          lastUsedAt: null,
+          blocked: "Docker isn't running.",
+          action: { kind: "docker", bin },
+        },
+      ];
+    }
+    let bytes = 0;
+    for (const line of stdout.split("\n")) {
+      try {
+        const row = JSON.parse(line) as { Type?: string; Reclaimable?: string };
+        if (row.Type && !/volume/i.test(row.Type)) bytes += dockerBytes(row.Reclaimable ?? "");
+      } catch {}
+    }
+    return [
+      {
+        id: "docker",
+        group: "docker",
+        title: "Docker: unused images, stopped containers and build cache",
+        detail:
+          "Images no container uses, stopped containers and the build cache. Docker downloads or rebuilds them when needed. Volumes, where containers keep data, stay.",
+        paths: [],
+        bytes,
+        safe: false,
+        lastUsedAt: null,
+        blocked: null,
+        action: { kind: "docker", bin },
+      },
+    ];
+  }
+
+  /** Android emulators and system images, and Xcode archives. */
+  private async emulators(procs: string): Promise<Found[]> {
+    const out: Found[] = [];
+    const avd = join(this.home, ".android", "avd");
+    for (const name of this.list(avd).filter((n) => n.endsWith(".avd"))) {
+      const p = join(avd, name);
+      const label = name.replace(/\.avd$/, "");
+      out.push({
+        id: `avd:${name}`,
+        group: "emulators",
+        title: `Android emulator ${label.replaceAll("_", " ")}`,
+        detail:
+          "The virtual phone with its apps and data. Make a new one in Android Studio's Device Manager.",
+        paths: [p, join(avd, `${label}.ini`)],
+        bytes: await sizeOf(p, this.platform),
+        safe: false,
+        lastUsedAt: null,
+        blocked:
+          procs.includes("qemu-system") && procs.includes(label.toLowerCase())
+            ? "This emulator is running."
+            : null,
+        action: { kind: "paths", paths: [p, join(avd, `${label}.ini`)] },
+      });
+    }
+    const sdk =
+      this.platform === "darwin"
+        ? join(this.home, "Library", "Android", "sdk")
+        : this.platform === "win32"
+          ? join(process.env.LOCALAPPDATA || join(this.home, "AppData", "Local"), "Android", "Sdk")
+          : join(this.home, "Android", "Sdk");
+    const images = join(sdk, "system-images");
+    if (isDir(images))
+      out.push({
+        id: "android-images",
+        group: "emulators",
+        title: "Android system images",
+        detail:
+          "What emulators start from. Android Studio downloads one again when you make an emulator.",
+        paths: [images],
+        bytes: await sizeOf(images, this.platform),
+        safe: false,
+        lastUsedAt: null,
+        blocked: null,
+        action: { kind: "children", dir: images },
+      });
+    const archives = join(this.home, "Library", "Developer", "Xcode", "Archives");
+    if (this.platform === "darwin" && isDir(archives))
+      out.push({
+        id: "xcode-archives",
+        group: "emulators",
+        title: "Xcode archives",
+        detail:
+          "App builds you archived for release. Keep the ones you may need to read crash reports.",
+        paths: [archives],
+        bytes: await sizeOf(archives, this.platform),
+        safe: false,
+        lastUsedAt: null,
+        blocked: null,
+        action: { kind: "children", dir: archives },
+      });
+    return out;
+  }
+
+  /** Old versions agents updated past, and Grok's old sessions. */
+  private async agentLeftovers(): Promise<Found[]> {
+    const out: Found[] = [];
+    const share = join(this.home, ".local", "share");
+    const inUse = new Set<string>();
+    for (const dir of [join(this.home, ".local", "bin"), share])
+      for (const n of this.list(dir))
+        try {
+          if (lstatSync(join(dir, n)).isSymbolicLink()) inUse.add(real(join(dir, n)));
+        } catch {}
+    for (const [agent, dir] of [
+      ["Claude Code", join(share, "claude", "versions")],
+      ["Cursor Agent", join(share, "cursor-agent", "versions")],
+    ] as const) {
+      // Hidden entries are updates still being unpacked.
+      const entries = this.list(dir)
+        .filter((n) => !n.startsWith("."))
+        .map((n) => {
+          const p = join(dir, n);
+          try {
+            return { p, at: lstatSync(p).mtimeMs };
+          } catch {
+            return null;
+          }
+        })
+        .filter((e): e is { p: string; at: number } => e !== null)
+        .sort((a, b) => b.at - a.at);
+      // Keep the newest and any version a command still points at.
+      const old = entries
+        .slice(1)
+        .filter((e) => ![...inUse].some((u) => within(u, real(e.p)) || u === real(e.p)))
+        .map((e) => e.p);
+      if (!old.length) continue;
+      const sizes = await pool(old, 4, (p) => sizeOf(p, this.platform));
+      out.push({
+        id: `versions:${dir}`,
+        group: "agents",
+        title: `${agent}: ${plural(old.length, "old version")}`,
+        detail: "Versions the agent has updated past. The one in use stays.",
+        paths: old,
+        bytes: sizes.reduce((a, b) => a + b, 0),
+        safe: true,
+        lastUsedAt: null,
+        blocked: null,
+        action: { kind: "paths", paths: old },
+      });
+    }
+    const sessions = join(this.home, ".grok", "agent-host-daemon", "sessions");
+    const cutoff = this.now() - 30 * DAY;
+    const stale = this.list(sessions)
+      .map((n) => join(sessions, n))
+      .filter((p) => {
+        try {
+          return lstatSync(p).mtimeMs < cutoff;
+        } catch {
+          return false;
+        }
+      });
+    if (stale.length) {
+      const sizes = await pool(stale, 6, (p) => sizeOf(p, this.platform));
+      out.push({
+        id: "grok-sessions",
+        group: "agents",
+        title: `Grok: ${plural(stale.length, "session")} older than 30 days`,
+        detail: "What Grok keeps of each past session. Sessions from the last 30 days stay.",
+        paths: stale,
+        bytes: sizes.reduce((a, b) => a + b, 0),
+        safe: false,
+        lastUsedAt: null,
+        blocked: null,
+        action: { kind: "paths", paths: stale },
+      });
+    }
+    return out;
+  }
+
+  /** The biggest files in the home folder, outside app data and hidden folders. */
+  private async bigFiles(covered: string[]): Promise<Found[]> {
+    const home = this.home;
+    let paths: string[] = [];
+    if (this.platform === "darwin")
+      try {
+        const { stdout } = await run("mdfind", ["-onlyin", home, `kMDItemFSSize > ${BIG_FILE}`], {
+          timeout: 30_000,
+          maxBuffer: 32 * MB,
+        });
+        paths = stdout.split("\n").filter(Boolean);
+      } catch {}
+    if (!paths.length) paths = this.walkBig(home);
+    const skip = (p: string) => {
+      const rel = relative(home, p);
+      if (!rel || rel.startsWith("..")) return true;
+      const parts = rel.split(sep);
+      return (
+        parts[0] === "Library" ||
+        parts[0] === "AppData" ||
+        parts.some((x) => x.startsWith(".") || x === "node_modules" || x.endsWith(".app")) ||
+        covered.some((c) => within(p, c))
+      );
+    };
+    const files: Found[] = [];
+    for (const p of paths) {
+      if (skip(p)) continue;
+      let st: import("node:fs").Stats;
+      try {
+        st = lstatSync(p);
+      } catch {
+        continue;
+      }
+      if (!st.isFile() || st.size < BIG_FILE) continue;
+      files.push({
+        id: `file:${p}`,
+        group: "files",
+        title: basename(p),
+        detail: `~/${relative(home, dirname(p))}`.replace(/\/$/, ""),
+        paths: [p],
+        bytes: st.size,
+        safe: false,
+        lastUsedAt: st.mtimeMs,
+        blocked:
+          this.platform === "win32"
+            ? "Rig can't use the Recycle Bin yet. Delete it in File Explorer."
+            : this.busy(p),
+        trash: true,
+        kind: fileKind(p),
+        action: { kind: "trash", paths: [p] },
+      });
+    }
+    return files.sort((a, b) => b.bytes - a.bytes).slice(0, 200);
+  }
+
+  /** Big files without Spotlight: a bounded walk that skips app data and hidden folders. */
+  private walkBig(root: string): string[] {
+    const hits: string[] = [];
+    const stack = [root];
+    let budget = 300_000;
+    while (stack.length && budget-- > 0) {
+      const dir = stack.pop() as string;
+      let entries: import("node:fs").Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) {
+        if (e.name.startsWith(".") || e.name === "node_modules") continue;
+        const p = join(dir, e.name);
+        if (e.isDirectory()) {
+          if (dir === root && (e.name === "Library" || e.name === "AppData")) continue;
+          stack.push(p);
+        } else if (e.isFile())
+          try {
+            if (lstatSync(p).size >= BIG_FILE) hits.push(p);
+          } catch {}
+      }
+    }
+    return hits;
+  }
+
+  /** Moves a file or folder to the Trash under a name that's free there. */
+  private async toTrash(p: string): Promise<void> {
+    const dir =
+      this.platform === "darwin"
+        ? join(this.home, ".Trash")
+        : join(process.env.XDG_DATA_HOME || join(this.home, ".local", "share"), "Trash");
+    const files = this.platform === "darwin" ? dir : join(dir, "files");
+    await mkdir(files, { recursive: true });
+    const ext = extname(p);
+    const stem = basename(p, ext);
+    let name = basename(p);
+    for (let i = 2; existsSync(join(files, name)); i++) name = `${stem} ${i}${ext}`;
+    try {
+      await rename(p, join(files, name));
+    } catch (err) {
+      if (this.platform !== "darwin") throw err;
+      // No access to ~/.Trash: ask Finder, which puts it back with "Put Back" too.
+      await run(
+        "osascript",
+        [
+          "-e",
+          "on run argv",
+          "-e",
+          'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)',
+          "-e",
+          "end run",
+          p,
+        ],
+        { timeout: 30_000 },
+      );
+      return;
+    }
+    if (this.platform !== "darwin") {
+      const info = join(dir, "info");
+      await mkdir(info, { recursive: true });
+      await writeFile(
+        join(info, `${name}.trashinfo`),
+        `[Trash Info]\nPath=${encodeURI(p)}\nDeletionDate=${new Date().toISOString().slice(0, 19)}\n`,
+      );
+    }
+  }
+
   private async trash(): Promise<Found[]> {
     if (this.platform !== "darwin") return [];
     const dir = join(this.home, ".Trash");
@@ -696,6 +1349,18 @@ export class Cleanup {
       case "model":
         if (!this.deps.removeModel) throw new Error("Local models aren't available.");
         await this.deps.removeModel(a.id);
+        return;
+      case "trash":
+        for (const p of a.paths) {
+          if (!existsSync(p)) continue;
+          guard(p);
+          await this.toTrash(p);
+        }
+        return;
+      case "docker":
+        await run(a.bin, ["container", "prune", "-f"], { timeout: 120_000 });
+        await run(a.bin, ["image", "prune", "-af"], { timeout: 300_000 });
+        await run(a.bin, ["builder", "prune", "-af"], { timeout: 300_000 });
         return;
     }
   }

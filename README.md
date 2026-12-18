@@ -22,8 +22,10 @@ happen and approve each change before it runs. You can also follow and approve f
 - **Activity.** Live CPU, memory and disk, the apps using the most, and suggestions with a Quit
   button. Rig only quits your own apps, never system processes or itself.
 - **Clean up.** Finds space you can free without losing work: worktrees of finished threads,
-  build output and dependencies Git ignores in your projects, developer caches (npm, Bun, Gradle,
-  Xcode and more), the Trash and local models. Nothing goes until you pick it and confirm.
+  build output and dependencies Git ignores, developer and app caches (npm, Gradle, Xcode,
+  Chrome, Electron apps), old installers, what Docker can prune, emulators, old agent versions,
+  the Trash and local models. A Largest files tab lists your biggest videos, archives and other
+  files by type. Nothing goes until you pick it and confirm.
 - **Save tokens.** A switch at the top of each thread asks the agent to read only what it needs
   and keep replies short, with the same model and effort. Each reply shows its own cost and
   tokens, and a long conversation offers to start fresh from a summary.
