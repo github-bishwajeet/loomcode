@@ -78,6 +78,20 @@ describe("orchestrator", () => {
     expect(o.sent.some((m) => m.type === "delta")).toBe(true);
   });
 
+  it("runs a message the phone sends twice only once", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    const send = { type: "turn.send", threadId: t.id, text: "hello", clientId: "m1" } as const;
+    await o.orch.handle(send);
+    await waitIdle(o.orch, t.id);
+    await o.orch.handle(send); // the reply was lost, so the phone sent it again
+    await o.orch.handle({ ...send, clientId: "m2", text: "again" });
+    await waitIdle(o.orch, t.id);
+    const said = o.store.eventsAfter(t.id, 0).filter((e) => e.type === "user.message");
+    expect(said.map((e) => (e.type === "user.message" ? e.text : ""))).toEqual(["hello", "again"]);
+    expect(await o.orch.handle({ type: "ping" })).toBeNull();
+  });
+
   it("replays only events after a given seq", async () => {
     const o = setup();
     const t = await newThread(o);

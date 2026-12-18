@@ -205,6 +205,7 @@ export function drainQueue(threadId: string) {
     threadId,
     text: next.text,
     ...(next.images.length ? { images: next.images } : {}),
+    clientId: next.id,
   })
     .then(() =>
       set((st) => ({
@@ -214,7 +215,10 @@ export function drainQueue(threadId: string) {
         },
       })),
     )
-    .catch((err: Error) => showToast(err.message))
+    // Lost the connection on the way: it stays in the outbox and goes when the computer is back.
+    .catch((err: Error) => {
+      if (get().status === "connected") showToast(err.message);
+    })
     .finally(() => sending.delete(threadId));
 }
 

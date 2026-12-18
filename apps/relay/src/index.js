@@ -9,11 +9,15 @@
  *   connections must present the same key, so nobody else can pose as that Mac.
  * - At most MAX_CLIENTS phones per room, and messages over MAX_BYTES are dropped.
  * - Nothing is logged or stored besides the host key hash.
+ * - A Mac that stops pinging (shut down, asleep, lost its network) usually doesn't close its
+ *   connection, so it counts as offline once it's been quiet for HOST_QUIET_MS; its phones are
+ *   closed and wait for it instead of sending into a dead connection.
  *
  * Host protocol: first text message {"t":"auth","key"}; then binary frames are
  * [channel u32 BE][payload] both ways, and text {"t":"open"|"close","ch"} manages channels.
  * Client protocol: text {"t":"waiting"} until the Mac is online, then {"t":"ready"}; binary
- * frames after that are passed through to the Mac on the client's channel.
+ * frames after that are passed through to the Mac on the client's channel. {"t":"offline"} just
+ * before the relay closes the connection because the Mac went away.
  * Either end may send the text "ping" at any time; the relay answers "pong".
  */
 import { DurableObject } from "cloudflare:workers";
@@ -21,6 +25,9 @@ import { DurableObject } from "cloudflare:workers";
 const MAX_CLIENTS = 8;
 const MAX_BYTES = 16 * 1024 * 1024;
 const ROOM = /^[A-Za-z0-9_-]{22,64}$/;
+/** The Mac pings every 15 s; three missed pings and it's gone. */
+const HOST_QUIET_MS = 50_000;
+const CHECK_MS = 20_000;
 
 export default {
   async fetch(request, env) {
@@ -54,6 +61,8 @@ export class Room extends DurableObject {
       this.ctx.acceptWebSocket(server, ["host"]);
       server.serializeAttachment({ role: "host-pending" });
     } else {
+      // Before this phone joins: if the Mac went quiet, its old phones are let go first.
+      const host = this.host();
       if (this.ctx.getWebSockets("client").length >= MAX_CLIENTS) {
         return new Response("Too many phones on this Mac", { status: 429 });
       }
@@ -61,7 +70,7 @@ export class Room extends DurableObject {
       await this.ctx.storage.put("nextChannel", (ch % 0xfffffff0) + 1);
       this.ctx.acceptWebSocket(server, ["client"]);
       server.serializeAttachment({ role: "client", ch });
-      const host = this.host();
+      await this.check();
       if (host) {
         host.send(JSON.stringify({ t: "open", ch }));
         server.send(JSON.stringify({ t: "ready" }));
@@ -72,11 +81,46 @@ export class Room extends DurableObject {
 
   /** The authenticated Mac, if it's online. */
   host(except) {
-    return (
+    const host =
       this.ctx
         .getWebSockets("host")
-        .find((ws) => ws !== except && ws.deserializeAttachment()?.role === "host") ?? null
-    );
+        .find((ws) => ws !== except && ws.deserializeAttachment()?.role === "host") ?? null;
+    if (host && this.quiet(host)) {
+      this.drop(host);
+      return null;
+    }
+    return host;
+  }
+
+  /** How long since the Mac was last heard from (its pings are answered without waking us). */
+  quiet(host) {
+    const pinged = this.ctx.getWebSocketAutoResponseTimestamp(host)?.getTime() ?? 0;
+    const since = host.deserializeAttachment()?.since ?? 0;
+    return Date.now() - Math.max(pinged, since) > HOST_QUIET_MS;
+  }
+
+  /** The Mac stopped answering: let it go and tell its phones, which then wait for it. */
+  drop(host) {
+    host.serializeAttachment({ role: "gone" });
+    try {
+      host.close(4004, "Mac stopped answering");
+    } catch {}
+    for (const c of this.ctx.getWebSockets("client")) {
+      // Said first as well: a phone may not see the close until the connection times out.
+      c.send(JSON.stringify({ t: "offline" }));
+      c.close(4003, "Mac went offline");
+    }
+  }
+
+  /** Looks at the Mac now and then while anyone is connected. */
+  async check() {
+    if (this.ctx.getWebSockets().length && !(await this.ctx.storage.getAlarm()))
+      await this.ctx.storage.setAlarm(Date.now() + CHECK_MS);
+  }
+
+  async alarm() {
+    this.host(); // drops it if it went quiet
+    await this.check();
   }
 
   client(ch) {
@@ -105,8 +149,9 @@ export class Room extends DurableObject {
           old.serializeAttachment({ role: "replaced" });
           old.close(4001, "replaced");
         }
-      ws.serializeAttachment({ role: "host" });
+      ws.serializeAttachment({ role: "host", since: Date.now() });
       ws.send(JSON.stringify({ t: "ready" }));
+      await this.check();
       for (const c of this.ctx.getWebSockets("client")) {
         const ch = c.deserializeAttachment()?.ch;
         ws.send(JSON.stringify({ t: "open", ch }));

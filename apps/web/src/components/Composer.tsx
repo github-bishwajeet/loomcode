@@ -17,7 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { request, run } from "../lib/connection";
 import { mobile } from "../lib/native";
-import { isDraftId } from "../lib/offline";
+import { drainQueue, isDraftId } from "../lib/offline";
 import { createThread } from "../lib/providers";
 import { FOCUS_COMPOSER_EVENT, PREFILL_COMPOSER_EVENT } from "../lib/shortcuts";
 import { get, type Queued, selectThread, set, showToast, useRig } from "../store";
@@ -276,11 +276,13 @@ export function Composer(props: {
     if ((!value && !images.length) || (!connected && !mobile)) return;
     const item = { id: crypto.randomUUID(), text: value, images };
     clear();
-    // Phone app offline (or a thread started offline): kept until the Mac is reachable.
-    if (running || queue.length || !connected || isDraftId(thread.id)) {
+    // Phone app: every message goes through the outbox, so one sent as the computer went away
+    // isn't lost. It's sent from there right away when the computer is reachable.
+    if (mobile || running || queue.length || !connected || isDraftId(thread.id)) {
       set((s) => ({
         queued: { ...s.queued, [thread.id]: [...(s.queued[thread.id] ?? []), item] },
       }));
+      if (mobile) drainQueue(thread.id);
       return;
     }
     if (!(await sendMessage(thread.id, item))) {

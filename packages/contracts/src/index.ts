@@ -743,6 +743,8 @@ export const EventBody = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("user.message"),
     text: z.string(),
+    /** The phone's id for the message, so one re-sent after a dropped connection isn't run twice. */
+    clientId: z.string().optional(),
     /** Pictures sent with the message; served at /__rig/attachments/<id>. */
     images: z.array(ImageRef).optional(),
   }),
@@ -1186,6 +1188,8 @@ export const Command = z.discriminatedUnion("type", [
     threadId: z.string(),
     text: z.string(),
     images: z.array(ImageUpload).max(MAX_IMAGES).optional(),
+    /** Sending the same id again (after a dropped connection) does nothing. */
+    clientId: z.string().max(80).optional(),
   }),
   /** Files in the project (or the thread's worktree) matching `query`, best first, for @-mentions. */
   z.object({
@@ -1205,6 +1209,8 @@ export const Command = z.discriminatedUnion("type", [
   }),
   /** Mobile pairing: status for Settings / QR. Secrets only returned to loopback clients. */
   z.object({ type: z.literal("pairing.status") }),
+  /** The phone checks the computer is still answering; replies null. */
+  z.object({ type: z.literal("ping") }),
   z.object({ type: z.literal("pairing.setEnabled"), enabled: z.boolean() }),
   z.object({ type: z.literal("pairing.rotateToken") }),
   /**

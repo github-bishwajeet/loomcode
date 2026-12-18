@@ -738,7 +738,7 @@ export class Orchestrator {
         this.requireThread(cmd.threadId);
         return this.store.eventsAfter(cmd.threadId, cmd.afterSeq);
       case "turn.send":
-        return this.sendTurn(cmd.threadId, cmd.text, cmd.images ?? []);
+        return this.sendTurn(cmd.threadId, cmd.text, cmd.images ?? [], cmd.clientId);
       case "project.files":
         return searchFiles(this.gitCwd(cmd.projectId, cmd.threadId), cmd.query);
       case "turn.interrupt":
@@ -763,6 +763,8 @@ export class Orchestrator {
       }
       case "sync.import":
         return this.importExternalSessions(cmd.items);
+      case "ping":
+        return null;
       case "pairing.status":
         return this.pairingStatus(true);
       case "pairing.setEnabled": {
@@ -1525,9 +1527,17 @@ export class Orchestrator {
     return event;
   }
 
-  private sendTurn(threadId: string, text: string, uploads: ImageUpload[]) {
+  private sendTurn(threadId: string, text: string, uploads: ImageUpload[], clientId?: string) {
     if (!text.trim() && !uploads.length) throw new UserError("The message is empty");
     const thread = this.requireThread(threadId);
+    // The phone sends again what it didn't hear back about; once is enough.
+    if (
+      clientId &&
+      this.store
+        .eventsAfter(threadId, Math.max(0, thread.lastSeq - 200))
+        .some((e) => e.type === "user.message" && e.clientId === clientId)
+    )
+      return;
     const project = this.store.getProject(thread.projectId);
     if (!project) throw new UserError("Project not found");
     if (this.running.has(threadId)) throw new UserError("A turn is already running in this thread");
@@ -1559,6 +1569,7 @@ export class Orchestrator {
       type: "user.message",
       text,
       ...(saved.refs.length ? { images: saved.refs } : {}),
+      ...(clientId ? { clientId } : {}),
     });
     const images = saved.paths.map((path, i) => ({
       path,

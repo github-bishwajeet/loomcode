@@ -323,6 +323,45 @@ export async function connect(quiet = false) {
   adoptSocket(socket);
 }
 
+/**
+ * Phone app: a computer that was shut down or went to sleep doesn't close its connection, it just
+ * stops answering, and anything sent waits forever. So the phone pings it when it's been quiet and
+ * drops the connection when nothing comes back, which puts the app in offline mode (messages go
+ * to the outbox and are sent once the computer is back).
+ */
+const QUIET_MS = 8_000;
+const DEAD_MS = 20_000;
+let watchdog: ReturnType<typeof setInterval> | undefined;
+let lastHeard = 0;
+
+function watch(socket: Sock, drop: () => void) {
+  clearInterval(watchdog);
+  if (!mobile) return;
+  lastHeard = Date.now();
+  let lastTick = Date.now();
+  let pinged = 0;
+  watchdog = setInterval(() => {
+    if (ws !== socket) return clearInterval(watchdog);
+    const now = Date.now();
+    // Back from the background (timers were paused): give it a fresh ping before judging.
+    if (now - lastTick > QUIET_MS * 2) lastHeard = Math.max(lastHeard, now - QUIET_MS);
+    lastTick = now;
+    if (now - lastHeard > DEAD_MS) {
+      clearInterval(watchdog);
+      return drop();
+    }
+    if (now - lastHeard > QUIET_MS && now - pinged > QUIET_MS && socket.readyState === OPEN) {
+      pinged = now;
+      // Any answer counts, even an older Rig's "unknown command".
+      sendCommand(
+        { type: "ping" },
+        () => {},
+        () => {},
+      );
+    }
+  }, 2_000);
+}
+
 /** Makes `socket` the connection: wires its events and sends what was waiting. */
 function adoptSocket(socket: Sock) {
   ws = socket;
@@ -341,17 +380,25 @@ function adoptSocket(socket: Sock) {
   if (socket.readyState === OPEN) opened();
   socket.onmessage = (e: { data: unknown }) => {
     if (ws !== socket) return;
+    lastHeard = Date.now();
     onMessage(JSON.parse(String(e.data)) as ServerMessage);
   };
-  socket.onclose = () => {
+  const lost = () => {
     if (ws !== socket) return;
     ws = null;
+    clearInterval(watchdog);
     rejectInflight("Disconnected from Rig server");
     queued.clear();
     set({ status: "disconnected", streaming: {}, thinking: {} });
     phoneRetry = 0;
     scheduleReconnect();
   };
+  socket.onclose = lost;
+  // Stopped answering: close it, but don't wait for a close the computer will never send.
+  watch(socket, () => {
+    lost();
+    socket.close();
+  });
 }
 
 type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>;

@@ -95,7 +95,9 @@ export class RelaySocket {
     } catch {
       return;
     }
-    if (msg.t === "waiting") {
+    if (msg.t === "offline") {
+      this.close(); // the Mac went away; connection.ts goes offline and waits for it
+    } else if (msg.t === "waiting") {
       this.waiting = true;
       this.onwaiting?.();
     } else if (msg.t === "ready" && !this.session) {
