@@ -15,7 +15,8 @@
       "!apps/mobile/android/app/build",
       "!apps/mobile/android/app/src/main/assets/web",
       "!apps/mobile/.web-dist",
-      "!apps/mobile/release"
+      "!apps/mobile/release",
+      "!**/SKILL.md"
     ]
   },
   "formatter": {
