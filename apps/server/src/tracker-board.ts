@@ -7,6 +7,7 @@ import type {
   TrackerBoard,
   TrackerIssue,
   TrackerKind,
+  TrackerPerson,
   TrackerStatus,
   TrackerStatusGroup,
 } from "@rigcode/contracts";
@@ -59,7 +60,8 @@ export function linearGroup(type: string | null | undefined): TrackerStatusGroup
 async function linear<T>(deps: Deps | undefined, query: string, variables: object): Promise<T> {
   const key = resolveLinearApiKey(deps?.env ?? process.env);
   if (!key) throw new TrackerError("Add a Linear API key in Settings → Integrations first.");
-  const res = await call(deps, LINEAR_URL, {
+  // RIG_LINEAR_API: a stand-in Linear for tests.
+  const res = await call(deps, (deps?.env ?? process.env).RIG_LINEAR_API ?? LINEAR_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: key },
     body: JSON.stringify({ query, variables }),
@@ -91,26 +93,55 @@ type LinearIssueNode = {
   team: { id: string; key: string; name: string };
 };
 
-const LINEAR_BOARD = `query($since: DateTimeOrDuration!) {
-  viewer {
-    name
-    displayName
-    assignedIssues(
-      first: 150
-      orderBy: updatedAt
-      filter: { or: [
+const ISSUE_FIELDS = `id identifier title url priorityLabel updatedAt
+        state { id name type color }
+        team { id key name }`;
+const OPEN_OR_RECENT = `{ or: [
         { state: { type: { nin: ["completed", "canceled"] } } }
         { completedAt: { gt: $since } }
-      ] }
-    ) {
-      nodes {
-        id identifier title url priorityLabel updatedAt
-        state { id name type color }
-        team { id key name }
-      }
+      ] }`;
+const PEOPLE = `users(first: 250, filter: { active: { eq: true } }) {
+    nodes { id name displayName avatarUrl isMe }
+  }`;
+
+const LINEAR_BOARD = `query($since: DateTimeOrDuration!) {
+  viewer {
+    id
+    name
+    displayName
+    assignedIssues(first: 150, orderBy: updatedAt, filter: ${OPEN_OR_RECENT}) {
+      nodes { ${ISSUE_FIELDS} }
     }
   }
+  ${PEOPLE}
 }`;
+
+/** Someone else's issues, or unassigned ones ($none). */
+const LINEAR_OTHERS = `query($since: DateTimeOrDuration!, $filter: IssueFilter!) {
+  viewer { id name displayName }
+  issues(first: 150, orderBy: updatedAt, filter: $filter) {
+    nodes { ${ISSUE_FIELDS} }
+  }
+  ${PEOPLE}
+}`;
+
+type LinearUser = {
+  id: string;
+  name: string;
+  displayName?: string;
+  avatarUrl?: string | null;
+  isMe?: boolean;
+};
+
+function linearPeople(nodes: LinearUser[] | undefined, viewerId: string | undefined) {
+  const out: TrackerPerson[] = (nodes ?? []).map((u) => ({
+    id: u.id,
+    name: u.name || u.displayName || u.id,
+    me: Boolean(u.isMe) || u.id === viewerId,
+    image: u.avatarUrl ?? null,
+  }));
+  return out.sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name));
+}
 
 function linearStatus(s: LinearState): TrackerStatus {
   return { id: s.id, name: s.name, group: linearGroup(s.type), color: s.color ?? null };
@@ -129,17 +160,46 @@ function linearIssue(n: LinearIssueNode): TrackerIssue {
   };
 }
 
-async function linearBoard(deps?: Deps): Promise<TrackerBoard> {
+async function linearBoard(deps?: Deps, assignee?: string): Promise<TrackerBoard> {
+  const since = `-P${RECENT_DONE_DAYS}D`;
+  if (assignee) {
+    const data = await linear<{
+      viewer: { id: string; name: string; displayName: string };
+      issues: { nodes: LinearIssueNode[] };
+      users?: { nodes: LinearUser[] };
+    }>(deps, LINEAR_OTHERS, {
+      since,
+      filter: {
+        assignee: assignee === "none" ? { null: true } : { id: { eq: assignee } },
+        or: [
+          { state: { type: { nin: ["completed", "canceled"] } } },
+          { completedAt: { gt: since } },
+        ],
+      },
+    });
+    return {
+      tracker: "linear",
+      viewer: data.viewer.displayName || data.viewer.name,
+      assignee,
+      people: linearPeople(data.users?.nodes, data.viewer.id),
+      issues: data.issues.nodes.map(linearIssue),
+      recentDoneDays: RECENT_DONE_DAYS,
+    };
+  }
   const data = await linear<{
     viewer: {
+      id?: string;
       name: string;
       displayName: string;
       assignedIssues: { nodes: LinearIssueNode[] };
     };
-  }>(deps, LINEAR_BOARD, { since: `-P${RECENT_DONE_DAYS}D` });
+    users?: { nodes: LinearUser[] };
+  }>(deps, LINEAR_BOARD, { since });
   return {
     tracker: "linear",
     viewer: data.viewer.displayName || data.viewer.name,
+    ...(data.viewer.id ? { assignee: data.viewer.id } : {}),
+    people: linearPeople(data.users?.nodes, data.viewer.id),
     issues: data.viewer.assignedIssues.nodes.map(linearIssue),
     recentDoneDays: RECENT_DONE_DAYS,
   };
@@ -279,20 +339,46 @@ function jiraIssue(cfg: JiraConfig, r: JiraIssueRow): TrackerIssue {
 
 const JIRA_FIELDS = "summary,status,priority,updated,project";
 
-async function jiraBoard(deps?: Deps): Promise<TrackerBoard> {
+type JiraUser = {
+  accountId: string;
+  displayName?: string;
+  accountType?: string;
+  active?: boolean;
+  avatarUrls?: Record<string, string>;
+};
+
+async function jiraBoard(deps?: Deps, assignee?: string): Promise<TrackerBoard> {
   const cfg = jiraConfig(deps);
-  const jql = `assignee = currentUser() AND (statusCategory != Done OR statusCategoryChangedDate >= -${RECENT_DONE_DAYS}d) ORDER BY updated DESC`;
-  const [me, found] = await Promise.all([
-    jira<{ displayName?: string }>(deps, cfg, "/rest/api/3/myself"),
+  // The contract only lets ids made of [A-Za-z0-9:_-] through, so quoting is enough here.
+  const who = !assignee
+    ? "assignee = currentUser()"
+    : assignee === "none"
+      ? "assignee is EMPTY"
+      : `assignee = "${assignee.replace(/"/g, "")}"`;
+  const jql = `${who} AND (statusCategory != Done OR statusCategoryChangedDate >= -${RECENT_DONE_DAYS}d) ORDER BY updated DESC`;
+  const [me, found, users] = await Promise.all([
+    jira<{ displayName?: string; accountId?: string }>(deps, cfg, "/rest/api/3/myself"),
     jira<{ issues?: JiraIssueRow[] }>(
       deps,
       cfg,
       `/rest/api/3/search/jql?maxResults=100&fields=${JIRA_FIELDS}&jql=${encodeURIComponent(jql)}`,
     ),
+    jira<JiraUser[]>(deps, cfg, "/rest/api/3/users/search?maxResults=200").catch(() => []),
   ]);
+  const people: TrackerPerson[] = (Array.isArray(users) ? users : [])
+    .filter((u) => u.accountType === "atlassian" && u.active !== false)
+    .map((u) => ({
+      id: u.accountId,
+      name: u.displayName || u.accountId,
+      me: u.accountId === me.accountId,
+      image: u.avatarUrls?.["48x48"] ?? null,
+    }))
+    .sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name));
   return {
     tracker: "jira",
     viewer: me.displayName ?? null,
+    ...((assignee ?? me.accountId) ? { assignee: assignee ?? me.accountId } : {}),
+    people,
     issues: (found.issues ?? []).map((r) => jiraIssue(cfg, r)),
     recentDoneDays: RECENT_DONE_DAYS,
   };
@@ -336,8 +422,13 @@ async function jiraSetStatus(
 
 // ---------- Entry points ----------
 
-export function trackerBoard(tracker: TrackerKind, deps?: Deps): Promise<TrackerBoard> {
-  return tracker === "linear" ? linearBoard(deps) : jiraBoard(deps);
+/** Issues assigned to `assignee` (a person's id, or "none"); yours when left out. */
+export function trackerBoard(
+  tracker: TrackerKind,
+  deps?: Deps,
+  assignee?: string,
+): Promise<TrackerBoard> {
+  return tracker === "linear" ? linearBoard(deps, assignee) : jiraBoard(deps, assignee);
 }
 
 /** Statuses the issue can move to (Jira: its available transitions). */

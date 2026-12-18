@@ -386,10 +386,16 @@ export type TrackerIssue = {
   /** Linear team or Jira project. */
   project: string | null;
 };
-/** Issues assigned to you that aren't finished, plus ones finished recently. */
+/** Someone issues can be assigned to. */
+export type TrackerPerson = { id: string; name: string; me: boolean; image: string | null };
+/** Issues assigned to someone (you by default) that aren't finished, plus ones finished recently. */
 export type TrackerBoard = {
   tracker: TrackerKind;
   viewer: string | null;
+  /** Whose issues these are: a person's id, or "none" for unassigned ones. */
+  assignee?: string;
+  /** People to pick from, you first. */
+  people?: TrackerPerson[];
   issues: TrackerIssue[];
   recentDoneDays: number;
 };
@@ -1208,7 +1214,15 @@ export const Command = z.discriminatedUnion("type", [
     query: z.string().max(200).optional(),
   }),
   /** Issues assigned to you in Linear or Jira — returns TrackerBoard. */
-  z.object({ type: z.literal("tracker.board"), tracker: z.enum(["linear", "jira"]) }),
+  z.object({
+    type: z.literal("tracker.board"),
+    tracker: z.enum(["linear", "jira"]),
+    /** Whose issues: a person's id from `people`, "none" for unassigned; you when left out. */
+    assignee: z
+      .string()
+      .regex(/^[A-Za-z0-9:_-]{1,128}$/)
+      .optional(),
+  }),
   /** Statuses an issue can move to — returns TrackerStatus[]. */
   z.object({
     type: z.literal("tracker.statuses"),
@@ -1252,6 +1266,8 @@ export const Command = z.discriminatedUnion("type", [
     limit: z.number().int().min(1).max(100).optional(),
   }),
   z.object({ type: z.literal("slack.search"), query: z.string().min(1).max(500) }),
+  /** A Slack file or its thumbnail, fetched with the user's token (images, PDFs, text…). */
+  z.object({ type: z.literal("slack.file"), url: z.string().url().max(2000) }),
   /** Where the user was @mentioned in the last two weeks, and whether they answered. */
   z.object({ type: z.literal("slack.mentions"), refresh: z.boolean().optional() }),
   /** Posts as the user, in a channel or as a reply in a thread. */
@@ -1499,6 +1515,8 @@ export type SlackStatus = {
   tokenPreview: string | null;
   canSearch: boolean;
   canPost: boolean;
+  /** The token has files:read, so attachments can be shown in Rig. */
+  canReadFiles?: boolean;
   /** Opens Slack's "create app" page with Rig's manifest filled in. */
   manifestUrl?: string;
 };
@@ -1527,11 +1545,28 @@ export type SlackMessage = {
   threadTs: string | null;
   link: string;
   reactions?: { name: string; count: number }[];
+  /** Attachments. Their urls need the Slack token, so Rig fetches them with slack.file. */
+  files?: SlackFileInfo[];
   /** Search results and mentions only. */
   channel?: string;
   channelName?: string;
   /** Mentions only: the user replied after it, or reacted to it. */
   answered?: boolean;
+};
+
+export type SlackFileInfo = {
+  id: string;
+  name: string;
+  mimetype: string;
+  /** Slack's short type, like "pdf" or "png". */
+  filetype: string;
+  size: number;
+  /** The file itself (needs the token). */
+  url: string | null;
+  /** A small image of it: images, PDFs and videos have one. */
+  thumb: string | null;
+  /** The file's page in Slack. */
+  permalink: string | null;
 };
 
 export type SlackHistory = {

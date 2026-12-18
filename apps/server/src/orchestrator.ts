@@ -104,6 +104,7 @@ import {
   slackChannels,
   slackConnect,
   slackDisconnect,
+  slackFile,
   slackHistory,
   slackManifestUrl,
   slackMentions,
@@ -935,7 +936,7 @@ export class Orchestrator {
         return listIssues({ cwd, projectId: cmd.projectId, query: cmd.query });
       }
       case "tracker.board":
-        return this.withTracker(() => trackerBoard(cmd.tracker));
+        return this.withTracker(() => trackerBoard(cmd.tracker, undefined, cmd.assignee));
       case "tracker.statuses":
         return this.withTracker(() => trackerStatuses(cmd.tracker, cmd.issueId));
       case "tracker.setStatus":
@@ -961,6 +962,8 @@ export class Orchestrator {
         );
       case "slack.search":
         return this.withSlack(() => slackSearch(cmd.query));
+      case "slack.file":
+        return this.withSlack(() => slackFile(cmd.url));
       case "slack.mentions":
         return this.withSlack(() => slackMentions(cmd.refresh));
       case "slack.post":

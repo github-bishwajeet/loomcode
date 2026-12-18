@@ -139,6 +139,40 @@ describe("Linear board", () => {
   });
 });
 
+describe("Linear assignee", () => {
+  it("lists people with you first and loads someone else's or unassigned issues", async () => {
+    const { f, seen } = fakeFetch(() => [
+      200,
+      {
+        data: {
+          viewer: { id: "u-me", name: "Me", displayName: "me" },
+          issues: { nodes: [] },
+          users: {
+            nodes: [
+              { id: "u-z", name: "Zoe", avatarUrl: null },
+              { id: "u-me", name: "Me", isMe: true, avatarUrl: "https://a/me.png" },
+              { id: "u-a", name: "Ana" },
+            ],
+          },
+        },
+      },
+    ]);
+    const board = await trackerBoard("linear", { fetch: f, env: linearEnv }, "u-a");
+    expect(board.assignee).toBe("u-a");
+    expect(board.people?.map((p) => [p.name, p.me])).toEqual([
+      ["Me", true],
+      ["Ana", false],
+      ["Zoe", false],
+    ]);
+    const vars = JSON.parse(String(seen[0]?.init.body)).variables;
+    expect(vars.filter.assignee).toEqual({ id: { eq: "u-a" } });
+    await trackerBoard("linear", { fetch: f, env: linearEnv }, "none");
+    expect(JSON.parse(String(seen[1]?.init.body)).variables.filter.assignee).toEqual({
+      null: true,
+    });
+  });
+});
+
 describe("Jira board", () => {
   const row = {
     id: "100",

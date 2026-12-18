@@ -28,6 +28,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { toast } from "sonner";
@@ -74,6 +75,9 @@ type RepoRef = { owner: string; repo: string };
 const PickedRepo = createContext<RepoRef | undefined>(undefined);
 
 const MINE_KEY = "rig.github.onlyMine";
+/** GitHub can't find the project's repo (renamed, deleted, or never pushed). */
+const MISSING_REPO =
+  /Could not resolve to a Repository|didn't return this repository|None of the GitHub accounts/i;
 const METHOD_LABEL: Record<GitHubMergeMethod, string> = {
   squash: "Squash",
   merge: "Merge commit",
@@ -185,12 +189,32 @@ export function GitHubDialog({
     }
   });
 
+  /** Whether this window already moved off a project repo GitHub couldn't find. */
+  const movedOff = useRef(false);
+  const [projectMissing, setProjectMissing] = useState(false);
+
+  /** The account's most recently pushed repo (rig-cloud, Rig's own snapshot repo, never). */
+  const newestRepo = useCallback(
+    async (login: string | undefined, allowProject: boolean) => {
+      const repos = await request<GitHubRepoChoice[]>({
+        type: "github.repos",
+        projectId,
+        account: login,
+      });
+      return repos
+        .filter((r) => (r.project ? allowProject : r.repo !== "rig-cloud"))
+        .sort((a, b) => Date.parse(b.pushedAt ?? "0") - Date.parse(a.pushedAt ?? "0"))[0];
+    },
+    [projectId],
+  );
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    let s: GitHubSetup | null = null;
     try {
       if (forge === "github") {
-        const s = await request<GitHubSetup>({ type: "github.setup", projectId, repo: repoArg });
+        s = await request<GitHubSetup>({ type: "github.setup", projectId, repo: repoArg });
         setSetup(s);
         if (!s.repo || !s.ghInstalled || !s.accounts.length) {
           setData(null);
@@ -210,11 +234,34 @@ export function GitHubDialog({
           s && o.viewer && s.account !== o.viewer ? { ...s, account: o.viewer } : s,
         );
     } catch (e) {
-      setError(errText(e));
+      const msg = errText(e);
+      // The project's repo isn't on GitHub (any more): open the account's newest one instead.
+      if (
+        forge === "github" &&
+        !repoArg &&
+        s?.repo &&
+        !movedOff.current &&
+        MISSING_REPO.test(msg)
+      ) {
+        movedOff.current = true;
+        setProjectMissing(true);
+        const login = s.account ?? undefined;
+        const next = await newestRepo(login, false).catch(() => undefined);
+        if (next) {
+          toast.message(`GitHub can't find ${s.repo.owner}/${s.repo.repo}`, {
+            description: `Showing ${next.owner}/${next.repo}, the most recently updated repo instead.`,
+          });
+          setBrowseAs(login);
+          setData(null);
+          setPicked({ owner: next.owner, repo: next.repo });
+          return;
+        }
+      }
+      setError(msg);
     } finally {
       setLoading(false);
     }
-  }, [projectId, forge, repoArg]);
+  }, [projectId, forge, repoArg, newestRepo]);
 
   useEffect(() => {
     if (open) void load();
@@ -236,15 +283,7 @@ export function GitHubDialog({
     setLoading(true);
     setError(null);
     try {
-      const repos = await request<GitHubRepoChoice[]>({
-        type: "github.repos",
-        projectId,
-        account: login,
-      });
-      // rig-cloud is Rig's own snapshot repo: pushed every few minutes, never the one wanted.
-      const newest = repos
-        .filter((r) => r.project || r.repo !== "rig-cloud")
-        .sort((a, b) => Date.parse(b.pushedAt ?? "0") - Date.parse(a.pushedAt ?? "0"))[0];
+      const newest = await newestRepo(login, true);
       if (!newest) {
         toast.message(`@${login} has no repositories yet`);
         setLoading(false);
@@ -309,7 +348,7 @@ export function GitHubDialog({
                   projectId={projectId}
                   account={browseAs}
                   current={setup.repo}
-                  switched={Boolean(setup.switched)}
+                  switched={Boolean(setup.switched) && !projectMissing}
                   onPick={(r) => {
                     if (!r) setBrowseAs(undefined);
                     switchRepo(r);
@@ -479,6 +518,9 @@ function Centered({ children }: { children: ReactNode }) {
 
 // ---------- Switching repos ----------
 
+const PILL =
+  "inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border/70 bg-muted/40 px-2.5 text-2xs font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+
 /** The repo in the title, with a searchable list of the others the accounts can see. */
 function RepoPicker({
   projectId,
@@ -545,12 +587,12 @@ function RepoPicker({
   );
 
   return (
-    <span className="flex min-w-0 items-center gap-1">
+    <span className="flex min-w-0 flex-1 items-center gap-2">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 hover:bg-accent"
+            className="-ml-1 flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-accent"
             aria-label="Switch repository"
           >
             <span className="truncate">{name}</span>
@@ -588,25 +630,27 @@ function RepoPicker({
           </Command>
         </PopoverContent>
       </Popover>
+      {switched && (
+        <button
+          type="button"
+          className={PILL}
+          onClick={() => onPick(undefined)}
+          title="Show this project's own repository again"
+        >
+          Back to this project's
+        </button>
+      )}
       {current && (
         <a
           href={current.url}
           target="_blank"
           rel="noreferrer"
-          aria-label="Open on GitHub"
-          className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+          title={`Open ${current.owner}/${current.repo} on GitHub`}
+          className={cn(PILL, "ml-auto")}
         >
-          <ExternalLinkIcon className="size-3.5" />
+          <ExternalLinkIcon className="size-3" />
+          Open on GitHub
         </a>
-      )}
-      {switched && (
-        <button
-          type="button"
-          className="shrink-0 rounded px-1 text-2xs font-normal text-muted-foreground hover:text-foreground"
-          onClick={() => onPick(undefined)}
-        >
-          Back to this project's
-        </button>
       )}
     </span>
   );
@@ -631,7 +675,7 @@ function AccountPicker({
   if (setup.accounts.length < 2 || !setup.repo)
     return <span>{setup.repo ? `Signed in as ${label}${suffix}` : "Not on GitHub yet"}</span>;
   return (
-    <span className="flex items-center gap-1">
+    <span className="flex items-center gap-1 whitespace-nowrap">
       Using
       <DropdownMenu>
         <DropdownMenuTrigger asChild disabled={disabled}>
@@ -643,9 +687,9 @@ function AccountPicker({
             <ChevronDownIcon className="size-3 opacity-60" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-52 p-1.5">
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-            Accounts signed in to gh on this computer
+        <DropdownMenuContent align="start" className="w-max min-w-48 p-1">
+          <DropdownMenuLabel className="whitespace-nowrap text-xs font-normal text-muted-foreground">
+            GitHub accounts on this computer
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuRadioGroup value={setup.account ?? ""} onValueChange={onPick}>
@@ -654,18 +698,21 @@ function AccountPicker({
                 key={a.login}
                 value={a.login}
                 disabled={!a.ok}
-                className="py-1.5"
+                className="gap-2 whitespace-nowrap py-1.5"
               >
-                @{a.login}
-                {a.active && <span className="text-2xs text-muted-foreground">gh default</span>}
-                {!a.ok && <span className="text-2xs text-destructive">signed out</span>}
+                <img
+                  src={`https://github.com/${encodeURIComponent(a.login)}.png?size=40`}
+                  alt=""
+                  className="size-4 shrink-0 rounded-full bg-muted"
+                  onError={(e) => {
+                    e.currentTarget.style.visibility = "hidden";
+                  }}
+                />
+                <span className="flex-1">@{a.login}</span>
+                {!a.ok && <span className="text-2xs text-destructive">Signed out</span>}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <p className="px-1.5 py-1 text-2xs text-muted-foreground">
-            Add another with gh auth login. Your terminal's gh account doesn't change.
-          </p>
         </DropdownMenuContent>
       </DropdownMenu>
       {suffix && <span>{suffix.slice(2)}</span>}

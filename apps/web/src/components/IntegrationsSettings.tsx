@@ -578,6 +578,13 @@ function SlackCard() {
             computer and only sent to Slack.
           </p>
         </EditorPanel>
+      ) : on && status?.canReadFiles === false ? (
+        <p className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/8 px-3 py-2 text-xs text-muted-foreground">
+          To preview Slack files in Rig, add the{" "}
+          <span className="font-mono text-foreground">files:read</span> user scope to your Rig app
+          under <span className="text-foreground">OAuth &amp; Permissions</span>, reinstall it, and
+          connect again with the new token.
+        </p>
       ) : null}
     </li>
   );

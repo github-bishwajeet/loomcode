@@ -8,6 +8,7 @@ import {
   slackChannels,
   slackConnect,
   slackDisconnect,
+  slackFile,
   slackHistory,
   slackPost,
   slackSearch,
@@ -24,6 +25,9 @@ describe("slack", () => {
   beforeAll(() => {
     process.env.RIG_DATA_DIR = mkdtempSync(join(tmpdir(), "rig-slack-"));
     setSlackFetch(async (url, init) => {
+      // Slack answers file links with its sign-in page when the token lacks files:read.
+      if (String(url).startsWith("https://files.slack.com/"))
+        return new Response("<html>sign in</html>", { headers: { "content-type": "text/html" } });
       const method = String(url).split("/").pop() ?? "";
       const params = new URLSearchParams(String(init?.body ?? ""));
       calls.push({ method, params, auth: new Headers(init?.headers).get("authorization") });
@@ -76,7 +80,24 @@ describe("slack", () => {
                 reply_count: 2,
                 thread_ts: "1700000002.000200",
               },
-              { ts: "1700000001.000100", user: "U1", text: "hello &amp; welcome" },
+              {
+                ts: "1700000001.000100",
+                user: "U1",
+                text: "hello &amp; welcome",
+                files: [
+                  {
+                    id: "F1",
+                    name: "plan.pdf",
+                    mimetype: "application/pdf",
+                    filetype: "pdf",
+                    size: 2048,
+                    url_private: "https://files.slack.com/files-pri/T1-F1/plan.pdf",
+                    thumb_pdf: "https://files.slack.com/files-tmb/T1-F1/plan_thumb_pdf.png",
+                    permalink: "https://acme.slack.com/files/U1/F1/plan.pdf",
+                  },
+                  { id: "F2", mode: "tombstone" },
+                ],
+              },
               { ts: "1700000000.000000", subtype: "channel_join", user: "U2", text: "joined" },
             ],
           });
@@ -135,9 +156,27 @@ describe("slack", () => {
     const h = await slackHistory("C1");
     expect(h.messages.map((m) => m.text)).toEqual([
       "hello & welcome",
-      "@Jeet ship it? docs (https://x.dev)",
+      "@Jeet ship it? <https://x.dev|docs>",
     ]);
     expect(h.messages[1]).toMatchObject({ author: "Sam Lee", replies: 2 });
+    expect(h.messages[0]?.files).toEqual([
+      {
+        id: "F1",
+        name: "plan.pdf",
+        mimetype: "application/pdf",
+        filetype: "pdf",
+        size: 2048,
+        url: "https://files.slack.com/files-pri/T1-F1/plan.pdf",
+        thumb: "https://files.slack.com/files-tmb/T1-F1/plan_thumb_pdf.png",
+        permalink: "https://acme.slack.com/files/U1/F1/plan.pdf",
+      },
+    ]);
+    // The token only goes to Slack's own hosts, and files:read is missing from this one.
+    await expect(slackFile("https://evil.example/x.png")).rejects.toThrow(/isn't a Slack file/);
+    await expect(slackFile("http://files.slack.com/x.png")).rejects.toThrow(/isn't a Slack file/);
+    await expect(slackFile("https://files.slack.com/files-pri/T1-F1/plan.pdf")).rejects.toThrow(
+      /files:read/,
+    );
     expect(h.messages[1]?.link).toBe("https://acme.slack.com/archives/C1/p1700000002000200");
 
     const found = await slackSearch("deploy");

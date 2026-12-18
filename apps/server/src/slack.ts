@@ -7,6 +7,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   SlackChannel,
+  SlackFileInfo,
   SlackHistory,
   SlackMentions,
   SlackMessage,
@@ -43,6 +44,7 @@ export const SLACK_USER_SCOPES = [
   "users:read",
   "search:read",
   "chat:write",
+  "files:read",
 ];
 
 let fetcher: typeof fetch = (...a) => globalThis.fetch(...a);
@@ -150,6 +152,7 @@ export function slackStatus(): SlackStatus {
     tokenPreview: mask(s.token),
     canSearch: s.scopes.length === 0 || s.scopes.includes("search:read"),
     canPost: s.scopes.length === 0 || s.scopes.includes("chat:write"),
+    canReadFiles: s.scopes.length === 0 || s.scopes.includes("files:read"),
   };
 }
 
@@ -224,17 +227,28 @@ async function people(token: string): Promise<Map<string, Person>> {
 
 const nameMap = (p: Map<string, Person>) => new Map([...p].map(([id, v]) => [id, v.name]));
 
-/** Slack's markup to plain text: mentions, channel links and links. */
-export function slackText(text: string, names: Map<string, string>): string {
+/**
+ * Slack's markup to plain text: mentions, channel links and links. With `keepLinks`, labelled
+ * links stay as <url|label> so the window can show the label as the link.
+ */
+export function slackText(
+  text: string,
+  names: Map<string, string>,
+  opts: { keepLinks?: boolean } = {},
+): string {
   return text
     .replace(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g, (_, id: string) => `@${names.get(id) ?? id}`)
     .replace(/<#[CG][A-Z0-9]+\|([^>]*)>/g, "#$1")
+    .replace(/<#([CG][A-Z0-9]+)>/g, "#$1")
     .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g, "@$1")
-    .replace(/<(https?:[^|>]+)\|([^>]+)>/g, "$2 ($1)")
+    .replace(/<!subteam\^[A-Z0-9]+\|?([^>]*)>/g, (_, n: string) => n || "@team")
+    .replace(/<(https?:[^|>]+)\|([^>]+)>/g, opts.keepLinks ? "\uE000$1|$2\uE001" : "$2 ($1)")
     .replace(/<(https?:[^>]+)>/g, "$1")
+    .replace(/<mailto:[^|>]+\|([^>]+)>/g, "$1")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
+    .replace(/&amp;/g, "&")
+    .replace(/\uE000([^|\uE001]+)\|([^\uE001]+)\uE001/g, "<$1|$2>");
 }
 
 // ---------- Recent activity ----------
@@ -356,14 +370,56 @@ type RawMessage = {
   thread_ts?: string;
   reply_count?: number;
   subtype?: string;
-  files?: { name?: string }[];
+  files?: RawFile[];
   reactions?: { name: string; count: number; users?: string[] }[];
+  /** Old-style attachments, where many bots put their text. */
+  attachments?: { fallback?: string; pretext?: string; title?: string; text?: string }[];
 };
 
+/** A bot message's text when it only has attachments. */
+function attachmentText(m: RawMessage): string {
+  return (m.attachments ?? [])
+    .map(
+      (a) => [a.pretext, a.title, a.text].filter(Boolean).join("\n").trim() || (a.fallback ?? ""),
+    )
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+type RawFile = {
+  id?: string;
+  name?: string;
+  title?: string;
+  mimetype?: string;
+  filetype?: string;
+  size?: number;
+  url_private?: string;
+  thumb_480?: string;
+  thumb_360?: string;
+  thumb_pdf?: string;
+  thumb_video?: string;
+  permalink?: string;
+  mode?: string;
+};
+
+function toFile(f: RawFile): SlackFileInfo | null {
+  if (!f.id || f.mode === "tombstone" || f.mode === "hidden_by_limit") return null;
+  return {
+    id: f.id,
+    name: f.name || f.title || "file",
+    mimetype: f.mimetype ?? "application/octet-stream",
+    filetype: f.filetype ?? "",
+    size: f.size ?? 0,
+    url: f.url_private ?? null,
+    thumb: f.thumb_480 ?? f.thumb_360 ?? f.thumb_pdf ?? f.thumb_video ?? null,
+    permalink: f.permalink ?? null,
+  };
+}
+
 function toMessage(m: RawMessage, who: Map<string, Person>, base: string, channel: string) {
-  const files = (m.files ?? []).map((f) => f.name).filter(Boolean);
-  const text =
-    slackText(m.text ?? "", nameMap(who)) + (files.length ? `\n[files: ${files.join(", ")}]` : "");
+  const files = (m.files ?? []).map(toFile).filter((f): f is SlackFileInfo => f !== null);
+  const raw = m.text?.trim() ? m.text : attachmentText(m);
+  const text = slackText(raw, nameMap(who), { keepLinks: true });
   const person = m.user ? who.get(m.user) : undefined;
   const msg: SlackMessage = {
     ts: m.ts,
@@ -376,6 +432,7 @@ function toMessage(m: RawMessage, who: Map<string, Person>, base: string, channe
     replies: m.reply_count ?? 0,
     threadTs: m.thread_ts ?? null,
     reactions: (m.reactions ?? []).map((r) => ({ name: r.name, count: r.count })),
+    ...(files.length ? { files } : {}),
     link: `${base.replace(/\/$/, "")}/archives/${channel}/p${m.ts.replace(".", "")}`,
   };
   return msg;
@@ -496,6 +553,53 @@ export async function slackMentions(refresh = false): Promise<SlackMentions> {
   const value: SlackMentions = { me: s.userId, messages: out };
   mentionCache = { at: Date.now(), value };
   return value;
+}
+
+/** The biggest file Rig fetches for showing in the window (it goes over the socket). */
+export const MAX_SLACK_FILE = 10 * 1024 * 1024;
+
+const slackHost = (h: string) =>
+  h === "slack.com" ||
+  h.endsWith(".slack.com") ||
+  h.endsWith(".slack-edge.com") ||
+  h.endsWith(".slack-files.com");
+
+/** A file (or thumbnail) from Slack, fetched with the token, which only goes to Slack's hosts. */
+export async function slackFile(url: string): Promise<{ contentType: string; base64: string }> {
+  const s = saved();
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new SlackError("That isn't a Slack file link.");
+  }
+  if (u.protocol !== "https:" || !slackHost(u.hostname))
+    throw new SlackError("That isn't a Slack file link.");
+  let res: Response;
+  try {
+    res = await fetcher(u.toString(), {
+      headers: { Authorization: `Bearer ${s.token}` },
+      redirect: "follow",
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    throw new SlackError(`Couldn't reach Slack: ${(e as Error).message}`);
+  }
+  const type = (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0] ?? "";
+  // Without files:read Slack answers with its sign-in page instead of the file.
+  if (!res.ok || type === "text/html")
+    throw new SlackError(
+      s.scopes.length && !s.scopes.includes("files:read")
+        ? "Showing Slack files needs the files:read permission. Add it to the Rig app under OAuth & Permissions, reinstall it, and connect again."
+        : `Slack didn't send the file (${res.status}).`,
+    );
+  const size = Number(res.headers.get("content-length") ?? 0);
+  if (size > MAX_SLACK_FILE)
+    throw new SlackError("That file is too big to show here. Open it in Slack.");
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_SLACK_FILE)
+    throw new SlackError("That file is too big to show here. Open it in Slack.");
+  return { contentType: type, base64: buf.toString("base64") };
 }
 
 /** Posts as the user. */

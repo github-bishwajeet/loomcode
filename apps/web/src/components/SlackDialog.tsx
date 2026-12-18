@@ -1,5 +1,6 @@
 import type {
   SlackChannel,
+  SlackFileInfo,
   SlackHistory,
   SlackMentions,
   SlackMessage,
@@ -10,7 +11,15 @@ import {
   AtSign,
   ChevronDown,
   ChevronRight,
+  Download,
   ExternalLink,
+  FileArchive,
+  FileAudio,
+  FileCode,
+  FileIcon,
+  FileSpreadsheet,
+  FileText,
+  FileVideo,
   Hash,
   Lock,
   MessageSquare,
@@ -21,7 +30,17 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
@@ -82,6 +101,44 @@ const label = (c: SlackChannel) =>
   c.kind === "channel" || c.kind === "private" ? `#${c.name}` : c.name;
 
 const EMOJI: Record<string, string> = {
+  wave: "👋",
+  grinning: "😀",
+  laughing: "😆",
+  wink: "😉",
+  blush: "😊",
+  sweat_smile: "😅",
+  rolling_on_the_floor_laughing: "🤣",
+  star_struck: "🤩",
+  sunglasses: "😎",
+  cry: "😢",
+  disappointed: "😞",
+  scream: "😱",
+  facepalm: "🤦",
+  shrug: "🤷",
+  point_up: "☝️",
+  point_right: "👉",
+  bulb: "💡",
+  memo: "📝",
+  bug: "🐛",
+  zap: "⚡",
+  sparkles: "✨",
+  star: "⭐",
+  boom: "💥",
+  coffee: "☕",
+  hourglass_flowing_sand: "⏳",
+  calendar: "📅",
+  link: "🔗",
+  lock: "🔒",
+  key: "🔑",
+  package: "📦",
+  hammer_and_wrench: "🛠️",
+  rotating_light: "🚨",
+  red_circle: "🔴",
+  large_green_circle: "🟢",
+  large_yellow_circle: "🟡",
+  question: "❓",
+  exclamation: "❗",
+  heavy_plus_sign: "➕",
   "+1": "👍",
   thumbsup: "👍",
   "-1": "👎",
@@ -107,10 +164,19 @@ const EMOJI: Record<string, string> = {
   x: "❌",
 };
 
+/** Slack text as plain text for the agent: labelled links as "label (url)". */
+const plain = (t: string) => t.replace(/<(https?:[^|>]+)\|([^>]+)>/g, "$2 ($1)");
+
+/** :shortcode: emoji the way Slack shows them (unknown ones stay as typed). */
+const emojify = (t: string) => t.replace(/:([a-z0-9_+-]+):/g, (all, n: string) => EMOJI[n] ?? all);
+
 /** Quoted Slack messages for the composer, with who said what and a link back. */
 function quote(where: string, msgs: SlackMessage[]) {
   const body = msgs
-    .map((m) => `> **${m.author}** (${shortWhen(m.at)}): ${m.text.replace(/\n/g, "\n> ")}`)
+    .map((m) => {
+      const files = m.files?.length ? `\n[files: ${m.files.map((f) => f.name).join(", ")}]` : "";
+      return `> **${m.author}** (${shortWhen(m.at)}): ${(plain(m.text) + files).replace(/\n/g, "\n> ")}`;
+    })
     .join("\n>\n");
   return `From Slack ${where}:\n\n${body}\n\n${msgs.length === 1 ? msgs[0]?.link : ""}`.trim();
 }
@@ -140,18 +206,33 @@ function SlackText({ text }: { text: string }) {
   );
 }
 
+/** Long bare links cut down, the way Slack shows them. */
+const short = (url: string) => (url.length > 70 ? `${url.slice(0, 67)}…` : url);
+
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   // Like Slack: *bold*, _italic_ and ~strike~ only at word edges, so snake_case stays as it is.
   const re =
-    /(`[^`\n]+`)|(https?:\/\/[^\s)]+)|((?<![\w*])\*[^*\n]+\*(?![\w*]))|((?<![\w])_[^_\n]+_(?![\w]))|((?<![\w~])~[^~\n]+~(?![\w~]))|(@[A-Za-z][\w.\- ]{0,30}?(?=[\s,.:;!?)]|$))/g;
+    /(`[^`\n]+`)|(<https?:[^|>]+\|[^>]+>)|(https?:\/\/[^\s)>]+)|((?<![\w*])\*[^*\n]+\*(?![\w*]))|((?<![\w])_[^_\n]+_(?![\w]))|((?<![\w~])~[^~\n]+~(?![\w~]))|(@[A-Za-z][\w.\- ]{0,30}?(?=[\s,.:;!?)]|$))/g;
   let last = 0;
   let k = 0;
   for (const m of text.matchAll(re)) {
     const i = m.index ?? 0;
-    if (i > last) out.push(text.slice(last, i));
+    if (i > last) out.push(emojify(text.slice(last, i)));
     const t = m[0];
     k++;
+    const link = (href: string, body: string) => (
+      <a
+        key={k}
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        title={href}
+        className="text-[#1264A3] hover:underline dark:text-sky-400"
+      >
+        {body}
+      </a>
+    );
     if (m[1])
       out.push(
         <code
@@ -161,21 +242,14 @@ function inline(text: string): ReactNode[] {
           {t.slice(1, -1)}
         </code>,
       );
-    else if (m[2])
-      out.push(
-        <a
-          key={k}
-          href={t}
-          target="_blank"
-          rel="noreferrer"
-          className="text-[#1264A3] hover:underline dark:text-sky-400"
-        >
-          {t}
-        </a>,
-      );
-    else if (m[3]) out.push(<strong key={k}>{t.slice(1, -1)}</strong>);
-    else if (m[4]) out.push(<em key={k}>{t.slice(1, -1)}</em>);
-    else if (m[5]) out.push(<s key={k}>{t.slice(1, -1)}</s>);
+    else if (m[2]) {
+      const bar = t.indexOf("|");
+      const body = t.slice(bar + 1, -1);
+      out.push(link(t.slice(1, bar), /^https?:/.test(body) ? short(body) : body));
+    } else if (m[3]) out.push(link(t, short(t)));
+    else if (m[4]) out.push(<strong key={k}>{emojify(t.slice(1, -1))}</strong>);
+    else if (m[5]) out.push(<em key={k}>{emojify(t.slice(1, -1))}</em>);
+    else if (m[6]) out.push(<s key={k}>{emojify(t.slice(1, -1))}</s>);
     else
       out.push(
         <span
@@ -187,7 +261,7 @@ function inline(text: string): ReactNode[] {
       );
     last = i + t.length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(emojify(text.slice(last)));
   return out;
 }
 
@@ -220,6 +294,342 @@ function Avatar({
     >
       {name.slice(0, 1).toUpperCase()}
     </span>
+  );
+}
+
+// ---------- Files ----------
+
+/** Whether the token can fetch files (files:read). */
+const FilesOk = createContext(true);
+
+type Blobbed = { url: string; type: string; bytes: Uint8Array };
+const blobs = new Map<string, Promise<Blobbed>>();
+
+/** A Slack file or thumbnail as a blob URL (fetched by the server with the token), cached. */
+function slackBlob(url: string): Promise<Blobbed> {
+  let p = blobs.get(url);
+  if (!p) {
+    p = request<{ contentType: string; base64: string }>({ type: "slack.file", url }).then((r) => {
+      const bytes = Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0));
+      return {
+        url: URL.createObjectURL(new Blob([bytes], { type: r.contentType })),
+        type: r.contentType,
+        bytes,
+      };
+    });
+    p.catch(() => blobs.delete(url));
+    blobs.set(url, p);
+    // Keep the newest 80; older ones are released.
+    if (blobs.size > 80) {
+      const [oldest, old] = blobs.entries().next().value as [string, Promise<Blobbed>];
+      blobs.delete(oldest);
+      void old.then((b) => URL.revokeObjectURL(b.url)).catch(() => {});
+    }
+  }
+  return p;
+}
+
+function useSlackBlob(url: string | null, enabled = true) {
+  const [state, setState] = useState<{ blob?: Blobbed; error?: string }>({});
+  useEffect(() => {
+    if (!url || !enabled) return;
+    let live = true;
+    setState({});
+    slackBlob(url)
+      .then((blob) => live && setState({ blob }))
+      .catch((e) => live && setState({ error: errText(e) }));
+    return () => {
+      live = false;
+    };
+  }, [url, enabled]);
+  return state;
+}
+
+const isImage = (f: SlackFileInfo) => f.mimetype.startsWith("image/");
+const TEXT_TYPES =
+  /^(text\/|application\/(json|xml|javascript|x-sh|x-yaml|yaml|toml|sql|x-python|typescript))/;
+const TEXT_EXT =
+  /^(text|txt|md|markdown|json|yaml|yml|toml|csv|tsv|log|xml|html|css|js|jsx|ts|tsx|py|rb|go|rs|java|kt|swift|c|cpp|h|sh|zsh|sql|diff|patch|ini|env|post|snippet)$/;
+const isText = (f: SlackFileInfo) => TEXT_TYPES.test(f.mimetype) || TEXT_EXT.test(f.filetype);
+const viewable = (f: SlackFileInfo) =>
+  isImage(f) ||
+  isText(f) ||
+  f.mimetype === "application/pdf" ||
+  f.mimetype.startsWith("video/") ||
+  f.mimetype.startsWith("audio/");
+
+function bytes(n: number) {
+  if (!n) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+function kindLabel(f: SlackFileInfo) {
+  if (f.mimetype === "application/pdf") return "PDF";
+  if (isImage(f)) return "Image";
+  if (f.mimetype.startsWith("video/")) return "Video";
+  if (f.mimetype.startsWith("audio/")) return "Audio";
+  if (/zip|tar|gzip|7z|rar/.test(f.mimetype)) return "Archive";
+  if (/sheet|excel|csv/.test(f.mimetype) || /^(csv|xlsx?|numbers)$/.test(f.filetype))
+    return "Spreadsheet";
+  if (isText(f)) return f.filetype ? f.filetype.toUpperCase() : "Text";
+  return f.filetype ? f.filetype.toUpperCase() : "File";
+}
+
+function FileGlyph({ f, className }: { f: SlackFileInfo; className?: string }) {
+  const k = kindLabel(f);
+  const Icon =
+    k === "PDF"
+      ? FileText
+      : k === "Video"
+        ? FileVideo
+        : k === "Audio"
+          ? FileAudio
+          : k === "Archive"
+            ? FileArchive
+            : k === "Spreadsheet"
+              ? FileSpreadsheet
+              : isText(f)
+                ? FileCode
+                : FileIcon;
+  const tone =
+    k === "PDF"
+      ? "bg-rose-500"
+      : k === "Video"
+        ? "bg-violet-500"
+        : k === "Audio"
+          ? "bg-amber-500"
+          : k === "Spreadsheet"
+            ? "bg-emerald-600"
+            : isText(f)
+              ? "bg-sky-600"
+              : "bg-slate-500";
+  return (
+    <span
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-md text-white",
+        tone,
+        className,
+      )}
+    >
+      <Icon className="size-5" />
+    </span>
+  );
+}
+
+function save_(b: Blobbed, name: string) {
+  const a = document.createElement("a");
+  a.href = b.url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+/** Attachments under a message: images as pictures, everything else as a file card. */
+function SlackFiles({ files }: { files: SlackFileInfo[] }) {
+  const [open, setOpen] = useState<SlackFileInfo | null>(null);
+  const images = files.filter((f) => isImage(f) && (f.thumb || f.url));
+  const others = files.filter((f) => !images.includes(f));
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5">
+      {images.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {images.map((f) => (
+            <ImageThumb key={f.id} f={f} single={images.length === 1} onOpen={() => setOpen(f)} />
+          ))}
+        </div>
+      )}
+      {others.map((f) => (
+        <FileCard key={f.id} f={f} onOpen={() => setOpen(f)} />
+      ))}
+      {open && <FileViewer f={open} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+function ImageThumb({
+  f,
+  single,
+  onOpen,
+}: {
+  f: SlackFileInfo;
+  single: boolean;
+  onOpen: () => void;
+}) {
+  const ok = useContext(FilesOk);
+  const { blob, error } = useSlackBlob(f.thumb ?? f.url, ok);
+  if (!ok || error) return <FileCard f={f} onOpen={onOpen} />;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={f.name}
+      className={cn(
+        "overflow-hidden rounded-lg border bg-muted/40 transition hover:brightness-95",
+        single ? "max-w-[360px]" : "size-36",
+      )}
+    >
+      {blob ? (
+        <img
+          src={blob.url}
+          alt={f.name}
+          className={cn(single ? "max-h-72 w-auto" : "size-full object-cover")}
+        />
+      ) : (
+        <span className="flex h-40 w-56 items-center justify-center">
+          <Spinner className="size-4" />
+        </span>
+      )}
+    </button>
+  );
+}
+
+function FileCard({ f, onOpen }: { f: SlackFileInfo; onOpen: () => void }) {
+  const ok = useContext(FilesOk);
+  const canView = ok && Boolean(f.url) && viewable(f);
+  return (
+    <div className="group/file flex w-full max-w-[420px] items-center gap-3 rounded-lg border bg-background px-2.5 py-2 transition-colors hover:bg-muted/40">
+      <button
+        type="button"
+        onClick={() => (canView ? onOpen() : f.permalink && window.open(f.permalink, "_blank"))}
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        title={canView ? `Preview ${f.name}` : `Open ${f.name} in Slack`}
+      >
+        <FileGlyph f={f} className="size-10" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-semibold">{f.name}</span>
+          <span className="block truncate text-[12px] text-muted-foreground">
+            {[kindLabel(f), bytes(f.size)].filter(Boolean).join(" · ")}
+            {!ok && " · add files:read to preview"}
+          </span>
+        </span>
+      </button>
+      <span className="flex shrink-0 items-center gap-0.5">
+        {canView && <FileDownload f={f} />}
+        {f.permalink && (
+          <a
+            href={f.permalink}
+            target="_blank"
+            rel="noreferrer"
+            title="Open in Slack"
+            aria-label="Open in Slack"
+            className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <ExternalLink className="size-3.5" />
+          </a>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function FileDownload({ f, labelled }: { f: SlackFileInfo; labelled?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (!f.url) return;
+    setBusy(true);
+    try {
+      save_(await slackBlob(f.url), f.name);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void run()}
+      title="Download"
+      aria-label="Download"
+      className={cn(
+        "flex items-center justify-center gap-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground",
+        labelled ? "h-8 border px-3 text-[13px]" : "size-7",
+      )}
+    >
+      {busy ? <Spinner className="size-3.5" /> : <Download className="size-3.5" />}
+      {labelled && "Download"}
+    </button>
+  );
+}
+
+/** A file opened in Rig: images, PDFs, text and code, video and audio. */
+function FileViewer({ f, onClose }: { f: SlackFileInfo; onClose: () => void }) {
+  const { blob, error } = useSlackBlob(f.url);
+  const text = useMemo(() => {
+    if (!blob || !isText(f)) return null;
+    const cut = blob.bytes.length > 400_000;
+    return (
+      new TextDecoder().decode(cut ? blob.bytes.slice(0, 400_000) : blob.bytes) +
+      (cut ? "\n\n… (cut off, download it for the rest)" : "")
+    );
+  }, [blob, f]);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[min(52rem,calc(100dvh-3rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
+      >
+        <DialogTitle className="sr-only">{f.name}</DialogTitle>
+        <DialogDescription className="sr-only">Preview of a file from Slack</DialogDescription>
+        <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+          <FileGlyph f={f} className="size-8" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[14px] font-semibold">{f.name}</div>
+            <div className="text-[12px] text-muted-foreground">
+              {[kindLabel(f), bytes(f.size)].filter(Boolean).join(" · ")}
+            </div>
+          </div>
+          <FileDownload f={f} labelled />
+          {f.permalink && (
+            <a
+              href={f.permalink}
+              target="_blank"
+              rel="noreferrer"
+              className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <ExternalLink className="size-3.5" /> Open in Slack
+            </a>
+          )}
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30">
+          {error ? (
+            <p className="max-w-md px-6 text-center text-sm text-muted-foreground">{error}</p>
+          ) : !blob ? (
+            <Spinner className="size-5" />
+          ) : isImage(f) ? (
+            <img src={blob.url} alt={f.name} className="max-h-full max-w-full object-contain" />
+          ) : f.mimetype === "application/pdf" ? (
+            <iframe src={blob.url} title={f.name} className="size-full bg-white" />
+          ) : f.mimetype.startsWith("video/") ? (
+            // biome-ignore lint/a11y/useMediaCaption: Slack files come without captions
+            <video src={blob.url} controls className="max-h-full max-w-full" />
+          ) : f.mimetype.startsWith("audio/") ? (
+            // biome-ignore lint/a11y/useMediaCaption: Slack files come without captions
+            <audio src={blob.url} controls />
+          ) : text !== null ? (
+            <pre className="size-full overflow-auto bg-background p-4 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap">
+              {text}
+            </pre>
+          ) : (
+            <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground">
+              <FileGlyph f={f} className="size-14" />
+              Rig can't show this kind of file. Download it, or open it in Slack.
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -297,6 +707,15 @@ export function SlackDialog({
     onOpenChange(false);
   };
   const byId = useMemo(() => new Map((channels ?? []).map((c) => [c.id, c])), [channels]);
+  const where = (id: string | undefined) => {
+    const c = id ? byId.get(id) : undefined;
+    return c ? label(c) : "Slack";
+  };
+  /** The message (or thread) for the agent, asking for a reply to post. */
+  const draft = (place: string, msgs: SlackMessage[]) =>
+    toComposer(
+      `${quote(place, msgs)}\n\nDraft a reply I can post in that Slack ${msgs.length > 1 ? "thread" : "conversation"}. Check the code first if it's about this project.`,
+    );
   const waiting = mentions?.messages.filter((m) => !m.answered).length ?? 0;
   const current = view?.kind === "channel" ? (byId.get(view.id) ?? null) : null;
 
@@ -326,7 +745,7 @@ export function SlackDialog({
             <Spinner className="size-4" />
           </Centered>
         ) : (
-          <>
+          <FilesOk.Provider value={status.canReadFiles !== false}>
             <Sidebar
               status={status}
               channels={channels}
@@ -349,11 +768,7 @@ export function SlackDialog({
                   }
                   onOpenChannel={(id) => go({ kind: "channel", id })}
                   onAdd={(m) => toComposer(quote(m.channelName ?? "", [m]))}
-                  onDraft={(m) =>
-                    toComposer(
-                      `${quote(m.channelName ?? "", [m])}\n\nDraft a reply I can post in that Slack thread. Check the code first if it's about this project.`,
-                    )
-                  }
+                  onDraft={(m) => draft(m.channelName ?? "", [m])}
                   onClose={() => onOpenChange(false)}
                 />
               ) : view?.kind === "search" ? (
@@ -365,6 +780,7 @@ export function SlackDialog({
                   }
                   onOpenChannel={(id) => go({ kind: "channel", id })}
                   onAdd={(m) => toComposer(quote(m.channelName ?? "", [m]))}
+                  onDraft={(m) => draft(m.channelName ?? "", [m])}
                   onClose={() => onOpenChange(false)}
                 />
               ) : current ? (
@@ -374,6 +790,7 @@ export function SlackDialog({
                   canPost={status.canPost}
                   onThread={(root) => setThread({ channel: current.id, root })}
                   onAdd={(msgs) => toComposer(quote(label(current), msgs))}
+                  onDraft={(m) => draft(label(current), [m])}
                   onClose={() => onOpenChange(false)}
                 />
               ) : (
@@ -387,18 +804,12 @@ export function SlackDialog({
                 channelId={thread.channel}
                 root={thread.root}
                 canPost={status.canPost}
-                onAdd={(msgs) =>
-                  toComposer(
-                    quote(
-                      `(thread in ${byId.get(thread.channel) ? label(byId.get(thread.channel) as SlackChannel) : "Slack"})`,
-                      msgs,
-                    ),
-                  )
-                }
+                onAdd={(msgs) => toComposer(quote(`(thread in ${where(thread.channel)})`, msgs))}
+                onDraft={(msgs) => draft(`(thread in ${where(thread.channel)})`, msgs)}
                 onClose={() => setThread(null)}
               />
             )}
-          </>
+          </FilesOk.Provider>
         )}
       </DialogContent>
     </Dialog>
@@ -600,10 +1011,12 @@ function MessageList({
   msgs,
   onThread,
   onAdd,
+  onDraft,
 }: {
   msgs: SlackMessage[];
   onThread?: (m: SlackMessage) => void;
   onAdd: (m: SlackMessage) => void;
+  onDraft?: (m: SlackMessage) => void;
 }) {
   return (
     <div className="pb-2">
@@ -614,9 +1027,9 @@ function MessageList({
         return (
           <Fragment key={m.ts}>
             {newDay && (
-              <div className="relative my-3 flex justify-center">
+              <div className="sticky top-0 z-20 my-2 flex justify-center">
                 <div className="absolute inset-x-0 top-1/2 border-t" />
-                <span className="relative rounded-full border bg-background px-3 py-0.5 text-[12px] font-semibold">
+                <span className="relative rounded-full border bg-background px-3 py-0.5 text-[12px] font-semibold shadow-xs">
                   {dayLabel(m.at)}
                 </span>
               </div>
@@ -626,6 +1039,7 @@ function MessageList({
               compact={Boolean(compact)}
               onThread={onThread}
               onAdd={() => onAdd(m)}
+              onDraft={onDraft ? () => onDraft(m) : undefined}
             />
           </Fragment>
         );
@@ -639,21 +1053,26 @@ function MessageRow({
   compact,
   onThread,
   onAdd,
+  onDraft,
   where,
   badge,
+  className,
 }: {
   m: SlackMessage;
   compact?: boolean;
   onThread?: (m: SlackMessage) => void;
   onAdd: () => void;
+  onDraft?: () => void;
   where?: ReactNode;
   badge?: ReactNode;
+  className?: string;
 }) {
   return (
     <div
       className={cn(
-        "group/msg relative flex gap-2 px-5 hover:bg-muted/50",
+        "group/msg relative flex gap-2.5 px-5 transition-colors hover:bg-muted/40",
         compact ? "py-0.5" : "pt-2 pb-1",
+        className,
       )}
     >
       <div className="w-9 shrink-0">
@@ -681,9 +1100,12 @@ function MessageRow({
             {badge}
           </div>
         )}
-        <div className="text-[15px] leading-[1.46] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-          <SlackText text={m.text} />
-        </div>
+        {m.text.trim() && (
+          <div className="text-[15px] leading-[1.46] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <SlackText text={m.text} />
+          </div>
+        )}
+        {m.files && m.files.length > 0 && <SlackFiles files={m.files} />}
         {m.reactions && m.reactions.length > 0 && (
           <div className="mt-1 flex flex-wrap gap-1">
             {m.reactions.map((r) => (
@@ -701,22 +1123,28 @@ function MessageRow({
           <button
             type="button"
             onClick={() => onThread(m)}
-            className="mt-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[13px] font-bold text-[#1264A3] hover:bg-background hover:shadow-sm dark:text-sky-400"
+            className="mt-1 -ml-1 inline-flex items-center gap-1.5 rounded-md border border-transparent px-1.5 py-0.5 text-[13px] font-bold text-[#1264A3] hover:border-border hover:bg-background dark:text-sky-400"
           >
             <MessageSquare className="size-3.5" />
             {m.replies} {m.replies === 1 ? "reply" : "replies"}
+            <span className="font-normal text-muted-foreground">View thread</span>
           </button>
         )}
       </div>
-      <div className="absolute -top-3 right-4 hidden items-center rounded-md border bg-background shadow-sm group-hover/msg:flex">
-        <ToolButton label="Add to my message" onClick={onAdd}>
-          <Plus className="size-4" />
-        </ToolButton>
+      <div className="absolute -top-3.5 right-4 z-10 hidden items-center gap-0.5 rounded-lg border bg-background p-0.5 shadow-md group-hover/msg:flex">
         {onThread && (
           <ToolButton label="Reply in thread" onClick={() => onThread(m)}>
             <MessageSquare className="size-4" />
           </ToolButton>
         )}
+        {onDraft && (
+          <ToolButton label="Draft a reply with the agent" onClick={onDraft}>
+            <Sparkles className="size-4 text-violet-500" />
+          </ToolButton>
+        )}
+        <ToolButton label="Add to my message" onClick={onAdd}>
+          <Plus className="size-4" />
+        </ToolButton>
         <ToolButton label="Open in Slack" href={m.link}>
           <ExternalLink className="size-4" />
         </ToolButton>
@@ -737,7 +1165,7 @@ function ToolButton({
   children: ReactNode;
 }) {
   const cls =
-    "flex size-8 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground";
+    "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground";
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -850,12 +1278,14 @@ function ChannelPane({
   canPost,
   onThread,
   onAdd,
+  onDraft,
   onClose,
 }: {
   channel: SlackChannel;
   canPost: boolean;
   onThread: (m: SlackMessage) => void;
   onAdd: (msgs: SlackMessage[]) => void;
+  onDraft: (m: SlackMessage) => void;
   onClose: () => void;
 }) {
   const [history, setHistory] = useState<SlackHistory | null>(null);
@@ -924,7 +1354,12 @@ function ChannelPane({
         ) : !msgs.length ? (
           <Centered>No messages yet.</Centered>
         ) : (
-          <MessageList msgs={msgs} onThread={onThread} onAdd={(m) => onAdd([m])} />
+          <MessageList
+            msgs={msgs}
+            onThread={onThread}
+            onAdd={(m) => onAdd([m])}
+            onDraft={onDraft}
+          />
         )}
       </div>
       {canPost && (
@@ -946,6 +1381,7 @@ function ThreadPane({
   root,
   canPost,
   onAdd,
+  onDraft,
   onClose,
 }: {
   channel: SlackChannel | null;
@@ -953,6 +1389,8 @@ function ThreadPane({
   root: SlackMessage;
   canPost: boolean;
   onAdd: (msgs: SlackMessage[]) => void;
+  /** Ask the agent for a reply to the whole thread. */
+  onDraft: (msgs: SlackMessage[]) => void;
   onClose: () => void;
 }) {
   const [history, setHistory] = useState<SlackHistory | null>(null);
@@ -977,12 +1415,12 @@ function ThreadPane({
   const msgs = history?.messages ?? [];
   const [first, ...replies] = msgs;
   return (
-    <div className="flex w-[380px] shrink-0 flex-col border-l bg-background">
+    <div className="flex w-[420px] shrink-0 flex-col border-l bg-background">
       <PaneHeader
         actions={
           <>
             <HeaderButton label="Put this thread in your message" onClick={() => onAdd(msgs)}>
-              <Sparkles className="size-3.5" />
+              <Plus className="size-3.5" />
             </HeaderButton>
             <HeaderButton label="Close the thread" onClick={onClose}>
               <X className="size-4" />
@@ -1006,13 +1444,13 @@ function ThreadPane({
           </Centered>
         ) : (
           <>
-            {first && <MessageRow m={first} onAdd={() => onAdd([first])} />}
-            {replies.length > 0 && (
-              <div className="my-2 flex items-center gap-2 px-5 text-[12px] text-muted-foreground">
-                {replies.length} {replies.length === 1 ? "reply" : "replies"}
-                <span className="flex-1 border-t" />
-              </div>
-            )}
+            {first && <MessageRow m={first} onAdd={() => onAdd([first])} className="pt-3 pb-2" />}
+            <div className="my-1 flex items-center gap-2 px-5 text-[12px] text-muted-foreground">
+              {replies.length
+                ? `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`
+                : "No replies yet"}
+              <span className="flex-1 border-t" />
+            </div>
             {replies.map((m, i) => (
               <MessageRow
                 key={m.ts}
@@ -1026,6 +1464,9 @@ function ThreadPane({
             ))}
           </>
         )}
+      </div>
+      <div className="px-5 pb-1">
+        <DraftButton onClick={() => onDraft(msgs.length ? msgs : [root])} wide />
       </div>
       {canPost && (
         <Composer
@@ -1098,11 +1539,18 @@ function MentionsPane({
         ) : !list.length ? (
           <Centered>{onlyWaiting ? "You've answered every mention. 🎉" : "No mentions."}</Centered>
         ) : (
-          <div className="py-2">
+          <div className="flex flex-col gap-2.5 px-4 py-3">
             {list.map((m) => (
-              <div key={`${m.channel}:${m.ts}`} className="border-b last:border-b-0">
+              <div
+                key={`${m.channel}:${m.ts}`}
+                className={cn(
+                  "rounded-xl border bg-background shadow-xs",
+                  !m.answered && "border-l-[3px] border-l-[#E01E5A]",
+                )}
+              >
                 <MessageRow
                   m={m}
+                  className="rounded-t-xl pt-3"
                   onAdd={() => onAdd(m)}
                   onThread={() => onThread(m)}
                   where={
@@ -1126,13 +1574,9 @@ function MentionsPane({
                     )
                   }
                 />
-                <div className="flex gap-1 px-5 pb-2 pl-[64px]">
-                  <SmallAction onClick={() => onThread(m)}>
-                    <MessageSquare className="size-3.5" /> Reply in thread
-                  </SmallAction>
-                  <SmallAction onClick={() => onDraft(m)}>
-                    <Sparkles className="size-3.5" /> Draft a reply with the agent
-                  </SmallAction>
+                <div className="flex flex-wrap gap-2 px-5 pt-1 pb-3 pl-[66px]">
+                  <ReplyButton onClick={() => onThread(m)} />
+                  <DraftButton onClick={() => onDraft(m)} />
                 </div>
               </div>
             ))}
@@ -1143,14 +1587,31 @@ function MentionsPane({
   );
 }
 
-function SmallAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+/** Slack's green: answer right here in the thread. */
+function ReplyButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
+      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#007A5A] px-3 text-[13px] font-semibold text-white shadow-xs transition-colors hover:bg-[#148567]"
     >
-      {children}
+      <MessageSquare className="size-3.5" /> Reply in thread
+    </button>
+  );
+}
+
+/** Hands the message to the agent, which writes a reply to post. */
+function DraftButton({ onClick, wide }: { onClick: () => void; wide?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-violet-500/40 bg-violet-500/10 px-3 text-[13px] font-semibold text-violet-700 transition-colors hover:bg-violet-500/20 dark:text-violet-300",
+        wide && "w-full",
+      )}
+    >
+      <Sparkles className="size-3.5" /> Draft a reply with the agent
     </button>
   );
 }
@@ -1160,12 +1621,14 @@ function SearchPane({
   onThread,
   onOpenChannel,
   onAdd,
+  onDraft,
   onClose,
 }: {
   query: string;
   onThread: (m: SlackMessage) => void;
   onOpenChannel: (id: string) => void;
   onAdd: (m: SlackMessage) => void;
+  onDraft: (m: SlackMessage) => void;
   onClose: () => void;
 }) {
   const [result, setResult] = useState<SlackSearchResult | null>(null);
@@ -1210,6 +1673,7 @@ function SearchPane({
                   m={m}
                   onAdd={() => onAdd(m)}
                   onThread={() => onThread(m)}
+                  onDraft={() => onDraft(m)}
                   where={
                     <button
                       type="button"
