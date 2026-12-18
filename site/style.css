@@ -617,3 +617,25 @@ details p {
 .footer a {
   color: var(--mute);
 }
+
+.split {
+  display: grid;
+  gap: 20px;
+  margin-top: 40px;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: 24px 26px;
+}
+
+.panel strong {
+  color: var(--ink);
+}
+
+.panel .reqs li + li {
+  margin-top: 12px;
+}

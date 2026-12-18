@@ -47,6 +47,7 @@
       </a>
       <div class="nav-links">
         <a href="#features">Features</a>
+        <a href="#cleanup">Clean up</a>
         <a href="#agents">Agents</a>
         <a href="#download">Download</a>
         <a class="gh" href="https://github.com/github-bishwajeet/rigcode">
@@ -158,8 +159,8 @@
             <h3>Free models on your computer</h3>
             <p>
               Install open models from Alibaba, Meta, OpenAI and Mistral with one click. They run
-              through Ollama and appear in OpenCode, with no account and nothing leaving your
-              computer.
+              through Ollama, sit under Local models in the agent menu, and need no account.
+              Nothing leaves your computer.
             </p>
           </li>
           <li>
@@ -187,6 +188,34 @@
             </p>
           </li>
         </ul>
+      </section>
+
+      <section id="cleanup" class="section">
+        <h2>Clean up frees space without losing work</h2>
+        <p class="sub">
+          Open Clean up from the sidebar, or from Activity when the disk runs low. Rig scans, shows
+          what each item is and how big it is, and removes only what you tick and confirm.
+        </p>
+        <div class="split">
+          <div class="panel">
+            <p class="label">What it finds</p>
+            <ul class="reqs">
+              <li><strong>Finished worktrees.</strong> Folders Rig made for archived or deleted threads. Their branches stay, and an archived thread gets its folder back when you use it again.</li>
+              <li><strong>Your projects.</strong> Dependencies (<code>node_modules</code>, <code>.venv</code>, <code>Pods</code>) and build output (<code>.next</code>, <code>dist</code>, <code>target</code> and similar), but only folders Git ignores. A source folder that happens to be called <code>build</code> is never offered.</li>
+              <li><strong>Developer caches.</strong> npm, Bun, Yarn, pnpm, pip, uv, Go, Cargo, Gradle, Homebrew, CocoaPods, Xcode, Playwright and Electron.</li>
+              <li><strong>The Trash</strong>, when macOS lets Rig read it, and <strong>local models</strong>.</li>
+            </ul>
+          </div>
+          <div class="panel">
+            <p class="label">How it stays safe</p>
+            <ul class="reqs">
+              <li>Only things that are rebuilt or downloaded again when needed are ticked for you.</li>
+              <li>Left unticked: worktrees with uncommitted changes, projects used in the last two weeks, the Trash, local models, Playwright browsers and the pnpm store.</li>
+              <li>A folder an agent is working in, or the folder Rig runs from, can't be removed.</li>
+              <li>Nothing goes until you confirm. Rig only removes what its own scan found, checks every path again, and never follows a link outside your home folder, Rig's data or your projects.</li>
+            </ul>
+          </div>
+        </div>
       </section>
 
       <section id="agents" class="section">
@@ -290,7 +319,7 @@
         </details>
         <details>
           <summary>Can I use free local models?</summary>
-          <p>Yes. Open Local models in the sidebar and Rig installs Ollama, then lets you download open models. Each one shows its download size and the memory it needs. Installed models appear in OpenCode's model list, marked local.</p>
+          <p>Yes. Open Local models in the sidebar and Rig installs Ollama, then lets you download open models. Each one shows its download size and the memory it needs. Installed models show up under Local models in the agent menu of any thread, and run through OpenCode.</p>
         </details>
         <details>
           <summary>Why does macOS say it can't verify Rig?</summary>

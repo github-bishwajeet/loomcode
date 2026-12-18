@@ -6,7 +6,16 @@ import {
   APPROVAL_MODES_PER_TOOL,
   modeAutoApprovesAll,
 } from "@rigcode/contracts";
-import { Check, ChevronDown, GitBranch, Shield, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  Boxes,
+  Check,
+  ChevronDown,
+  Download,
+  GitBranch,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +32,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { run } from "../lib/connection";
 import { displayName, rememberProvider } from "../lib/providers";
-import { selectThread, useRig } from "../store";
+import { selectThread, set, useRig } from "../store";
 import { ProviderIcon } from "./ProviderIcon";
 
 /** Turns ids like `us.anthropic.claude-opus-5-5` or `opus` into `Opus 5.5` / `Opus`. */
@@ -143,22 +152,31 @@ export function AgentModelPicker({
 
   const reported = useMemo(() => reportedModel(events), [events]);
   const models = useMemo(() => {
-    const listed = status?.models ?? [];
+    // Local models get their own group below.
+    const listed = (status?.models ?? []).filter((m) => !isLocalModel(m.id));
     if (listed.length) return listed;
     // Detection can fail (bad cloud creds) and wipe the catalog; keep Claude pickable.
     if (thread.provider === "claude") return CLAUDE_FALLBACK_MODELS;
     return listed;
   }, [status?.models, thread.provider]);
 
-  const agentName = displayName(status, thread.provider);
+  // Installed Ollama models, which run through OpenCode.
+  const opencode = providers.find((p) => p.id === "opencode");
+  const localModels = (opencode?.models ?? []).filter((m) => isLocalModel(m.id));
+  const local = thread.provider === "opencode" && isLocalModel(thread.model);
+
+  const agentName = local ? "Local" : displayName(status, thread.provider);
   const activeId = thread.model ?? reported;
   const catalogHit = models.find((m) => m.id === thread.model || m.id === activeId);
   // Prefer a versioned session id (Opus 4.5) over a bare alias / "Default model".
-  const modelLabel = activeId
-    ? formatModelLabel(activeId) !== activeId
-      ? formatModelLabel(activeId)
-      : (catalogHit?.label ?? formatModelLabel(activeId))
-    : null;
+  const localHit = local ? localModels.find((m) => m.id === thread.model) : undefined;
+  const modelLabel = local
+    ? localLabel(localHit?.label ?? "", thread.model ?? "")
+    : activeId
+      ? formatModelLabel(activeId) !== activeId
+        ? formatModelLabel(activeId)
+        : (catalogHit?.label ?? formatModelLabel(activeId))
+      : null;
 
   const typed = query.trim();
   const custom = typed && !models.some((m) => m.id === typed);
@@ -169,6 +187,37 @@ export function AgentModelPicker({
     setOpen(false);
     setQuery("");
     if (model !== thread.model) void run({ type: "thread.setModel", threadId: thread.id, model });
+  };
+
+  /** Picks a local model: switches this thread to OpenCode first, or hands off mid-thread. */
+  const chooseLocal = async (model: string) => {
+    setQuery("");
+    setOpen(false);
+    if (thread.provider === "opencode") {
+      if (model !== thread.model) void run({ type: "thread.setModel", threadId: thread.id, model });
+      return;
+    }
+    if (canSwitchAgent) {
+      const t = await run<Thread>({
+        type: "thread.setProvider",
+        threadId: thread.id,
+        provider: "opencode",
+      });
+      if (!t) return;
+      rememberProvider("opencode");
+      void run({ type: "thread.setModel", threadId: thread.id, model });
+      return;
+    }
+    const result = await run<{ threadId: string }>({
+      type: "thread.handoff",
+      threadId: thread.id,
+      toProvider: "opencode",
+    });
+    if (result?.threadId) {
+      rememberProvider("opencode");
+      await run({ type: "thread.setModel", threadId: result.threadId, model });
+      selectThread(result.threadId);
+    }
   };
 
   const chooseAgent = async (provider: Thread["provider"]) => {
@@ -207,7 +256,11 @@ export function AgentModelPicker({
               : cn(composerControl, "min-w-0 shrink max-w-[min(16rem,55vw)]"),
           )}
         >
-          <ProviderIcon id={thread.provider} size={hero ? 18 : 14} />
+          {local ? (
+            <Boxes className={cn("shrink-0", hero ? "size-[18px]" : "size-3.5")} />
+          ) : (
+            <ProviderIcon id={thread.provider} size={hero ? 18 : 14} />
+          )}
           {/* On a phone the icon names the agent; the model is what changes. */}
           <span className={cn("truncate", !hero && modelLabel && "max-sm:hidden")}>
             {agentName}
@@ -252,9 +305,42 @@ export function AgentModelPicker({
                   {!canSwitchAgent && p.id !== thread.provider && p.ready && (
                     <span className="text-xs text-muted-foreground">handoff</span>
                   )}
-                  {thread.provider === p.id && <Check className="ml-auto" />}
+                  {thread.provider === p.id && !local && <Check className="ml-auto" />}
                 </CommandItem>
               ))}
+            </CommandGroup>
+            <CommandGroup heading="Local models">
+              {localModels.map((m) => (
+                <CommandItem
+                  key={m.id}
+                  value={`local ${m.label} ${m.id}`}
+                  disabled={!opencode?.ready}
+                  onSelect={() => void chooseLocal(m.id)}
+                >
+                  <Boxes className="size-3.5" />
+                  <span className="truncate">{localLabel(m.label, m.id)}</span>
+                  {!canSwitchAgent && thread.provider !== "opencode" && (
+                    <span className="text-xs text-muted-foreground">handoff</span>
+                  )}
+                  {thread.model === m.id && local && <Check className="ml-auto" />}
+                </CommandItem>
+              ))}
+              {localModels.length === 0 && (
+                <CommandItem
+                  value="local models download"
+                  onSelect={() => {
+                    setOpen(false);
+                    set({ view: opencode ? "models" : "agents" });
+                  }}
+                >
+                  <Download className="size-3.5" />
+                  <span className="truncate text-muted-foreground">
+                    {opencode
+                      ? "Download a free model that runs here"
+                      : "Add OpenCode to use local models"}
+                  </span>
+                </CommandItem>
+              )}
             </CommandGroup>
             {custom && (
               <CommandGroup>
@@ -297,6 +383,16 @@ export function AgentModelPicker({
       </PopoverContent>
     </Popover>
   );
+}
+
+/** OpenCode lists Rig's local (Ollama) models as `ollama/<name>`. */
+function isLocalModel(id: string | null | undefined): boolean {
+  return !!id && id.startsWith("ollama/");
+}
+
+/** "Qwen3 8B (local)" → "Qwen3 8B": the group heading already says local. */
+function localLabel(label: string, id: string): string {
+  return (label || id.replace(/^ollama\//, "")).replace(/\s*\(local\)$/, "");
 }
 
 function modeToggleLabel(mode: ApprovalMode, perTool: boolean): string {

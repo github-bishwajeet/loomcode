@@ -75,7 +75,8 @@ export function LocalModelsPanel() {
           const { [msg.model]: _, ...rest } = p;
           return rest;
         });
-        if (msg.status === "done") showToast(`${msg.model} is ready to use in OpenCode`, "info");
+        if (msg.status === "done")
+          showToast(`${msg.model} is ready: pick it under Local models in the agent menu`, "info");
         if (msg.status === "error") showToast(msg.error ?? `Couldn't download ${msg.model}`);
         void load();
       }),
@@ -135,7 +136,8 @@ export function LocalModelsPanel() {
             <h1 className="text-lg font-semibold tracking-tight">Local models</h1>
             <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-muted-foreground">
               Free, open models that run entirely on this computer. No account, no usage limits, and
-              your code never leaves the machine. Use them from OpenCode in any thread.
+              your code never leaves the machine. Pick them under Local models in any thread's agent
+              menu.
             </p>
           </div>
           <Button
@@ -257,9 +259,9 @@ export function LocalModelsPanel() {
             )}
 
             <p className="mt-8 text-xs leading-relaxed text-muted-foreground">
-              Pick a model in a new thread with OpenCode, listed as “(local)”. Bigger models are
-              smarter but slower, and need the memory shown free while they run. Local models are
-              less capable than Claude or Codex for large changes; they shine for questions,
+              In a thread, open the agent menu and pick a model under Local models. Bigger models
+              are smarter but slower, and need the memory shown free while they run. Local models
+              are less capable than Claude or Codex for large changes; they shine for questions,
               explanations and small edits.
             </p>
           </>
