@@ -140,3 +140,8 @@ export async function ghEnvFor(login: string | null): Promise<Record<string, str
   const token = await tokenFor(login);
   return token ? { GH_TOKEN: token } : {};
 }
+
+/** Runs gh as `login` (see ghEnvFor). */
+export async function ghAs(login: string, args: string[]) {
+  return run(args, await ghEnvFor(login));
+}

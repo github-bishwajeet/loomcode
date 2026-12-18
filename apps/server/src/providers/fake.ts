@@ -13,7 +13,7 @@ const fakeDetect = async () => ({
  * Deterministic provider for tests and offline UI work (RIG_PROVIDER=fake).
  * Prompt keywords: "tool" → asks approval for a Write; "slow" → waits until interrupted
  * (after a session event); "mute" → waits with no output at all; "fail" → throws;
- * "choose" → approval with agent-provided options.
+ * "choose" → approval with agent-provided options; "stream" → a long markdown reply, streamed slowly.
  */
 export const fakeProvider: ProviderAdapter = {
   id: "fake",
@@ -92,6 +92,29 @@ export const fakeProvider: ProviderAdapter = {
           content: decision === "allow" ? "File written" : "The user denied this action.",
         },
       };
+    }
+    if (input.prompt.includes("stream")) {
+      const parts: string[] = [];
+      for (let i = 1; i <= 40; i++) {
+        parts.push(
+          `## Part ${i}\n\nSome text for part ${i}, long enough to wrap across a line or two in the chat. `,
+        );
+        parts.push(
+          `- a list item\n- another one with \`code\`\n\n\`\`\`ts\nconst part = ${i};\n\`\`\`\n\n`,
+        );
+      }
+      const text = parts.join("");
+      for (const chunk of text.match(/[\s\S]{1,12}/g) ?? []) {
+        if (input.signal.aborted) return;
+        yield { kind: "delta", text: chunk };
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      yield { kind: "event", body: { type: "assistant.text", text } };
+      yield {
+        kind: "event",
+        body: { type: "turn.completed", outcome: "success", costUsd: 0, tokens: 1, durationMs: 1 },
+      };
+      return;
     }
     const reply = `You said: ${input.prompt}`;
     for (const word of reply.split(/(?<= )/)) yield { kind: "delta", text: word };

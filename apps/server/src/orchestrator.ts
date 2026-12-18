@@ -58,6 +58,7 @@ import {
   githubIssues,
   githubOverview,
   githubPreviews,
+  githubRemote,
   githubRepos,
   githubSetup,
   githubStatus,
@@ -102,6 +103,7 @@ import {
   relayRegister,
   relayStatus,
 } from "./remote.js";
+import { reviewRequests } from "./review-requests.js";
 import {
   SlackError,
   slackChannels,
@@ -436,6 +438,19 @@ export class Orchestrator {
         return this.withGit(() =>
           githubRepos(this.gitCwd(cmd.projectId, cmd.threadId), cmd.account),
         );
+      case "github.reviewRequests": {
+        // Match each repo to a project, so an AI review can run with the code checked out.
+        const byRepo = new Map<string, string>();
+        await Promise.all(
+          this.store.listProjects().map(async (p) => {
+            const remote = await githubRemote(p.path).catch(() => null);
+            if (!remote) return;
+            const key = `${remote.repo.owner}/${remote.repo.repo}`.toLowerCase();
+            if (!byRepo.has(key)) byRepo.set(key, p.id);
+          }),
+        );
+        return reviewRequests((repo) => byRepo.get(repo.toLowerCase()) ?? null);
+      }
       case "github.issues":
         return this.withGit(() =>
           withRepo(cmd.repo, () => githubIssues(this.gitCwd(cmd.projectId, cmd.threadId))),

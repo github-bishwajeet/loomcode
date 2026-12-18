@@ -7,6 +7,7 @@ import {
   Boxes,
   BrushCleaning,
   ChartColumn,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FilePlus2,
@@ -62,12 +63,15 @@ import { popOutThread } from "../lib/pop-out";
 import { createThread } from "../lib/providers";
 import {
   clampSidebarWidth,
+  readCollapsedProjects,
   readSidebarOpen,
   readSidebarWidth,
   SIDEBAR_DEFAULT,
   SIDEBAR_MAX,
   SIDEBAR_MIN,
   SIDEBAR_TOGGLE_EVENT,
+  STALE_MS,
+  writeCollapsedProject,
   writeSidebarOpen,
   writeSidebarWidth,
 } from "../lib/sidebar-layout";
@@ -343,7 +347,14 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const threads = useRig((s) => s.threads);
+  const selectedThreadId = useRig((s) => (s.view === "thread" ? s.selectedThreadId : null));
   const sortedProjects = Object.values(projects).sort((a, b) => a.createdAt - b.createdAt);
+  const now = Date.now();
+  const staleProjects = sortedProjects.filter((p) =>
+    isStaleProject(p, Object.values(threads), now, selectedThreadId),
+  );
+  const freshProjects = sortedProjects.filter((p) => !staleProjects.includes(p));
 
   return (
     <aside className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-sidebar text-sidebar-foreground">
@@ -437,7 +448,31 @@ export function Sidebar() {
           {query.trim() ? (
             <SearchResults query={query.trim()} onPick={() => setQuery("")} />
           ) : (
-            sortedProjects.map((p) => <ProjectGroup key={p.id} project={p} />)
+            <>
+              {freshProjects.map((p) => (
+                <ProjectGroup key={p.id} project={p} />
+              ))}
+              {staleProjects.length > 0 && (
+                <Collapsible>
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      title="Projects with no activity for over a week"
+                      className="group/stale w-full justify-start text-muted-foreground"
+                    >
+                      <ChevronRight className="transition-transform group-data-[state=open]/stale:rotate-90" />
+                      Stale projects ({staleProjects.length})
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="pt-1">
+                    {staleProjects.map((p) => (
+                      <ProjectGroup key={p.id} project={p} stale />
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+            </>
           )}
         </nav>
       </div>
@@ -569,13 +604,45 @@ function RenameProjectSubmenu({ project, onDone }: { project: Project; onDone?: 
   );
 }
 
-function ProjectGroup({ project: p }: { project: Project }) {
+/** No activity for a week, not running and not open: tucked under "Stale" in the sidebar. */
+function isStaleThread(t: Thread, now: number, selectedId: string | null) {
+  return (
+    !t.archivedAt && t.status !== "running" && t.id !== selectedId && now - t.updatedAt > STALE_MS
+  );
+}
+
+/** A project is stale when it and every thread in it have been quiet for a week. */
+function isStaleProject(p: Project, threads: Thread[], now: number, selectedId: string | null) {
+  if (now - p.createdAt <= STALE_MS) return false;
+  return threads
+    .filter((t) => t.projectId === p.id)
+    .every((t) => t.archivedAt || isStaleThread(t, now, selectedId));
+}
+
+function ProjectGroup({ project: p, stale = false }: { project: Project; stale?: boolean }) {
   const threads = useRig((s) => s.threads);
   const providers = useRig((s) => s.providers);
+  const selectedId = useRig((s) => (s.view === "thread" ? s.selectedThreadId : null));
+  const [collapsed, setCollapsed] = useState(() => readCollapsedProjects().has(p.id));
+  const toggle = () => {
+    setCollapsed((v) => {
+      writeCollapsedProject(p.id, !v);
+      return !v;
+    });
+  };
   const all = Object.values(threads)
     .filter((t) => t.projectId === p.id)
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const list = all.filter((t) => !t.archivedAt);
+  // Opening a thread elsewhere (search, palette) shows it even if its project was collapsed.
+  const holdsSelected = !!selectedId && threads[selectedId]?.projectId === p.id;
+  useEffect(() => {
+    if (holdsSelected) setCollapsed(false);
+  }, [holdsSelected]);
+  const now = Date.now();
+  const open = all.filter((t) => !t.archivedAt);
+  // In a stale project every thread is stale, so they're listed as usual.
+  const list = stale ? open : open.filter((t) => !isStaleThread(t, now, selectedId));
+  const staleThreads = stale ? [] : open.filter((t) => isStaleThread(t, now, selectedId));
   const archived = all.filter((t) => t.archivedAt);
 
   const newThread = async () => {
@@ -605,20 +672,55 @@ function ProjectGroup({ project: p }: { project: Project }) {
     <div className="mb-2">
       <ProjectHeader
         project={p}
+        collapsed={collapsed}
+        stale={stale}
+        count={open.length}
+        onToggle={toggle}
         onNewThread={newThread}
         onReveal={() => void reveal()}
         onRemove={() => void remove()}
       />
+      {!collapsed && (
+        <ProjectThreads
+          project={p}
+          list={list}
+          staleThreads={staleThreads}
+          archived={archived}
+          onNewThread={newThread}
+          onReveal={() => void reveal()}
+        />
+      )}
+    </div>
+  );
+}
+
+function ProjectThreads({
+  project: p,
+  list,
+  staleThreads,
+  archived,
+  onNewThread: newThread,
+  onReveal: reveal,
+}: {
+  project: Project;
+  list: Thread[];
+  staleThreads: Thread[];
+  archived: Thread[];
+  onNewThread: () => void;
+  onReveal: () => void;
+}) {
+  return (
+    <>
       {list.map((t) => (
         <ThreadRow
           key={t.id}
           thread={t}
           project={p}
           onNewThread={newThread}
-          onRevealProject={() => void reveal()}
+          onRevealProject={reveal}
         />
       ))}
-      {list.length === 0 && (
+      {list.length === 0 && staleThreads.length === 0 && (
         <Button
           variant="ghost"
           size="sm"
@@ -627,6 +729,32 @@ function ProjectGroup({ project: p }: { project: Project }) {
         >
           <Plus /> New thread
         </Button>
+      )}
+      {staleThreads.length > 0 && (
+        <Collapsible>
+          <CollapsibleTrigger asChild>
+            <Button
+              variant="ghost"
+              size="xs"
+              title="No activity for over a week"
+              className="group/stale w-full justify-start text-muted-foreground"
+            >
+              <ChevronRight className="transition-transform group-data-[state=open]/stale:rotate-90" />
+              Stale ({staleThreads.length})
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            {staleThreads.map((t) => (
+              <ThreadRow
+                key={t.id}
+                thread={t}
+                project={p}
+                onNewThread={newThread}
+                onRevealProject={reveal}
+              />
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {archived.length > 0 && (
         <Collapsible>
@@ -647,13 +775,13 @@ function ProjectGroup({ project: p }: { project: Project }) {
                 thread={t}
                 project={p}
                 onNewThread={newThread}
-                onRevealProject={() => void reveal()}
+                onRevealProject={reveal}
               />
             ))}
           </CollapsibleContent>
         </Collapsible>
       )}
-    </div>
+    </>
   );
 }
 
@@ -690,24 +818,49 @@ function ThreadLastUsed({ at, className }: { at: number; className?: string }) {
 
 function ProjectHeader({
   project,
+  collapsed,
+  stale,
+  count,
+  onToggle,
   onNewThread,
   onReveal,
   onRemove,
 }: {
   project: Project;
+  collapsed: boolean;
+  stale: boolean;
+  /** Open threads, shown while collapsed. */
+  count: number;
+  onToggle: () => void;
   onNewThread: () => void;
   onReveal: () => void;
   onRemove: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <div className="group/project flex h-7 items-center gap-0.5 pr-1 pl-2.5">
-      <span
-        className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground"
-        title={project.path}
+    <div className="group/project flex h-7 items-center gap-0.5 pr-1 pl-1">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={!collapsed}
+        title={`${collapsed ? "Show" : "Hide"} threads · ${project.path}`}
+        className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
       >
-        {project.name}
-      </span>
+        <ChevronDown
+          className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
+        />
+        <span className="min-w-0 truncate">{project.name}</span>
+        {stale && (
+          <span className="shrink-0 rounded px-1 text-2xs font-normal text-muted-foreground/70 ring-1 ring-border">
+            stale
+          </span>
+        )}
+        {collapsed && count > 0 && (
+          <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground/70">
+            {count}
+          </span>
+        )}
+      </button>
       <Button
         variant="ghost"
         size="icon-xs"

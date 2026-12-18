@@ -54,3 +54,29 @@ export function writeSidebarOpen(open: boolean) {
 export function toggleSidebar() {
   window.dispatchEvent(new Event(SIDEBAR_TOGGLE_EVENT));
 }
+
+/** Threads and projects untouched this long are "stale" and tucked away in the sidebar. */
+export const STALE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const COLLAPSED_KEY = "rig.collapsedProjects";
+
+export function readCollapsedProjects(): Set<string> {
+  try {
+    const ids = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]");
+    if (Array.isArray(ids)) return new Set(ids.filter((id) => typeof id === "string"));
+  } catch {
+    /* ignore */
+  }
+  return new Set();
+}
+
+export function writeCollapsedProject(id: string, collapsed: boolean) {
+  const ids = readCollapsedProjects();
+  if (collapsed) ids.add(id);
+  else ids.delete(id);
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...ids]));
+  } catch {
+    /* ignore */
+  }
+}

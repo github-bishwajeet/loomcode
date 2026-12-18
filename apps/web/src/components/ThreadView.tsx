@@ -57,6 +57,8 @@ import { type RailMark, ThreadRail } from "./ThreadRail";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
+/** A height change this big is the phone keyboard, not the composer growing a line. */
+const KEYBOARD_PX = 150;
 
 /** User bubble text with clickable local paths. */
 function UserText({ text, cwd }: { text: string; cwd?: string }) {
@@ -265,9 +267,10 @@ export function ThreadView({ thread }: { thread: Thread }) {
       height = el.clientHeight;
       if (pinned.current && !smoothScrolling.current && !userAway.current) {
         el.scrollTop = el.scrollHeight;
-      } else if (shrunk > 0) {
-        // The keyboard opened or the composer grew: keep what was at the bottom in view, the
-        // way chat apps lift the conversation instead of covering it.
+      } else if (Math.abs(shrunk) >= KEYBOARD_PX) {
+        // The phone keyboard opened or closed: keep what was at the bottom in view, the way chat
+        // apps lift the conversation instead of covering it. Smaller changes (the composer
+        // growing a line while you type) leave what you're reading where it is.
         el.scrollTop += shrunk;
       }
       lastScrollTop.current = el.scrollTop;

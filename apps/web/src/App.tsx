@@ -20,6 +20,7 @@ import {
   UsageAsk,
 } from "./components/Notices";
 import { Onboarding } from "./components/Onboarding";
+import { ReviewRequestsWatcher } from "./components/ReviewRequests";
 import { openSettingsTab, SettingsPanel } from "./components/SettingsPanel";
 import { SidebarFrame } from "./components/Sidebar";
 import { SyncPanel } from "./components/SyncPanel";
@@ -60,6 +61,7 @@ export function App() {
       <ConfirmHost />
       <CommandPalette />
       <Toaster position={mobile ? "top-center" : "bottom-right"} />
+      <ReviewRequestsWatcher />
       <Intro />
     </TooltipProvider>
   );

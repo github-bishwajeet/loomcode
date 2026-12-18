@@ -24,6 +24,9 @@ happen and approve each change before it runs. You can also follow and approve f
 - **Clean up.** Finds space you can free without losing work: worktrees of finished threads,
   build output and dependencies Git ignores in your projects, developer caches (npm, Bun, Gradle,
   Xcode and more), the Trash and local models. Nothing goes until you pick it and confirm.
+- **Review requests.** When someone asks one of your GitHub accounts to review a pull request,
+  Rig shows it with two buttons: AI review (an agent reviews it in a new thread, without posting
+  anything) and Review on GitHub.
 - **Local and free.** Threads live in a SQLite file on your machine. Rig is open source and has no
   paid tier.
 

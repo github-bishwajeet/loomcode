@@ -158,6 +158,34 @@ export type GitStatus = {
 /** The repository's GitHub remote, when `origin` points at GitHub. */
 export type GitHubRepo = { owner: string; repo: string; url: string };
 
+/** A pull request that asks one of the signed-in accounts for a review. */
+export type ReviewRequest = {
+  /** account:owner/repo#number */
+  id: string;
+  /** The gh account that was asked. */
+  account: string;
+  /** owner/repo */
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  author: string | null;
+  draft: boolean;
+  updatedAt: number;
+  /** A Rig project whose GitHub remote is this repo, for an AI review with the code at hand. */
+  projectId: string | null;
+};
+
+export type ReviewRequestsResult = {
+  /** Accounts that were checked. */
+  accounts: string[];
+  requests: ReviewRequest[];
+  /** Accounts the check failed for, with why. */
+  errors: string[];
+  /** Folder for AI reviews of repos that aren't a Rig project. */
+  reviewsDir: string;
+};
+
 /** Work the cloud computer did while this one was away, waiting to be brought back. */
 export type CloudWork = {
   /** Branch on the project's GitHub repo with the cloud's commits. */
@@ -847,6 +875,8 @@ export const Command = z.discriminatedUnion("type", [
     /** Only this signed-in account's repos. */
     account: z.string().min(1).max(100).optional(),
   }),
+  /** Open pull requests that ask one of the signed-in GitHub accounts for a review. */
+  z.object({ type: z.literal("github.reviewRequests") }),
   /** Open issues of the project's GitHub repo (or the one picked in the GitHub window). */
   z.object({
     type: z.literal("github.issues"),
