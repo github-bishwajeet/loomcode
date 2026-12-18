@@ -132,6 +132,7 @@ export async function offlineRequest(cmd: Command): Promise<unknown> {
         mode: "ask",
         status: "idle",
         lastSeq: 0,
+        saveTokens: cmd.saveTokens ?? false,
         costUsd: 0,
         tokens: 0,
         createdAt: now,

@@ -452,7 +452,13 @@ export class Cleanup {
   /** Worktrees of archived threads and leftovers of deleted ones. Branches always stay. */
   private async worktrees(): Promise<Found[]> {
     const root = this.deps.worktreeRoot;
-    const known = new Map(this.deps.worktrees().map((w) => [real(w.path), w]));
+    // A worktree can belong to several threads (a branch shares its source's): in use if any is.
+    const known = new Map<string, ReturnType<CleanupDeps["worktrees"]>[number]>();
+    for (const w of this.deps.worktrees()) {
+      const key = real(w.path);
+      const seen = known.get(key);
+      if (!seen || (seen.archived && !w.archived)) known.set(key, w);
+    }
     let names: string[] = [];
     try {
       names = readdirSync(root).filter((n) => isDir(join(root, n)));

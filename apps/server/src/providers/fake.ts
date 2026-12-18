@@ -13,7 +13,8 @@ const fakeDetect = async () => ({
  * Deterministic provider for tests and offline UI work (RIG_PROVIDER=fake).
  * Prompt keywords: "tool" → asks approval for a Write; "slow" → waits until interrupted
  * (after a session event); "mute" → waits with no output at all; "fail" → throws;
- * "choose" → approval with agent-provided options; "stream" → a long markdown reply, streamed slowly.
+ * "choose" → approval with agent-provided options; "stream" → a long markdown reply, streamed
+ * slowly; "big" → reports a nearly full context.
  */
 export const fakeProvider: ProviderAdapter = {
   id: "fake",
@@ -24,6 +25,7 @@ export const fakeProvider: ProviderAdapter = {
     { id: "fake-large", label: "Fake Large" },
     { id: "fake-small", label: "Fake Small" },
   ],
+  fork: async ({ sessionId, turnRef }) => `${sessionId}-fork-${turnRef}`,
   async *runTurn(input: TurnInput): AsyncGenerator<ProviderOutput> {
     if (input.prompt.includes("mute")) {
       if (!input.signal.aborted)
@@ -127,6 +129,11 @@ export const fakeProvider: ProviderAdapter = {
         costUsd: 0.012,
         tokens: 1500,
         durationMs: 1,
+        turnRef: `fake-turn-${reply.length}`,
+        turnCostUsd: 0.012,
+        usage: { input: 900, output: 600, cacheRead: 12_000, cacheWrite: 0 },
+        contextTokens: input.prompt.includes("big") ? 130_000 : 14_000,
+        contextWindow: 200_000,
       },
     };
   },

@@ -88,6 +88,8 @@ const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL
   );
   CREATE INDEX push_devices_platform ON push_devices(platform);`,
+  // v9: token saver per thread
+  `ALTER TABLE threads ADD COLUMN save_tokens INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 type ThreadRow = {
@@ -110,6 +112,7 @@ type ThreadRow = {
   usage_session_id: string | null;
   usage_session_cost: number | null;
   usage_session_tokens: number | null;
+  save_tokens: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -132,9 +135,21 @@ const toThread = (r: ThreadRow): Thread => ({
   lastSeq: r.last_seq,
   costUsd: r.cost_usd ?? 0,
   tokens: r.tokens ?? 0,
+  saveTokens: Boolean(r.save_tokens),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
+
+/** A turn's own cost and tokens (input + output, like the totals), when the agent reported them. */
+export function turnDelta(
+  body: Pick<Extract<EventBody, { type: "turn.completed" }>, "turnCostUsd" | "usage">,
+): { cost: number; tokens: number } | null {
+  if (body.turnCostUsd === undefined && !body.usage) return null;
+  return {
+    cost: body.turnCostUsd ?? 0,
+    tokens: body.usage ? body.usage.input + body.usage.output : 0,
+  };
+}
 
 const toPushDevice = (r: {
   id: string;
@@ -315,14 +330,25 @@ export class Store {
     provider: ProviderId = "claude",
     model: string | null = null,
     parentThreadId: string | null = null,
+    saveTokens = false,
   ): Thread {
     const now = Date.now();
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO threads (id, project_id, title, provider, model, mode, parent_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'auto', ?, ?, ?)",
+        "INSERT INTO threads (id, project_id, title, provider, model, mode, parent_thread_id, save_tokens, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'auto', ?, ?, ?, ?)",
       )
-      .run(id, projectId, DEFAULT_TITLE, provider, model, parentThreadId, now, now);
+      .run(
+        id,
+        projectId,
+        DEFAULT_TITLE,
+        provider,
+        model,
+        parentThreadId,
+        saveTokens ? 1 : 0,
+        now,
+        now,
+      );
     return this.getThread(id) as Thread;
   }
 
@@ -338,7 +364,17 @@ export class Store {
   updateThread(
     id: string,
     patch: Partial<
-      Pick<Thread, "title" | "sessionId" | "mode" | "status" | "model" | "provider" | "archivedAt">
+      Pick<
+        Thread,
+        | "title"
+        | "sessionId"
+        | "mode"
+        | "status"
+        | "model"
+        | "provider"
+        | "archivedAt"
+        | "saveTokens"
+      >
     >,
     /** Moves the thread to the top of the list. Off for edits that aren't activity (rename, archive). */
     touch = true,
@@ -351,12 +387,13 @@ export class Store {
       sessionId: "session_id",
       mode: "mode",
       status: "status",
+      saveTokens: "save_tokens",
     };
     const sets: string[] = [];
     const values: unknown[] = [];
     for (const [k, v] of Object.entries(patch)) {
       sets.push(`${cols[k]} = ?`);
-      values.push(v);
+      values.push(typeof v === "boolean" ? (v ? 1 : 0) : v);
     }
     if (touch) {
       sets.push("updated_at = ?");
@@ -597,8 +634,8 @@ export class Store {
   // ----- events -----
 
   /** Atomically assigns the next seq for the thread and stores the event. */
-  appendEvent(threadId: string, body: EventBody): ThreadEvent {
-    const createdAt = Date.now();
+  appendEvent(threadId: string, body: EventBody, at?: number): ThreadEvent {
+    const createdAt = at ?? Date.now();
     return this.tx(() => {
       const { last_seq } = this.db
         .prepare(
@@ -610,7 +647,7 @@ export class Store {
           "INSERT INTO events (thread_id, seq, type, payload, created_at) VALUES (?, ?, ?, ?, ?)",
         )
         .run(threadId, last_seq, body.type, JSON.stringify(body), createdAt);
-      if (body.type === "turn.completed") this.applyUsage(threadId, body.costUsd, body.tokens);
+      if (body.type === "turn.completed") this.applyUsage(threadId, body);
       return { ...body, seq: last_seq, threadId, createdAt } as ThreadEvent;
     });
   }
@@ -619,10 +656,11 @@ export class Store {
    * Agents like Claude report session-cumulative cost/tokens. We store the last
    * values per session and only add the delta to the lifetime totals.
    */
-  private applyUsage(threadId: string, costUsd?: number, tokens?: number) {
-    const cost = costUsd ?? 0;
-    const tok = tokens ?? 0;
-    if (!(cost > 0 || tok > 0)) return;
+  private applyUsage(threadId: string, body: Extract<EventBody, { type: "turn.completed" }>) {
+    const cost = body.costUsd ?? 0;
+    const tok = body.tokens ?? 0;
+    const own = turnDelta(body);
+    if (!(cost > 0 || tok > 0 || own)) return;
     const row = this.db
       .prepare(
         "SELECT session_id, usage_session_id, usage_session_cost, usage_session_tokens FROM threads WHERE id = ?",
@@ -640,8 +678,10 @@ export class Store {
     // A lower total means Claude Code restarted (it counts per process): this is all new usage.
     const prevCost = row.usage_session_cost ?? 0;
     const prevTok = row.usage_session_tokens ?? 0;
-    const dCost = sameSession && cost >= prevCost ? cost - prevCost : cost;
-    const dTok = sameSession && tok >= prevTok ? tok - prevTok : tok;
+    // Turns that report their own figures need no guessing (a resumed or forked session's first
+    // running total includes turns from before, which the guess below would count again).
+    const dCost = own ? own.cost : sameSession && cost >= prevCost ? cost - prevCost : cost;
+    const dTok = own ? own.tokens : sameSession && tok >= prevTok ? tok - prevTok : tok;
     this.db
       .prepare(
         `UPDATE threads SET
@@ -836,10 +876,11 @@ export class Store {
         sessionCost = 0;
         sessionTok = 0;
       }
-      const body = JSON.parse(row.payload) as { costUsd?: number; tokens?: number };
+      const body = JSON.parse(row.payload) as Extract<EventBody, { type: "turn.completed" }>;
       const cost = body.costUsd ?? 0;
       const tok = body.tokens ?? 0;
-      if (!(cost > 0 || tok > 0)) continue;
+      const own = turnDelta(body);
+      if (!(cost > 0 || tok > 0 || own)) continue;
 
       const sessionKey = row.sessionId ?? row.threadId;
       const sameSession = prevSession != null && prevSession === sessionKey;
@@ -847,7 +888,13 @@ export class Store {
       const reset = sameSession && cost + tok > 0 && cost < sessionCost - 1e-9;
       let dCost: number;
       let dTok: number;
-      if (!sameSession || reset) {
+      if (own) {
+        dCost = own.cost;
+        dTok = own.tokens;
+        sessionCost = cost;
+        sessionTok = tok;
+        prevSession = sessionKey;
+      } else if (!sameSession || reset) {
         dCost = cost;
         dTok = tok;
         sessionCost = cost;

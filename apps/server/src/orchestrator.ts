@@ -84,6 +84,7 @@ import {
 } from "./pairing.js";
 import { isAuthFailure, rewriteAuthError } from "./providers/auth.js";
 import type { ProviderRegistry } from "./providers/registry.js";
+import { withSaverNote } from "./providers/token-saver.js";
 import type {
   ApprovalAnswer,
   ApprovalDecision,
@@ -182,6 +183,8 @@ export class UserError extends Error {
 
 /** Option id of the "always allow" choice added to Allow / Deny. */
 const ALWAYS = "always";
+
+const FRESH_START_PROMPT = `Write a handoff summary so this work can continue in a fresh conversation. Don't run tools or change files. Cover: the goal, what's done (files and key decisions), what's left, open questions, and anything easy to get wrong. Be specific and brief, under 400 words, as plain notes for whoever picks this up.`;
 
 export class Orchestrator {
   private running = new Map<string, RunningTurn>();
@@ -326,10 +329,26 @@ export class Orchestrator {
         if (!this.store.getProject(cmd.projectId)) throw new UserError("Project not found");
         const provider = cmd.provider ?? "claude";
         this.requireUsableProvider(provider);
-        const thread = this.store.createThread(cmd.projectId, provider, cmd.model ?? null);
+        const thread = this.store.createThread(
+          cmd.projectId,
+          provider,
+          cmd.model ?? null,
+          null,
+          cmd.saveTokens === true,
+        );
         this.broadcast({ type: "thread.upserted", thread });
         return thread;
       }
+      case "thread.setSaveTokens": {
+        this.requireThread(cmd.threadId);
+        return this.emitThread(
+          this.store.updateThread(cmd.threadId, { saveTokens: cmd.on }, false),
+        );
+      }
+      case "thread.branch":
+        return this.branchThread(cmd.threadId, cmd.seq);
+      case "thread.freshStart":
+        return this.freshStart(cmd.threadId);
       case "thread.handoff": {
         const from = this.requireThread(cmd.threadId);
         this.requireUsableProvider(cmd.toProvider);
@@ -1235,7 +1254,11 @@ export class Orchestrator {
     this.store.deleteThread(threadId);
     this.broadcast({ type: "thread.removed", threadId });
     let note: string | null = null;
-    if (thread?.worktree && project)
+    // A branch shares its source thread's worktree: keep it while another thread uses it.
+    const shared =
+      thread?.worktree &&
+      this.store.listThreads().some((t) => t.worktree?.path === thread.worktree?.path);
+    if (thread?.worktree && project && !shared)
       note = await removeWorktree(project.path, thread.worktree).catch(
         (e: Error) => `Couldn't remove the worktree at ${thread.worktree?.path}: ${e.message}`,
       );
@@ -1394,6 +1417,104 @@ export class Orchestrator {
     return thread;
   }
 
+  /**
+   * A new thread that continues from the end of the turn holding `seq`. The agent forks its own
+   * session there, so the next message goes on from that point without re-sending anything.
+   * The branch shows the conversation so far and works in the same folder (or worktree).
+   */
+  private async branchThread(threadId: string, seq: number) {
+    const from = this.requireThread(threadId);
+    const project = this.requireProject(from.projectId);
+    const adapter = this.providers.adapter(from.provider);
+    if (!adapter?.fork)
+      throw new UserError(`${adapter?.name ?? "This agent"} can't branch a conversation yet.`);
+    if (!from.sessionId) throw new UserError("There's nothing to branch from yet.");
+    const events = this.store.eventsAfter(threadId, 0);
+    const end = events.find((e) => e.seq >= seq && e.type === "turn.completed");
+    const turnRef = end?.type === "turn.completed" ? end.turnRef : undefined;
+    if (!end || !turnRef)
+      throw new UserError(
+        "This reply can't be branched from. Replies from before this version, and turns that stopped early, have no branch point.",
+      );
+    const cwd = from.worktree?.path ?? project.path;
+    let sessionId: string;
+    try {
+      sessionId = await adapter.fork({ cwd, sessionId: from.sessionId, turnRef });
+    } catch (e) {
+      throw new UserError(`Couldn't branch the conversation: ${(e as Error).message}`);
+    }
+    const created = this.store.createThread(
+      from.projectId,
+      from.provider,
+      from.model,
+      from.id,
+      from.saveTokens,
+    );
+    if (from.worktree) this.store.setWorktree(created.id, from.worktree);
+    this.store.updateThread(
+      created.id,
+      { sessionId, mode: from.mode, title: `${from.title} (branch)`.slice(0, 200) },
+      false,
+    );
+    for (const e of events) {
+      if (e.seq > end.seq) break;
+      const { seq: _seq, threadId: _t, createdAt, ...body } = e;
+      // The copy shows the turn's time, not its cost: that was spent in the original thread.
+      const copy =
+        body.type === "turn.completed"
+          ? {
+              type: body.type,
+              outcome: body.outcome,
+              message: body.message,
+              durationMs: body.durationMs,
+              turnRef: body.turnRef,
+            }
+          : body;
+      this.store.appendEvent(created.id, copy as EventBody, createdAt);
+    }
+    this.store.appendEvent(created.id, {
+      type: "notice",
+      level: "info",
+      text: `Branched from "${from.title}" after this reply. Your next message continues ${adapter.name}'s own session from here, so the conversation isn't sent again.`,
+    });
+    return this.emitThread(this.store.getThread(created.id) as Thread);
+  }
+
+  /** Asks for a handoff summary in the thread, then starts a new thread on the same agent from it. */
+  private async freshStart(threadId: string) {
+    const from = this.requireThread(threadId);
+    if (this.running.has(threadId)) throw new UserError("Wait for the agent to finish first.");
+    const before = from.lastSeq;
+    this.sendTurn(threadId, FRESH_START_PROMPT, []);
+    await this.running.get(threadId)?.done;
+    const summary = this.store
+      .eventsAfter(threadId, before)
+      .flatMap((e) => (e.type === "assistant.text" ? [e.text] : []))
+      .join("\n\n")
+      .trim();
+    if (!summary) throw new UserError("The agent didn't write a summary, so nothing was started.");
+    const created = this.store.createThread(
+      from.projectId,
+      from.provider,
+      from.model,
+      from.id,
+      from.saveTokens,
+    );
+    if (from.worktree) this.store.setWorktree(created.id, from.worktree);
+    this.store.updateThread(
+      created.id,
+      { mode: from.mode, title: `${from.title} (continued)`.slice(0, 200) },
+      false,
+    );
+    this.store.appendEvent(created.id, {
+      type: "notice",
+      level: "info",
+      text: `Started fresh from "${from.title}" with the summary below as the first message. The full conversation stays in the old thread.`,
+    });
+    this.store.appendEvent(created.id, { type: "user.message", text: summary.slice(0, 20_000) });
+    return this.emitThread(this.store.getThread(created.id) as Thread);
+  }
+
   private append(threadId: string, body: EventBody) {
     const event = this.store.appendEvent(threadId, body);
     this.broadcast({ type: "event", event });
@@ -1417,6 +1538,16 @@ export class Orchestrator {
       throw new UserError(
         `${this.running.size} turns are already running. Wait for one to finish, or stop one.`,
       );
+
+    // A handoff or fresh start seeds the thread with a summary before any turn: the agent hasn't
+    // seen it, so it goes in front of the first message.
+    const seeded =
+      thread.sessionId || thread.lastSeq === 0 ? [] : this.store.eventsAfter(threadId, 0);
+    const seed = seeded.some((e) => e.type === "turn.started")
+      ? ""
+      : seeded
+          .flatMap((e) => (e.type === "user.message" && e.text.trim() ? [e.text.trim()] : []))
+          .join("\n\n");
 
     let saved: ReturnType<typeof saveImages>;
     try {
@@ -1457,11 +1588,33 @@ export class Orchestrator {
       adapter,
       threadId,
       thread.worktree?.path ?? project.path,
-      carried + text,
+      carried +
+        (seed
+          ? `Context carried over from an earlier conversation:\n\n${seed}\n\n---\n\n${text}`
+          : text),
       images,
       thread,
       turn,
     );
+  }
+
+  /** Per thread, the session that already got the token saver note (null: its first turn). */
+  private saverNoted = new Map<string, string | null>();
+
+  /**
+   * Claude and Codex take the saver's instructions separately. Other agents get them once per
+   * session in front of the message, which then stays in their context.
+   */
+  private saverNote(thread: Thread, prompt: string) {
+    if (!thread.saveTokens || thread.provider === "claude" || thread.provider === "codex")
+      return prompt;
+    const noted = this.saverNoted.get(thread.id);
+    if (noted !== undefined && (noted === thread.sessionId || noted === null)) {
+      this.saverNoted.set(thread.id, thread.sessionId);
+      return prompt;
+    }
+    this.saverNoted.set(thread.id, thread.sessionId);
+    return withSaverNote(prompt);
   }
 
   private async runTurn(
@@ -1579,11 +1732,12 @@ export class Orchestrator {
       if (turn.abort.signal.aborted) return;
       for await (const out of adapter.runTurn({
         cwd,
-        prompt,
+        prompt: this.saverNote(thread, prompt),
         images,
         sessionId: thread.sessionId,
         model: thread.model,
         mode: thread.mode,
+        saveTokens: thread.saveTokens,
         signal: turn.abort.signal,
         requestApproval,
       })) {

@@ -696,12 +696,22 @@ export const Thread = z.object({
   costUsd: z.number().default(0),
   /** Lifetime token count (input + output) for this thread. */
   tokens: z.number().int().default(0),
+  /** Ask the agent to read and write less without thinking less (see the token saver). */
+  saveTokens: z.boolean().default(false),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
 export type Thread = z.infer<typeof Thread>;
 
 // ---------- Persisted thread events (append-only, ordered by seq) ----------
+
+export const TurnUsage = z.object({
+  input: z.number().int(),
+  output: z.number().int(),
+  cacheRead: z.number().int(),
+  cacheWrite: z.number().int(),
+});
+export type TurnUsage = z.infer<typeof TurnUsage>;
 
 export const EventBody = z.discriminatedUnion("type", [
   z.object({
@@ -776,6 +786,17 @@ export const EventBody = z.discriminatedUnion("type", [
      */
     tokens: z.number().int().optional(),
     durationMs: z.number().optional(),
+    /** Estimated spend of this turn alone (USD), at the agent's list prices. */
+    turnCostUsd: z.number().optional(),
+    /** Tokens this turn used, by kind. Cache reads are cheap re-reads of the conversation. */
+    usage: TurnUsage.optional(),
+    /** How full the conversation is after this turn, in tokens, and the model's limit. */
+    contextTokens: z.number().int().optional(),
+    contextWindow: z.number().int().optional(),
+    /** "subscription": a plan covers it, so the cost is only what the API would charge. */
+    billing: z.enum(["subscription", "api"]).optional(),
+    /** The agent's own id for the end of this turn, for branching a thread from here. */
+    turnRef: z.string().optional(),
   }),
 ]);
 export type EventBody = z.infer<typeof EventBody>;
@@ -817,6 +838,7 @@ export const Command = z.discriminatedUnion("type", [
     projectId: z.string(),
     provider: ProviderId.optional(),
     model: z.string().nullable().optional(),
+    saveTokens: z.boolean().optional(),
   }),
   /** Turns the thread's own worktree on or off. Only before the first message. */
   z.object({ type: z.literal("thread.setWorktree"), threadId: z.string(), enabled: z.boolean() }),
@@ -1093,6 +1115,17 @@ export const Command = z.discriminatedUnion("type", [
       .min(1),
   }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
+  z.object({ type: z.literal("thread.setSaveTokens"), threadId: z.string(), on: z.boolean() }),
+  /**
+   * A new thread that continues the agent's own session from the end of the turn holding `seq`.
+   * The agent forks its session, so nothing is re-sent.
+   */
+  z.object({ type: z.literal("thread.branch"), threadId: z.string(), seq: z.number().int() }),
+  /**
+   * For a conversation grown large: the agent writes a short handoff summary, and a new thread
+   * on the same agent starts from it, so later messages stop re-reading everything.
+   */
+  z.object({ type: z.literal("thread.freshStart"), threadId: z.string() }),
   z.object({
     type: z.literal("thread.rename"),
     threadId: z.string(),

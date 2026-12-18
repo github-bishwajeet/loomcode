@@ -1142,3 +1142,86 @@ describe("Wave 5 git universe", () => {
     });
   });
 });
+
+describe("branching and the token saver", () => {
+  it("branches from a finished turn into a new thread on a forked session", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "first" });
+    await waitIdle(o.orch, t.id);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "second" });
+    await waitIdle(o.orch, t.id);
+    const events = o.store.eventsAfter(t.id, 0);
+    const firstReply = events.find((e) => e.type === "assistant.text");
+    const branch = (await o.orch.handle({
+      type: "thread.branch",
+      threadId: t.id,
+      seq: firstReply?.seq ?? 0,
+    })) as Thread;
+    expect(branch.parentThreadId).toBe(t.id);
+    expect(branch.sessionId).toMatch(/^fake-session-fork-fake-turn-/);
+    const copied = o.store.eventsAfter(branch.id, 0);
+    // Only the first turn comes along, then a note; its cost stays with the original thread.
+    expect(
+      copied
+        .filter((e) => e.type === "user.message")
+        .map((e) => e.type === "user.message" && e.text),
+    ).toEqual(["first"]);
+    expect(copied.at(-1)?.type).toBe("notice");
+    expect(o.store.getThread(branch.id)?.costUsd).toBe(0);
+  });
+
+  it("turns the saver on per thread and gives other agents the note once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rig-test-"));
+    const store = new Store(join(dir, "t.db"));
+    const orch = new Orchestrator(
+      store,
+      new ProviderRegistry({ gemini: { ...fakeProvider, name: "Gemini" } }, []),
+      () => {},
+    );
+    const project = (await orch.handle({ type: "project.add", path: dir })) as { id: string };
+    const t = (await orch.handle({
+      type: "thread.create",
+      projectId: project.id,
+      provider: "gemini",
+      saveTokens: true,
+    })) as Thread;
+    expect(t.saveTokens).toBe(true);
+    for (const text of ["one", "two"]) {
+      await orch.handle({ type: "turn.send", threadId: t.id, text });
+      await waitIdle(orch, t.id);
+    }
+    const replies = store
+      .eventsAfter(t.id, 0)
+      .flatMap((e) => (e.type === "assistant.text" ? [e.text] : []));
+    expect(replies[0]).toContain("Token saver is on");
+    expect(replies[1]).not.toContain("Token saver is on");
+    const off = (await orch.handle({
+      type: "thread.setSaveTokens",
+      threadId: t.id,
+      on: false,
+    })) as Thread;
+    expect(off.saveTokens).toBe(false);
+  });
+});
+
+describe("fresh start", () => {
+  it("summarizes, starts a new thread, and sends the summary with its first message", async () => {
+    const o = setup();
+    const t = await newThread(o);
+    await o.orch.handle({ type: "turn.send", threadId: t.id, text: "build the thing" });
+    await waitIdle(o.orch, t.id);
+    const fresh = (await o.orch.handle({ type: "thread.freshStart", threadId: t.id })) as Thread;
+    expect(fresh.parentThreadId).toBe(t.id);
+    expect(fresh.sessionId).toBeNull();
+    await o.orch.handle({ type: "turn.send", threadId: fresh.id, text: "carry on" });
+    await waitIdle(o.orch, fresh.id);
+    const reply = o.store
+      .eventsAfter(fresh.id, 0)
+      .flatMap((e) => (e.type === "assistant.text" ? [e.text] : []))[0];
+    // The fake agent echoes its prompt: the summary came along, then the new message.
+    expect(reply).toContain("Context carried over");
+    expect(reply).toContain("Write a handoff summary");
+    expect(reply).toContain("carry on");
+  });
+});

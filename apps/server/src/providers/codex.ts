@@ -16,6 +16,7 @@ import { AgentProcess } from "../agents/process.js";
 import { AsyncQueue } from "../agents/queue.js";
 import { VERSION } from "../config.js";
 import { cliDetector } from "./registry.js";
+import { TOKEN_SAVER_INSTRUCTIONS } from "./token-saver.js";
 import type {
   ApprovalRequest,
   Detection,
@@ -44,13 +45,37 @@ export type CodexTurnState = {
   lastError: string | null;
   /** Unknown item types already logged once. */
   unknown: Set<string>;
+  /**
+   * Tokens per turn id, summed from thread/tokenUsage/updated. Keyed by turn because resuming a
+   * thread replays the previous turn's last update, which mustn't count again.
+   */
+  usage: Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>;
+  context: Map<string, number>;
+  window: number;
 };
 
 export const newCodexTurnState = (): CodexTurnState => ({
   items: new Map(),
   lastError: null,
   unknown: new Set(),
+  usage: new Map(),
+  context: new Map(),
+  window: 0,
 });
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** The turn's usage fields for turn.completed. */
+function codexUsage(state: CodexTurnState, turnId: string) {
+  const usage = state.usage.get(turnId);
+  const context = state.context.get(turnId);
+  return {
+    ...(usage ? { usage } : {}),
+    ...(context ? { contextTokens: context } : {}),
+    ...(state.window ? { contextWindow: state.window } : {}),
+    ...(turnId ? { turnRef: turnId } : {}),
+  };
+}
 
 /** Maps a Codex item to the Rig tool call it represents (null = not a tool). */
 function toolCallFor(item: Json): Extract<EventBody, { type: "tool.call" }> | null {
@@ -262,6 +287,23 @@ export function translateCodex(
         [str(e.message), str(e.additionalDetails)].filter(Boolean).join("\n") || null;
       return { outputs: [] };
     }
+    case "thread/tokenUsage/updated": {
+      // `last` is one model request; OpenAI counts cached input inside inputTokens.
+      const u = obj(p.tokenUsage);
+      const last = obj(u.last);
+      const cached = num(last.cachedInputTokens);
+      const turnId = str(p.turnId);
+      const prev = state.usage.get(turnId) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      state.usage.set(turnId, {
+        input: prev.input + Math.max(0, num(last.inputTokens) - cached),
+        output: prev.output + num(last.outputTokens),
+        cacheRead: prev.cacheRead + cached,
+        cacheWrite: prev.cacheWrite + num(last.cacheWriteInputTokens),
+      });
+      state.context.set(turnId, num(last.inputTokens) + num(last.outputTokens));
+      state.window = num(u.modelContextWindow) || state.window;
+      return { outputs: [] };
+    }
     case "turn/completed": {
       const turn = obj(p.turn);
       const status = str(turn.status);
@@ -269,7 +311,12 @@ export function translateCodex(
       if (status === "completed")
         return {
           outputs: [],
-          completed: { type: "turn.completed", outcome: "success", durationMs },
+          completed: {
+            type: "turn.completed",
+            outcome: "success",
+            durationMs,
+            ...codexUsage(state, str(turn.id)),
+          },
         };
       if (status === "interrupted")
         return {
@@ -580,7 +627,12 @@ export function createCodexProvider(opts: CodexOptions = {}): ProviderAdapter {
         throw new Error(`Codex is not signed in. Run \`${SIGN_IN}\` in Terminal, then try again.`);
 
       const policy = codexThreadPolicy(input.mode);
-      const threadParams = { cwd: input.cwd, model: input.model, ...policy };
+      const threadParams = {
+        cwd: input.cwd,
+        model: input.model,
+        ...policy,
+        developerInstructions: input.saveTokens ? TOKEN_SAVER_INSTRUCTIONS : null,
+      };
 
       let thread: Json;
       let resumed = false;
@@ -661,6 +713,22 @@ export function createCodexProvider(opts: CodexOptions = {}): ProviderAdapter {
         input.signal.removeEventListener("abort", onAbort);
         if (server.sinks.get(threadId) === sink) server.sinks.delete(threadId);
       }
+    },
+
+    // Codex copies the thread through that turn; later turns are left out.
+    fork: async ({ cwd, sessionId, turnRef }) => {
+      const peer = await server.ensure();
+      const r = obj(
+        await peer.request("thread/fork", {
+          threadId: sessionId,
+          lastTurnId: turnRef,
+          cwd,
+          excludeTurns: true,
+        }),
+      );
+      const id = str(obj(r.thread).id);
+      if (!id) throw new Error("Codex did not return the new thread's id");
+      return id;
     },
 
     shutdown: () => server.stop(),

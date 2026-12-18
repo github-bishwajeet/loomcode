@@ -43,6 +43,8 @@ export type TurnInput = {
   model: string | null;
   /** Adapters without per-tool approvals use this to pick read-only vs auto. */
   mode: ApprovalMode;
+  /** Token saver on: add TOKEN_SAVER_INSTRUCTIONS the way this agent takes instructions. */
+  saveTokens?: boolean;
   signal: AbortSignal;
   requestApproval: (request: ApprovalRequest, signal: AbortSignal) => Promise<ApprovalAnswer>;
 };
@@ -70,6 +72,11 @@ export interface ProviderAdapter {
   listModels?(): Promise<ModelOption[]>;
   /** Runs one turn. Must end by yielding a `turn.completed` event or throwing. */
   runTurn(input: TurnInput): AsyncIterable<ProviderOutput>;
+  /**
+   * Copies the agent's session up to the end of the turn `turnRef` names (from turn.completed)
+   * and returns the new session's id, so a branch continues without re-sending the conversation.
+   */
+  fork?(input: { cwd: string; sessionId: string; turnRef: string }): Promise<string>;
   /** Stops any long-lived processes. */
   shutdown?(): Promise<void>;
 }

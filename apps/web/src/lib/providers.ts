@@ -27,6 +27,7 @@ export async function createThread(projectId: string, providers: ProviderStatus[
     type: "thread.create",
     projectId,
     provider: defaultProvider(providers),
+    saveTokens: settings().saveTokens,
   });
   const mode = settings().defaultMode;
   if (thread && thread.mode !== mode) {

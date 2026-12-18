@@ -145,3 +145,34 @@ describe("claude tasks", () => {
     expect([...translate(result("u1", "Updated task #1 status"), tasks)]).toEqual([]);
   });
 });
+
+describe("per-turn usage", () => {
+  it("takes each turn's share of Claude's running totals", async () => {
+    const { sumModelUsage, turnShare } = await import("../src/providers/claude.js");
+    const before = sumModelUsage(20, {
+      opus: {
+        inputTokens: 1000,
+        outputTokens: 500,
+        cacheReadInputTokens: 90_000,
+        cacheCreationInputTokens: 4000,
+      },
+    });
+    const now = sumModelUsage(20.4, {
+      opus: {
+        inputTokens: 1200,
+        outputTokens: 900,
+        cacheReadInputTokens: 150_000,
+        cacheCreationInputTokens: 5000,
+        contextWindow: 200_000,
+      },
+      haiku: { inputTokens: 300, outputTokens: 100 },
+    });
+    expect(now.window).toBe(200_000);
+    expect(turnShare(before, now)).toEqual({
+      turnCostUsd: 0.4,
+      usage: { input: 500, output: 500, cacheRead: 60_000, cacheWrite: 1000 },
+    });
+    // A /clear restarts the counter: the new total is all this turn's.
+    expect(turnShare(now, sumModelUsage(0.1, {})).turnCostUsd).toBe(0.1);
+  });
+});

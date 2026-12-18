@@ -262,6 +262,15 @@ export function SettingsPanel() {
                   </ToggleGroupItem>
                 </ToggleGroup>
               </Row>
+              <Row
+                label="Save tokens"
+                hint="New threads start with the token saver on: the agent reads only what it needs and keeps replies short, with the same model and effort. Each thread has its own switch at the top."
+              >
+                <Switch
+                  checked={s.saveTokens}
+                  onCheckedChange={(on) => setSetting("saveTokens", on)}
+                />
+              </Row>
             </Section>
 
             {!mobile && (

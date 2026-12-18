@@ -3,18 +3,26 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  forkSession,
+  type ModelUsage,
   type PermissionMode,
   type PermissionUpdate,
   type Query,
   query,
   type SDKMessage,
+  type SDKResultMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { claudeNeedsDangerousBypass, claudePermissionMode } from "@rigcode/contracts";
+import {
+  claudeNeedsDangerousBypass,
+  claudePermissionMode,
+  type EventBody,
+} from "@rigcode/contracts";
 import { findBinary, runQuick } from "../agents/detect.js";
 import { AsyncQueue } from "../agents/queue.js";
 import { saveImageBlocks } from "../files.js";
 import { jwtExpiredAt } from "./auth.js";
+import { TOKEN_SAVER_INSTRUCTIONS } from "./token-saver.js";
 import type {
   ApprovalAnswer,
   ApprovalRequest,
@@ -632,6 +640,56 @@ export async function detectClaude(): Promise<Detection> {
   };
 }
 
+/** Running totals Claude Code reports for a process: cost and tokens by kind. */
+type Totals = {
+  cost: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+const ZERO: Totals = { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/** Sums the per-model running totals (subagents and helper models included). Exported for tests. */
+export function sumModelUsage(
+  cost: number,
+  models: Record<string, Partial<ModelUsage>> | undefined,
+): Totals & { window: number } {
+  const t = { ...ZERO, cost, window: 0 };
+  for (const u of Object.values(models ?? {})) {
+    t.input += u.inputTokens ?? 0;
+    t.output += u.outputTokens ?? 0;
+    t.cacheRead += u.cacheReadInputTokens ?? 0;
+    t.cacheWrite += u.cacheCreationInputTokens ?? 0;
+    t.window = Math.max(t.window, u.contextWindow ?? 0);
+  }
+  return t;
+}
+
+/**
+ * This turn's share of the running totals. A lower total means the counter restarted (a
+ * /clear): everything since is this turn's. Exported for tests.
+ */
+export function turnShare(before: Totals, now: Totals) {
+  const reset = now.cost < before.cost - 1e-9;
+  const d = (k: keyof Totals) => Math.max(0, reset ? now[k] : now[k] - before[k]);
+  return {
+    turnCostUsd: Math.round(d("cost") * 1e6) / 1e6,
+    usage: {
+      input: d("input"),
+      output: d("output"),
+      cacheRead: d("cacheRead"),
+      cacheWrite: d("cacheWrite"),
+    },
+  };
+}
+
+const withTimeout = <T>(p: Promise<T>, ms: number) =>
+  Promise.race([
+    p,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), ms).unref?.()),
+  ]);
+
 /** How long an idle Claude process stays open for the next message in its thread. */
 const IDLE_CLOSE_MS = 10 * 60_000;
 /** Open processes at most (each holds a few hundred MB); the least recently used closes first. */
@@ -653,10 +711,20 @@ class ClaudeSession {
   sessionId: string | null;
   tasks: TaskList;
   turn: Turn | null = null;
+  /** Running totals after the last turn; null when a resumed session's starting point is unknown. */
+  totals: Totals | null = null;
+  baselined = false;
+  /** Claude plan (pro, max…) or null for an API key; undefined until known. */
+  plan: string | null | undefined = undefined;
+  /** Last top-level assistant message of the turn, where a branch would fork. */
+  lastRef: string | null = null;
+  /** Conversation size at the last request: everything sent plus what came back. */
+  context = 0;
   closed = false;
   lastUsed = Date.now();
   private timer: NodeJS.Timeout | undefined;
   readonly stderr: string[] = [];
+  readonly resumed: boolean;
 
   constructor(
     readonly key: string,
@@ -665,9 +733,11 @@ class ClaudeSession {
     public model: string | null,
     public mode: PermissionMode,
     resume: string | null,
+    readonly saveTokens: boolean,
     start: typeof query,
     private onClose: (s: ClaudeSession) => void,
   ) {
+    this.resumed = resume !== null;
     this.sessionId = resume;
     this.tasks = (resume && sessionTasks.get(resume)) || newTaskList();
     this.q = start({
@@ -682,7 +752,9 @@ class ClaudeSession {
         env: { ...process.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
         permissionMode: mode,
         ...(bypass ? { allowDangerouslySkipPermissions: true as const } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code" },
+        systemPrompt: saveTokens
+          ? { type: "preset", preset: "claude_code", append: TOKEN_SAVER_INSTRUCTIONS }
+          : { type: "preset", preset: "claude_code" },
         stderr: (d) => {
           this.stderr.push(d);
           if (this.stderr.length > 50) this.stderr.shift();
@@ -708,6 +780,62 @@ class ClaudeSession {
 
   next() {
     return this.it.next();
+  }
+
+  /**
+   * Where the running totals start. A resumed session's first result already includes every
+   * earlier turn, so ask Claude Code for the total before the first message. Also learns
+   * whether a Claude plan covers the usage.
+   */
+  async baseline() {
+    if (this.baselined) return;
+    this.baselined = true;
+    try {
+      const u = await withTimeout(
+        this.q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+        // The reply waits for Claude Code to start anyway; this answers once it has.
+        15_000,
+      );
+      this.plan = u.subscription_type ?? null;
+      this.totals = sumModelUsage(u.session.total_cost_usd ?? 0, u.session.model_usage);
+    } catch {
+      this.totals = this.resumed ? null : { ...ZERO };
+    }
+  }
+
+  /** Remembers what a turn needs for its usage line and branch point. */
+  watch(m: SDKMessage) {
+    if (m.type !== "assistant" || m.parent_tool_use_id) return;
+    this.lastRef = m.uuid;
+    const u = m.message.usage;
+    if (u)
+      this.context =
+        (u.input_tokens ?? 0) +
+        (u.cache_read_input_tokens ?? 0) +
+        (u.cache_creation_input_tokens ?? 0) +
+        (u.output_tokens ?? 0);
+  }
+
+  /** This turn's own cost, tokens and context size, from the result's running totals. */
+  finish(m: SDKResultMessage): Partial<Extract<EventBody, { type: "turn.completed" }>> {
+    const now = sumModelUsage(m.total_cost_usd ?? 0, m.modelUsage);
+    const extra: Partial<Extract<EventBody, { type: "turn.completed" }>> = {};
+    if (this.totals) Object.assign(extra, turnShare(this.totals, now));
+    else if (m.usage)
+      // Starting point unknown: the main loop's own per-turn count, without a cost.
+      extra.usage = {
+        input: m.usage.input_tokens ?? 0,
+        output: m.usage.output_tokens ?? 0,
+        cacheRead: m.usage.cache_read_input_tokens ?? 0,
+        cacheWrite: m.usage.cache_creation_input_tokens ?? 0,
+      };
+    this.totals = now;
+    if (this.context) extra.contextTokens = this.context;
+    if (now.window) extra.contextWindow = now.window;
+    if (this.plan !== undefined) extra.billing = this.plan ? "subscription" : "api";
+    if (this.lastRef && m.subtype === "success") extra.turnRef = this.lastRef;
+    this.lastRef = null;
+    return extra;
   }
 
   /** Close after a while without messages. */
@@ -751,7 +879,15 @@ export class ClaudeSessions {
     const bypass = claudeNeedsDangerousBypass(input.mode);
     const mode = claudePermissionMode(input.mode);
     const reuse = input.sessionId ? this.open.get(input.sessionId) : undefined;
-    if (reuse && !reuse.closed && !reuse.turn && reuse.cwd === input.cwd && reuse.bypass === bypass)
+    const saveTokens = input.saveTokens === true;
+    if (
+      reuse &&
+      !reuse.closed &&
+      !reuse.turn &&
+      reuse.cwd === input.cwd &&
+      reuse.bypass === bypass &&
+      reuse.saveTokens === saveTokens
+    )
       return reuse;
     reuse?.close();
     while (this.open.size >= MAX_OPEN) {
@@ -769,6 +905,7 @@ export class ClaudeSessions {
       input.model,
       mode,
       input.sessionId,
+      saveTokens,
       this.start,
       (closed) => {
         for (const [k, v] of this.open) if (v === closed) this.open.delete(k);
@@ -805,6 +942,7 @@ export class ClaudeSessions {
         await s.q.setModel(input.model ?? undefined);
         s.model = input.model;
       }
+      await s.baseline();
       s.input.push(userMessage(input.prompt, input.images));
       for (;;) {
         const r = await Promise.race([s.next(), aborted]);
@@ -822,11 +960,17 @@ export class ClaudeSessions {
           }
           s.sessionId = m.session_id;
         }
-        yield* translate(m, s.tasks);
+        s.watch(m);
         if (m.type === "result") {
+          const extra = s.finish(m);
+          for (const out of translate(m, s.tasks))
+            yield out.kind === "event" && out.body.type === "turn.completed"
+              ? { ...out, body: { ...out.body, ...extra } }
+              : out;
           finished = true;
           return;
         }
+        yield* translate(m, s.tasks);
       }
     } catch (err) {
       s.close();
@@ -873,5 +1017,8 @@ export const claudeProvider: ProviderAdapter = {
     { id: "haiku", label: "Haiku" },
   ],
   runTurn: (input: TurnInput) => claudeSessions.runTurn(input),
+  // Claude Code copies the transcript up to that message into a new session.
+  fork: async ({ cwd, sessionId, turnRef }) =>
+    (await forkSession(sessionId, { dir: cwd, upToMessageId: turnRef })).sessionId,
   shutdown: async () => claudeSessions.closeAll(),
 };

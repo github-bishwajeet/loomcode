@@ -4,6 +4,7 @@ import {
   type ProviderStatus,
   type Thread,
   type ThreadEvent,
+  type TurnUsage,
 } from "@rigcode/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -14,6 +15,7 @@ import {
   CircleAlert,
   Copy,
   GitBranch,
+  GitBranchPlus,
   Info,
   PanelTopOpen,
   ShieldAlert,
@@ -40,7 +42,7 @@ import { useMacInset, useNarrow } from "../lib/narrow";
 import { linkifyPaths } from "../lib/pathify";
 import { isPopOutWindow, popOutThread } from "../lib/pop-out";
 import { armShipNow, SHIP_EVENT, SHIP_NOW_EVENT, TOGGLE_CHANGES_EVENT } from "../lib/shortcuts";
-import { set, showToast, useRig } from "../store";
+import { selectThread, set, showToast, useRig } from "../store";
 import { ChangesPanel } from "./ChangesPanel";
 import { Composer } from "./Composer";
 import { IconButton } from "./IconButton";
@@ -54,6 +56,7 @@ import { AgentModelPicker, Hint } from "./ThreadControls";
 import { type FindMatch, revealFindMatch, ThreadFindBar } from "./ThreadFind";
 import { ThreadIntegrations } from "./ThreadIntegrations";
 import { type RailMark, ThreadRail } from "./ThreadRail";
+import { ContextWatch, SaveTokensToggle } from "./TokenSaver";
 import { ToolGroup, ToolPreview, type ToolStep } from "./ToolCall";
 
 const EMPTY: ThreadEvent[] = [];
@@ -502,6 +505,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
                   </button>
                 )}
               </div>
+              <SaveTokensToggle thread={thread} compact={narrow} />
               {!isPopOutWindow() && !narrow && (
                 <Hint text={desktop?.popOut ? "Open in a separate window" : "Desktop only"}>
                   <Button
@@ -688,6 +692,9 @@ export function ThreadView({ thread }: { thread: Thread }) {
             </div>
           </div>
 
+          <div className="px-3 md:px-5">
+            <ContextWatch thread={thread} events={events} running={running} />
+          </div>
           <Composer
             thread={thread}
             agent={agent}
@@ -752,7 +759,18 @@ export function ThreadView({ thread }: { thread: Thread }) {
 
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
-type TurnDone = { durationMs?: number; costUsd?: number; tokens?: number };
+type TurnDone = {
+  /** seq of the turn.completed event, for branching. */
+  seq: number;
+  at: number;
+  durationMs?: number;
+  /** This turn's cost and tokens (not the session's running total). */
+  costUsd?: number;
+  tokens?: number;
+  usage?: TurnUsage;
+  billing?: "subscription" | "api";
+  turnRef?: string;
+};
 
 type Item =
   | { kind: "event"; event: ThreadEvent; done?: TurnDone }
@@ -811,6 +829,9 @@ function findInThread(items: Item[], query: string): FindMatch[] {
 function groupEvents(events: ThreadEvent[], results: Results, resolved: Resolved): Item[] {
   const items: Item[] = [];
   let run: Extract<Item, { kind: "tools" }> | null = null;
+  // Older turns only carry Claude's running totals: this turn's share is the rise since the last.
+  let prevCost = 0;
+  let prevTokens = 0;
   for (const e of events) {
     // Claude loading its own tool list: bookkeeping, not work.
     if (e.type === "tool.call" && HIDDEN_TOOLS.has(e.name)) continue;
@@ -829,10 +850,38 @@ function groupEvents(events: ThreadEvent[], results: Results, resolved: Resolved
       continue;
     }
     // Fold success stats onto the previous row so they share hover with copy/speak.
+    let own: { cost?: number; tokens?: number } = {};
+    if (e.type === "turn.completed") {
+      const cost = e.costUsd ?? 0;
+      const tok = e.tokens ?? 0;
+      own =
+        e.turnCostUsd !== undefined || e.usage
+          ? {
+              cost: e.turnCostUsd,
+              tokens: e.usage ? e.usage.input + e.usage.output + e.usage.cacheWrite : undefined,
+            }
+          : {
+              cost: cost >= prevCost ? cost - prevCost : cost,
+              tokens: tok >= prevTokens ? tok - prevTokens : tok,
+            };
+      if (cost || tok) {
+        prevCost = cost;
+        prevTokens = tok;
+      }
+    }
     if (e.type === "turn.completed" && e.outcome === "success") {
       const prev = items[items.length - 1];
       if (prev) {
-        prev.done = { durationMs: e.durationMs, costUsd: e.costUsd, tokens: e.tokens };
+        prev.done = {
+          seq: e.seq,
+          at: e.createdAt,
+          durationMs: e.durationMs,
+          costUsd: own.cost,
+          tokens: own.tokens,
+          usage: e.usage,
+          billing: e.billing,
+          turnRef: e.turnRef,
+        };
         run = null;
         continue;
       }
@@ -1008,18 +1057,59 @@ function formatCompletedIn(durationMs: number): string {
   return s > 0 ? `${m}m ${s}s` : `${m}m`;
 }
 
-function formatDone(durationMs?: number, costUsd?: number, tokens?: number) {
-  let s = durationMs ? `Completed in ${formatCompletedIn(durationMs)}` : "Completed";
-  if (tokens) s += ` · ${tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tok`;
-  if (costUsd) s += ` · $${costUsd.toFixed(3)}`;
-  return s;
+const compact = (n: number) =>
+  n >= 1_000_000
+    ? `${(n / 1_000_000).toFixed(1)}M`
+    : n >= 1000
+      ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`
+      : String(n);
+
+/** "12:41" today, "Dec 17, 12:41" before. */
+export function messageTime(at: number) {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString()
+    ? time
+    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+}
+
+function formatDone(done: TurnDone) {
+  const parts = [
+    done.durationMs ? `Completed in ${formatCompletedIn(done.durationMs)}` : "Completed",
+    messageTime(done.at),
+  ];
+  if (done.tokens) parts.push(`${compact(done.tokens)} tokens`);
+  if (done.costUsd)
+    parts.push(`$${done.costUsd < 0.01 ? done.costUsd.toFixed(4) : done.costUsd.toFixed(2)}`);
+  return parts.join(" · ");
+}
+
+/** Full breakdown for the hover title. */
+function doneDetail(done: TurnDone) {
+  const lines = [new Date(done.at).toLocaleString()];
+  const u = done.usage;
+  if (u)
+    lines.push(
+      `New input ${u.input.toLocaleString()} · output ${u.output.toLocaleString()} · cache writes ${u.cacheWrite.toLocaleString()}`,
+      `Re-read from cache ${u.cacheRead.toLocaleString()} (charged at about a tenth of new input)`,
+    );
+  if (done.costUsd !== undefined)
+    lines.push(
+      done.billing === "subscription"
+        ? "Cost at API list prices; your Claude plan covers it."
+        : "This turn's cost, estimated by the agent at list prices.",
+    );
+  return lines.join("\n");
 }
 
 /** Cost/duration line — visible on hover of the turn (same group as copy/speak). */
 function TurnDoneLine({ done }: { done: TurnDone }) {
   return (
-    <div className="mt-1 text-2xs text-muted-foreground/70 tabular-nums opacity-0 transition-opacity group-hover/msg:opacity-100">
-      {formatDone(done.durationMs, done.costUsd, done.tokens)}
+    <div
+      title={doneDetail(done)}
+      className="mt-1 text-2xs text-muted-foreground/70 tabular-nums opacity-0 transition-opacity group-hover/msg:opacity-100"
+    >
+      {formatDone(done)}
     </div>
   );
 }
@@ -1037,7 +1127,25 @@ function plainAssistantText(text: string): string {
     .trim();
 }
 
-function AssistantMessage({ text, cwd, done }: { text: string; cwd?: string; done?: TurnDone }) {
+/** Opens a branch of the thread that continues from the end of the turn at `seq`. */
+async function branchFrom(threadId: string, seq: number) {
+  const branch = await run<Thread>({ type: "thread.branch", threadId, seq });
+  if (!branch) return;
+  selectThread(branch.id);
+  showToast("Branched. Your next message goes on from that reply.", "info");
+}
+
+function AssistantMessage({
+  text,
+  cwd,
+  done,
+  threadId,
+}: {
+  text: string;
+  cwd?: string;
+  done?: TurnDone;
+  threadId?: string;
+}) {
   const media = useMemo(() => extractMediaFromText(text, cwd), [text, cwd]);
   const [copied, setCopied] = useState(false);
   const [reading, setReading] = useState(false);
@@ -1119,10 +1227,20 @@ function AssistantMessage({ text, cwd, done }: { text: string; cwd?: string; don
           >
             {reading ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
           </IconButton>
+          {done?.turnRef && threadId ? (
+            <IconButton
+              label="Branch from here: a new thread that goes on from this reply, without re-sending the conversation"
+              size="icon-xs"
+              onClick={() => void branchFrom(threadId, done.seq)}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <GitBranchPlus className="size-3.5" />
+            </IconButton>
+          ) : null}
         </div>
         {done ? (
-          <span className="text-2xs text-muted-foreground/70 tabular-nums">
-            {formatDone(done.durationMs, done.costUsd, done.tokens)}
+          <span title={doneDetail(done)} className="text-2xs text-muted-foreground/70 tabular-nums">
+            {formatDone(done)}
           </span>
         ) : null}
       </div>
@@ -1167,12 +1285,18 @@ const EventItem = memo(function EventItem(props: {
                 <UserText text={e.text} cwd={cwd} />
               </div>
             )}
+            <span
+              title={new Date(e.createdAt).toLocaleString()}
+              className="px-1 text-2xs text-muted-foreground/70 tabular-nums opacity-0 transition-opacity group-hover/msg:opacity-100"
+            >
+              {messageTime(e.createdAt)}
+            </span>
           </div>
         </div>
       );
     }
     case "assistant.text":
-      return <AssistantMessage text={e.text} cwd={cwd} done={done} />;
+      return <AssistantMessage text={e.text} cwd={cwd} done={done} threadId={threadId} />;
     case "tool.call": // shown by <ToolGroup>
       return null;
     case "approval.requested": {

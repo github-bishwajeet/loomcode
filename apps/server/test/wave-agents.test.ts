@@ -46,6 +46,7 @@ describe("buildHandoffSeed", () => {
       lastSeq: 3,
       costUsd: 0,
       tokens: 0,
+      saveTokens: false,
       createdAt: 1,
       updatedAt: 1,
     };

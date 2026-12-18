@@ -10,6 +10,8 @@ export type Settings = {
   defaultProvider: ProviderId | null;
   /** Approval mode new threads start in. */
   defaultMode: ApprovalMode;
+  /** New threads start with the token saver on. */
+  saveTokens: boolean;
   theme: Theme;
   /** Where your messages sit in the thread. */
   userMessageSide: UserMessageSide;
@@ -32,6 +34,7 @@ const KEY = "rig.settings";
 const DEFAULTS: Settings = {
   defaultProvider: null,
   defaultMode: "auto",
+  saveTokens: false,
   theme: "dark",
   userMessageSide: "right",
   readAloudVoice: null,
