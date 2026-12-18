@@ -4,15 +4,29 @@ import type { DiscoverInfo } from "./types";
 const DEFAULT_PORT = 4580;
 const PROBE_MS = 350;
 
-function subnetHosts(ip: string): string[] {
+/**
+ * Addresses to try, nearest first: the phone's own /24 (routers' favourite numbers first), then
+ * the other /24s of the /20 around it, outward. Office and campus Wi‑Fi often hands out /21 or
+ * /22 ranges, so a Mac on 10.0.58.x and a phone on 10.0.60.x are on the same network.
+ * (Android doesn't tell apps the netmask, so the /20 is a guess that covers /21–/24.)
+ */
+export function subnetHosts(ip: string): string[][] {
   const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return [];
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return [];
   const [a, b, c] = parts as [number, number, number, number];
-  // Prefer .1 (routers often) and nearby; then sweep the /24.
-  const ordered: number[] = [];
-  for (const last of [1, 2, 50, 100, 150, 200]) ordered.push(last);
-  for (let last = 1; last <= 254; last++) if (!ordered.includes(last)) ordered.push(last);
-  return ordered.map((last) => `${a}.${b}.${c}.${last}`);
+  const own: number[] = [1, 2, 50, 100, 150, 200];
+  for (let last = 1; last <= 254; last++) if (!own.includes(last)) own.push(last);
+  const block = (third: number, lasts: number[]) =>
+    lasts.map((last) => `${a}.${b}.${third}.${last}`).filter((h) => h !== ip);
+  const all = Array.from({ length: 254 }, (_, i) => i + 1);
+  const base = c & ~15;
+  const others: number[] = [];
+  for (let step = 1; step < 16; step++)
+    for (const third of [c - step, c + step])
+      if (third >= base && third < base + 16 && !others.includes(third)) others.push(third);
+  // 192.168.x.y home networks are almost always /24; don't sweep 4,000 addresses there.
+  const wide = !(a === 192 && b === 168);
+  return [block(c, own), ...(wide ? others.map((t) => block(t, all)) : [])];
 }
 
 async function probe(host: string, port: number): Promise<DiscoverInfo | null> {
@@ -47,20 +61,24 @@ export async function findDesktopForAccount(
     opts?.onProgress?.("Couldn't read this phone's Wi‑Fi address.");
     return null;
   }
-  opts?.onProgress?.(`Scanning ${ip.replace(/\.\d+$/, ".*")}…`);
-  const hosts = subnetHosts(ip).filter((h) => h !== ip);
-  // Probe in small parallel batches so Expo Go stays responsive.
-  const batch = 24;
-  for (let i = 0; i < hosts.length; i += batch) {
-    const slice = hosts.slice(i, i + batch);
-    const results = await Promise.all(slice.map((h) => probe(h, port)));
-    for (let j = 0; j < results.length; j++) {
-      const info = results[j];
-      const host = slice[j]!;
-      if (!info?.pairingEnabled) continue;
-      if (info.accountUserId && info.accountUserId === accountUserId) {
-        opts?.onProgress?.(`Found ${info.name}`);
-        return { host, info };
+  const blocks = subnetHosts(ip);
+  for (let n = 0; n < blocks.length; n++) {
+    const hosts = blocks[n]!;
+    opts?.onProgress?.(
+      n === 0 ? `Scanning ${ip.replace(/\.\d+$/, ".*")}…` : "Looking further on this network…",
+    );
+    // Small batches for the phone's own block so the first hit comes fast; bigger ones after.
+    const batch = n === 0 ? 24 : 64;
+    for (let i = 0; i < hosts.length; i += batch) {
+      const slice = hosts.slice(i, i + batch);
+      const results = await Promise.all(slice.map((h) => probe(h, port)));
+      for (let j = 0; j < results.length; j++) {
+        const info = results[j];
+        if (!info?.pairingEnabled) continue;
+        if (info.accountUserId && info.accountUserId === accountUserId) {
+          opts?.onProgress?.(`Found ${info.name}`);
+          return { host: slice[j]!, info };
+        }
       }
     }
   }

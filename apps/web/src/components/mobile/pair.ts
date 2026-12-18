@@ -42,7 +42,7 @@ export async function findWithAccount(quiet = false): Promise<boolean> {
   if (!hit) {
     if (!quiet)
       showToast(
-        "No computer found. Sign into the same account in Rig on your Mac or PC, with both on the same Wi‑Fi.",
+        "No computer found. Sign into the same account in Rig on your Mac or PC, with both on the same Wi‑Fi. Some office Wi‑Fi keeps devices apart; scan the code in Settings → Mobile on your computer instead.",
       );
     return false;
   }
