@@ -4,6 +4,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ActivityPanel } from "./components/ActivityPanel";
 import { AgentsPanel } from "./components/AgentsPanel";
+import { CleanupPanel } from "./components/CleanupPanel";
 import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmHost } from "./components/confirm";
 import { Intro } from "./components/Intro";
@@ -46,6 +47,7 @@ const VIEW_TITLES: Record<string, string> = {
   usage: "Usage",
   models: "Local models",
   activity: "Activity",
+  cleanup: "Clean up",
   news: "News",
   settings: "Settings",
 };
@@ -164,6 +166,8 @@ function Main() {
             <LocalModelsPanel />
           ) : view === "activity" ? (
             <ActivityPanel />
+          ) : view === "cleanup" ? (
+            <CleanupPanel />
           ) : view === "news" ? (
             <NewsPanel />
           ) : view === "settings" ? (
@@ -201,7 +205,7 @@ const OWN_PAGES = {
 };
 
 /** Pages that only show what's on the computer; the phone app can't show them offline. */
-const COMPUTER_ONLY = { agents: 1, usage: 1, sync: 1, models: 1, activity: 1, news: 1 };
+const COMPUTER_ONLY = { agents: 1, usage: 1, sync: 1, models: 1, activity: 1, cleanup: 1, news: 1 };
 
 /** A dropped connection shows at once. The first connect of a reload stays quiet unless it takes a moment. */
 function useConnectionBanner(status: ConnStatus) {

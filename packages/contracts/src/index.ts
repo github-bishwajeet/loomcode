@@ -541,7 +541,43 @@ export interface ActivitySuggestion {
   action:
     | { kind: "quit"; label: string; pids: number[]; name: string }
     | { kind: "unload"; label: string; model: string }
+    | { kind: "cleanup"; label: string }
     | null;
+}
+
+/** Where a Clean up item comes from. */
+export type CleanupGroup = "rig" | "projects" | "caches" | "trash" | "models";
+
+/** Something on disk that Clean up can remove to free space. */
+export interface CleanupItem {
+  id: string;
+  group: CleanupGroup;
+  title: string;
+  /** What it is and what happens after removing it. */
+  detail: string;
+  /** Folders it covers, for the tooltip. */
+  paths: string[];
+  bytes: number;
+  /** Safe to remove without a second thought; selected by default. */
+  safe: boolean;
+  /** Last time it was used or changed, when known. */
+  lastUsedAt: number | null;
+  /** Why it can't be removed right now (an agent is working there, say), or null. */
+  blocked: string | null;
+}
+
+export interface CleanupScan {
+  at: number;
+  platform: string;
+  disk: { freeBytes: number; totalBytes: number };
+  items: CleanupItem[];
+}
+
+export interface CleanupResult {
+  freedBytes: number;
+  removed: string[];
+  failed: { id: string; error: string }[];
+  scan: CleanupScan;
 }
 
 export interface SystemStats {
@@ -993,6 +1029,13 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("system.quit"),
     pids: z.array(z.number().int().positive()).min(1).max(64),
     force: z.boolean().optional(),
+  }),
+  /** Finds space that can be freed: stale worktrees, build output, caches. Returns CleanupScan. */
+  z.object({ type: z.literal("cleanup.scan") }),
+  /** Removes items from the last scan by id. Returns CleanupResult. */
+  z.object({
+    type: z.literal("cleanup.run"),
+    ids: z.array(z.string().min(1).max(300)).min(1).max(500),
   }),
   /** Aggregated cost/token usage across threads. Returns UsageSummary. */
   z.object({

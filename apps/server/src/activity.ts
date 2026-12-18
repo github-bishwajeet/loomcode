@@ -294,8 +294,9 @@ export function suggest(
       id: "disk",
       level: d.freeBytes < 5 * GB ? "warning" : "info",
       title: `Only ${fmt(d.freeBytes)} of disk left`,
-      detail: "macOS slows down when the disk is nearly full. Remove local models you don't use.",
-      action: null,
+      detail:
+        "Your computer slows down when the disk is nearly full. Clean up shows old build output, caches and models you can remove.",
+      action: { kind: "cleanup", label: "Clean up" },
     });
   return out.slice(0, 5);
 }

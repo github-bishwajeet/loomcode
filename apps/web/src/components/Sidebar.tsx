@@ -5,6 +5,7 @@ import {
   ArchiveRestore,
   Bot,
   Boxes,
+  BrushCleaning,
   ChartColumn,
   ChevronLeft,
   ChevronRight,
@@ -250,6 +251,9 @@ function WideSidebarFrame() {
             </IconButton>
             <IconButton label="Activity" side="right" onClick={() => set({ view: "activity" })}>
               <ActivityIcon className="size-4" />
+            </IconButton>
+            <IconButton label="Clean up" side="right" onClick={() => set({ view: "cleanup" })}>
+              <BrushCleaning className="size-4" />
             </IconButton>
             <IconButton label="News" side="right" onClick={() => set({ view: "news" })}>
               <span className="relative">
@@ -505,6 +509,17 @@ export function Sidebar() {
           )}
         >
           <ActivityIcon /> Activity
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => set({ view: "cleanup" })}
+          title="Free up disk space: old worktrees, build output and caches"
+          className={cn(
+            "w-full justify-start px-2.5 text-[13px] font-medium text-muted-foreground",
+            view === "cleanup" && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <BrushCleaning /> Clean up
         </Button>
         <Button
           variant="ghost"

@@ -21,6 +21,9 @@ happen and approve each change before it runs. You can also follow and approve f
   each needs, and offers them in OpenCode. No account and nothing leaves your machine.
 - **Activity.** Live CPU, memory and disk, the apps using the most, and suggestions with a Quit
   button. Rig only quits your own apps, never system processes or itself.
+- **Clean up.** Finds space you can free without losing work: worktrees of finished threads,
+  build output and dependencies Git ignores in your projects, developer caches (npm, Bun, Gradle,
+  Xcode and more), the Trash and local models. Nothing goes until you pick it and confirm.
 - **Local and free.** Threads live in a SQLite file on your machine. Rig is open source and has no
   paid tier.
 

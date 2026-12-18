@@ -4,6 +4,7 @@ import {
   Activity as ActivityIcon,
   Bot,
   Boxes,
+  BrushCleaning,
   ChartColumn,
   FolderPlus,
   GitBranch,
@@ -66,7 +67,7 @@ export function CommandPalette() {
   const close = () => setOpen(false);
 
   const toggleView = (
-    view: "agents" | "sync" | "usage" | "models" | "activity" | "news" | "settings",
+    view: "agents" | "sync" | "usage" | "models" | "activity" | "cleanup" | "news" | "settings",
   ) => {
     const current = get().view;
     set({ view: current === view ? "thread" : view });
@@ -185,6 +186,14 @@ export function CommandPalette() {
       Icon: ActivityIcon,
       run: () => {
         toggleView("activity");
+      },
+    },
+    {
+      id: "cleanup",
+      label: "Clean up disk space",
+      Icon: BrushCleaning,
+      run: () => {
+        toggleView("cleanup");
       },
     },
     {

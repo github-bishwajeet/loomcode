@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type ApprovalOption,
   type Command,
@@ -22,6 +23,7 @@ import {
   bitbucketMergePr,
   bitbucketOverview,
 } from "./bitbucket.js";
+import { Cleanup } from "./cleanup.js";
 import {
   deleteClerkAccount,
   listAccountSessions,
@@ -69,7 +71,7 @@ import { gitlabCloseMr, gitlabDeleteBranches, gitlabMergeMr, gitlabOverview } fr
 import { detectIntegrations } from "./integrations-detect.js";
 import { configureIssueTrackers, getIssueTrackersStatus } from "./issue-trackers.js";
 import { setRunningTurns, stopKeepAwake } from "./keep-awake.js";
-import { LocalModels } from "./local-models.js";
+import { installedModels, LocalModels } from "./local-models.js";
 import { getNews } from "./news.js";
 import {
   loadPairing,
@@ -217,9 +219,51 @@ export class Orchestrator {
         .refresh()
         .then((providers) => broadcast({ type: "providers", providers }));
     });
+    this.cleanup = new Cleanup({
+      dataDir: dataDir(),
+      worktreeRoot: this.worktreeRoot,
+      projects: () => {
+        const last = new Map<string, number>();
+        for (const t of this.store.listThreads())
+          last.set(t.projectId, Math.max(last.get(t.projectId) ?? 0, t.updatedAt));
+        return this.store.listProjects().map((p) => ({
+          id: p.id,
+          name: p.name,
+          path: p.path,
+          lastUsedAt: last.get(p.id) ?? null,
+        }));
+      },
+      worktrees: () =>
+        this.store.listThreads().flatMap((t) =>
+          t.worktree
+            ? [
+                {
+                  path: t.worktree.path,
+                  branch: t.worktree.branch,
+                  threadTitle: t.title,
+                  archived: t.archivedAt !== null,
+                  lastUsedAt: t.updatedAt,
+                },
+              ]
+            : [],
+        ),
+      busyPaths: () =>
+        [...this.running.keys()].flatMap((id) => {
+          const t = this.store.getThread(id);
+          const p = t && this.store.getProject(t.projectId);
+          return t?.worktree ? [t.worktree.path] : p ? [p.path] : [];
+        }),
+      models: async () =>
+        ((await installedModels()) ?? []).map((m) => ({ id: m.id, sizeBytes: m.sizeBytes })),
+      removeModel: (id) => this.local.remove(id),
+      // A dev checkout runs from its own folder: never clear the dependencies it runs on.
+      ownPaths: [fileURLToPath(new URL("..", import.meta.url))],
+    });
   }
 
   private local: LocalModels;
+
+  private cleanup: Cleanup;
 
   private terminals: Terminals;
 
@@ -736,6 +780,10 @@ export class Orchestrator {
         return { ok: true as const };
       case "system.stats":
         return systemStats();
+      case "cleanup.scan":
+        return this.cleanup.scan();
+      case "cleanup.run":
+        return this.cleanup.run(cmd.ids);
       case "system.quit":
         return quitProcesses(cmd.pids, cmd.force === true);
       case "pairing.setRelay": {

@@ -7,7 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { request } from "../lib/connection";
-import { showToast } from "../store";
+import { set, showToast } from "../store";
 import { confirmAction } from "./confirm";
 import { formatBytes } from "./LocalModelsPanel";
 
@@ -89,6 +89,7 @@ export function ActivityPanel() {
   const runSuggestion = async (s: ActivitySuggestion) => {
     const a = s.action;
     if (!a) return;
+    if (a.kind === "cleanup") return set({ view: "cleanup" });
     if (a.kind === "quit") {
       const app = stats?.apps.find((x) => x.pids.some((p) => a.pids.includes(p)));
       return quit(a.name, app?.path ?? a.name, a.pids, false);
