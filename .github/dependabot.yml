@@ -1,0 +1,8 @@
+# Keeps the GitHub Actions used by CI up to date. Security fixes for packages come from
+# Dependabot security updates, turned on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

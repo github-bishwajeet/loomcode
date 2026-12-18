@@ -5,6 +5,7 @@ dist
 *.db-*
 .DS_Store
 .env*
+!.env.example
 apps/desktop/stage
 apps/desktop/release
 apps/desktop/build
@@ -15,3 +16,7 @@ apps/mobile/android/
 apps/mobile/ios/
 apps/mobile/.web-dist/
 apps/mobile/release/
+
+# Editor and local agent settings
+.vscode/
+.claude/settings.local.json

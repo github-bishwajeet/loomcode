@@ -172,3 +172,15 @@ When phone pairing is on it also listens on your local network, and every connec
 device needs the pairing code or a sign-in to the same Rig account; repeated wrong codes lock that
 address out for five minutes. Agents run with your user's permissions inside the project folder,
 so keep **Ask first** on for projects you care about. Codex in Ask first mode also runs inside its own workspace sandbox.
+
+## Contributing
+
+Rig is free for everyone and stays that way: it never depends on a paid service. Bug reports,
+ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and if you work with
+an AI agent, [AGENTS.md](AGENTS.md) for the rules it must follow. Please report security problems
+privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)
+

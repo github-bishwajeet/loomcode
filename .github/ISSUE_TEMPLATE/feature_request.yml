@@ -1,0 +1,22 @@
+name: Feature idea
+description: Suggest something new for Rig
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The problem or task, in your own words. What do you do today instead?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Rig help?
+  - type: checkboxes
+    id: free
+    attributes:
+      label: Rig stays free
+      options:
+        - label: This works without paid services or paid APIs (Rig never depends on anything that costs money)
+          required: true

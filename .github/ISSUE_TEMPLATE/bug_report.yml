@@ -1,0 +1,46 @@
+name: Bug report
+description: Something in Rig doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Rig version
+      description: Settings → About shows it.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [macOS, Windows, Linux, Android, iPhone, Running from source]
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent, if it's about one
+      placeholder: Claude Code, Codex, Gemini, Cursor, OpenCode…
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `bun run doctor` (if running from source) or any error text
+      description: Remove tokens, paths or anything private before pasting.
+      render: text
