@@ -53,6 +53,8 @@ import { prefillComposer } from "../lib/shortcuts";
 const LAST_KEY = "rig.slack.channel";
 const ACTIVE_KEY = "rig.slack.activeOnly";
 const COLLAPSED_KEY = "rig.slack.collapsed";
+/** When each conversation was last opened in Rig (Rig can't mark it read in Slack). */
+const SEEN_KEY = "rig.slack.seen";
 const WEEK = 7 * 86_400_000;
 
 const load = <T,>(key: string, fallback: T): T => {
@@ -162,13 +164,389 @@ const EMOJI: Record<string, string> = {
   sob: "😭",
   warning: "⚠️",
   x: "❌",
+  crossed_fingers: "🤞",
+  hand_with_index_and_middle_fingers_crossed: "🤞",
+  smiley: "😃",
+  grin: "😁",
+  innocent: "😇",
+  upside_down_face: "🙃",
+  relieved: "😌",
+  heart_eyes: "😍",
+  kissing_heart: "😘",
+  yum: "😋",
+  stuck_out_tongue: "😛",
+  stuck_out_tongue_winking_eye: "😜",
+  zany_face: "🤪",
+  nerd_face: "🤓",
+  partying_face: "🥳",
+  smirk: "😏",
+  unamused: "😒",
+  pensive: "😔",
+  worried: "😟",
+  confused: "😕",
+  slightly_frowning_face: "🙁",
+  persevere: "😣",
+  weary: "😩",
+  tired_face: "😫",
+  yawning_face: "🥱",
+  triumph: "😤",
+  rage: "😡",
+  angry: "😠",
+  exploding_head: "🤯",
+  flushed: "😳",
+  hot_face: "🥵",
+  cold_face: "🥶",
+  fearful: "😨",
+  cold_sweat: "😰",
+  hugging_face: "🤗",
+  hugs: "🤗",
+  shushing_face: "🤫",
+  face_with_hand_over_mouth: "🤭",
+  neutral_face: "😐",
+  expressionless: "😑",
+  no_mouth: "😶",
+  face_with_rolling_eyes: "🙄",
+  grimacing: "😬",
+  lying_face: "🤥",
+  sleeping: "😴",
+  mask: "😷",
+  skull: "💀",
+  ghost: "👻",
+  alien: "👽",
+  robot_face: "🤖",
+  clown_face: "🤡",
+  poop: "💩",
+  see_no_evil: "🙈",
+  hear_no_evil: "🙉",
+  speak_no_evil: "🙊",
+  melting_face: "🫠",
+  saluting_face: "🫡",
+  face_holding_back_tears: "🥹",
+  pleading_face: "🥺",
+  smiling_face_with_tear: "🥲",
+  v: "✌️",
+  metal: "🤘",
+  call_me_hand: "🤙",
+  point_left: "👈",
+  point_down: "👇",
+  raised_hand: "✋",
+  hand: "✋",
+  fist: "✊",
+  facepunch: "👊",
+  punch: "👊",
+  handshake: "🤝",
+  writing_hand: "✍️",
+  nail_care: "💅",
+  brain: "🧠",
+  eye: "👁️",
+  heart_hands: "🫶",
+  orange_heart: "🧡",
+  yellow_heart: "💛",
+  green_heart: "💚",
+  blue_heart: "💙",
+  purple_heart: "💜",
+  black_heart: "🖤",
+  white_heart: "🤍",
+  broken_heart: "💔",
+  sparkling_heart: "💖",
+  two_hearts: "💕",
+  heavy_heart_exclamation_mark_ornament: "❣️",
+  star2: "🌟",
+  dizzy: "💫",
+  sun_with_face: "🌞",
+  sunny: "☀️",
+  cloud: "☁️",
+  rainbow: "🌈",
+  umbrella: "☔",
+  snowflake: "❄️",
+  ocean: "🌊",
+  seedling: "🌱",
+  evergreen_tree: "🌲",
+  cactus: "🌵",
+  four_leaf_clover: "🍀",
+  rose: "🌹",
+  sunflower: "🌻",
+  tulip: "🌷",
+  pizza: "🍕",
+  hamburger: "🍔",
+  taco: "🌮",
+  cake: "🍰",
+  birthday: "🎂",
+  cookie: "🍪",
+  doughnut: "🍩",
+  beer: "🍺",
+  beers: "🍻",
+  wine_glass: "🍷",
+  champagne: "🍾",
+  clinking_glasses: "🥂",
+  tea: "🍵",
+  trophy: "🏆",
+  medal: "🏅",
+  first_place_medal: "🥇",
+  dart: "🎯",
+  game_die: "🎲",
+  video_game: "🎮",
+  art: "🎨",
+  musical_note: "🎵",
+  notes: "🎶",
+  microphone: "🎤",
+  headphones: "🎧",
+  movie_camera: "🎥",
+  clapper: "🎬",
+  camera: "📷",
+  tv: "📺",
+  computer: "💻",
+  desktop_computer: "🖥️",
+  keyboard: "⌨️",
+  iphone: "📱",
+  phone: "☎️",
+  battery: "🔋",
+  electric_plug: "🔌",
+  mag: "🔍",
+  mag_right: "🔎",
+  bell: "🔔",
+  no_bell: "🔕",
+  loudspeaker: "📢",
+  mega: "📣",
+  email: "📧",
+  envelope: "✉️",
+  inbox_tray: "📥",
+  outbox_tray: "📤",
+  paperclip: "📎",
+  pushpin: "📌",
+  round_pushpin: "📍",
+  scissors: "✂️",
+  pencil2: "✏️",
+  pencil: "📝",
+  clipboard: "📋",
+  bookmark: "🔖",
+  books: "📚",
+  book: "📖",
+  chart_with_upwards_trend: "📈",
+  chart_with_downwards_trend: "📉",
+  bar_chart: "📊",
+  card_index_dividers: "🗂️",
+  file_folder: "📁",
+  open_file_folder: "📂",
+  wastebasket: "🗑️",
+  gear: "⚙️",
+  wrench: "🔧",
+  hammer: "🔨",
+  nut_and_bolt: "🔩",
+  shield: "🛡️",
+  toolbox: "🧰",
+  magnet: "🧲",
+  test_tube: "🧪",
+  microscope: "🔬",
+  telescope: "🔭",
+  satellite: "🛰️",
+  moneybag: "💰",
+  money_with_wings: "💸",
+  dollar: "💵",
+  credit_card: "💳",
+  gem: "💎",
+  alarm_clock: "⏰",
+  stopwatch: "⏱️",
+  timer_clock: "⏲️",
+  hourglass: "⌛",
+  date: "📅",
+  spiral_calendar_pad: "🗓️",
+  house: "🏠",
+  office: "🏢",
+  airplane: "✈️",
+  car: "🚗",
+  ship: "🚢",
+  construction: "🚧",
+  vertical_traffic_light: "🚦",
+  checkered_flag: "🏁",
+  triangular_flag_on_post: "🚩",
+  "flag-in": "🇮🇳",
+  "flag-us": "🇺🇸",
+  "flag-nl": "🇳🇱",
+  "flag-es": "🇪🇸",
+  "flag-it": "🇮🇹",
+  "flag-gb": "🇬🇧",
+  "flag-de": "🇩🇪",
+  "flag-fr": "🇫🇷",
+  earth_africa: "🌍",
+  earth_americas: "🌎",
+  earth_asia: "🌏",
+  globe_with_meridians: "🌐",
+  new: "🆕",
+  free: "🆓",
+  up: "🆙",
+  cool: "🆒",
+  ok: "🆗",
+  sos: "🆘",
+  no_entry: "⛔",
+  no_entry_sign: "🚫",
+  stop_sign: "🛑",
+  bangbang: "‼️",
+  interrobang: "⁉️",
+  grey_question: "❔",
+  grey_exclamation: "❕",
+  heavy_multiplication_x: "✖️",
+  heavy_minus_sign: "➖",
+  heavy_division_sign: "➗",
+  arrow_right: "➡️",
+  arrow_left: "⬅️",
+  arrow_up: "⬆️",
+  arrow_down: "⬇️",
+  arrow_forward: "▶️",
+  rewind: "⏪",
+  fast_forward: "⏩",
+  repeat: "🔁",
+  arrows_counterclockwise: "🔄",
+  arrow_heading_up: "⤴️",
+  recycle: "♻️",
+  white_circle: "⚪",
+  black_circle: "⚫",
+  large_blue_circle: "🔵",
+  large_orange_circle: "🟠",
+  large_purple_circle: "🟣",
+  green_circle: "🟢",
+  yellow_circle: "🟡",
+  orange_circle: "🟠",
+  blue_circle: "🔵",
+  purple_circle: "🟣",
+  white_check: "✅",
+  ballot_box_with_check: "☑️",
+  radio_button: "🔘",
+  small_red_triangle: "🔺",
+  small_red_triangle_down: "🔻",
+  small_orange_diamond: "🔸",
+  small_blue_diamond: "🔹",
+  large_orange_diamond: "🔶",
+  large_blue_diamond: "🔷",
+  speech_balloon: "💬",
+  thought_balloon: "💭",
+  zzz: "💤",
+  sweat_drops: "💦",
+  dash: "💨",
+  collision: "💥",
+  anger: "💢",
+  hole: "🕳️",
+  unicorn_face: "🦄",
+  dog: "🐶",
+  cat: "🐱",
+  monkey: "🐒",
+  monkey_face: "🐵",
+  panda_face: "🐼",
+  fox_face: "🦊",
+  bear: "🐻",
+  lion_face: "🦁",
+  tiger: "🐯",
+  pig: "🐷",
+  frog: "🐸",
+  chicken: "🐔",
+  penguin: "🐧",
+  bird: "🐦",
+  owl: "🦉",
+  snail: "🐌",
+  turtle: "🐢",
+  snake: "🐍",
+  octopus: "🐙",
+  whale: "🐳",
+  dolphin: "🐬",
+  fish: "🐟",
+  bee: "🐝",
+  honeybee: "🐝",
+  beetle: "🐞",
+  ant: "🐜",
+  spider: "🕷️",
+  balloon: "🎈",
+  confetti_ball: "🎊",
+  gift: "🎁",
+  ribbon: "🎀",
+  crown: "👑",
+  tophat: "🎩",
+  mortar_board: "🎓",
+  eyeglasses: "👓",
+  dark_sunglasses: "🕶️",
+  running: "🏃",
+  walking: "🚶",
+  dancer: "💃",
+  man_dancing: "🕺",
+  person_doing_cartwheel: "🤸",
+  weight_lifter: "🏋️",
+  bow: "🙇",
+  raising_hand: "🙋",
+  "man-raising-hand": "🙋‍♂️",
+  "woman-raising-hand": "🙋‍♀️",
+  "man-facepalming": "🤦‍♂️",
+  "woman-facepalming": "🤦‍♀️",
+  "man-shrugging": "🤷‍♂️",
+  "woman-shrugging": "🤷‍♀️",
+  ninja: "🥷",
+  technologist: "🧑‍💻",
+  "male-technologist": "👨‍💻",
+  "female-technologist": "👩‍💻",
+  detective: "🕵️",
+  astronaut: "🧑‍🚀",
+  superhero: "🦸",
+  mage: "🧙",
+  zombie: "🧟",
+  handshake_emoji: "🤝",
+  thumbsdown: "👎",
+  ok_woman: "🙆",
+  no_good: "🙅",
+  sweat: "😓",
+  hushed: "😯",
+  astonished: "😲",
+  open_mouth: "😮",
+  dizzy_face: "😵",
+  money_mouth_face: "🤑",
+  cowboy_hat_face: "🤠",
+  face_with_monocle: "🧐",
+  face_with_raised_eyebrow: "🤨",
+  thinking: "🤔",
+  relaxed: "☺️",
+  kissing: "😗",
+  heart_on_fire: "❤️‍🔥",
+  mending_heart: "❤️‍🩹",
+  dotted_line_face: "🫥",
+  face_with_peeking_eye: "🫣",
+  pinched_fingers: "🤌",
+  pinching_hand: "🤏",
+  palms_up_together: "🤲",
+  open_hands: "👐",
+  writing: "✍️",
+  lightning: "⚡",
+  high_voltage: "⚡",
+  bomb: "💣",
+  pill: "💊",
+  syringe: "💉",
+  dna: "🧬",
+  crystal_ball: "🔮",
+  magic_wand: "🪄",
+  jigsaw: "🧩",
+  teddy_bear: "🧸",
+  joystick: "🕹️",
+  chess_pawn: "♟️",
+  label: "🏷️",
+  receipt: "🧾",
+  ticket: "🎫",
+  admission_tickets: "🎟️",
+  lock_with_ink_pen: "🔏",
+  closed_lock_with_key: "🔐",
+  unlock: "🔓",
+  old_key: "🗝️",
+  flashlight: "🔦",
+  candle: "🕯️",
+  bulb_on: "💡",
+  hourglass_done: "⌛",
+  white_flag: "🏳️",
+  black_flag: "🏴",
+  "rainbow-flag": "🏳️‍🌈",
+  pirate_flag: "🏴‍☠️",
 };
 
 /** Slack text as plain text for the agent: labelled links as "label (url)". */
 const plain = (t: string) => t.replace(/<(https?:[^|>]+)\|([^>]+)>/g, "$2 ($1)");
 
 /** :shortcode: emoji the way Slack shows them (unknown ones stay as typed). */
-const emojify = (t: string) => t.replace(/:([a-z0-9_+-]+):/g, (all, n: string) => EMOJI[n] ?? all);
+const emojify = (t: string) =>
+  t.replace(/:([a-z0-9_+-]+):(?::skin-tone-\d:)?/g, (all, n: string) => EMOJI[n] ?? all);
 
 /** Quoted Slack messages for the composer, with who said what and a link back. */
 function quote(where: string, msgs: SlackMessage[]) {
@@ -183,7 +561,7 @@ function quote(where: string, msgs: SlackMessage[]) {
 
 // ---------- Slack-style text ----------
 
-/** Links, `code`, ```blocks```, *bold*, _italic_ and ~strike~, the way Slack shows them. */
+/** Links, `code`, ```blocks```, > quotes, *bold*, _italic_ and ~strike~, the way Slack shows them. */
 function SlackText({ text }: { text: string }) {
   const parts = text.split(/```([\s\S]*?)```/g);
   return (
@@ -193,17 +571,57 @@ function SlackText({ text }: { text: string }) {
           <pre
             // biome-ignore lint/suspicious/noArrayIndexKey: split pieces have no ids
             key={i}
-            className="my-1 overflow-x-auto rounded-md border bg-muted/50 px-3 py-2 font-mono text-xs"
+            className="my-1.5 overflow-x-auto rounded-md border bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed"
           >
             {p.replace(/^\n/, "")}
           </pre>
         ) : (
           // biome-ignore lint/suspicious/noArrayIndexKey: split pieces have no ids
-          <Fragment key={i}>{inline(p)}</Fragment>
+          <Fragment key={i}>{quoted(p)}</Fragment>
         ),
       )}
     </>
   );
+}
+
+/** Runs of "> " lines as a quote with a bar, like Slack; the rest as inline text. */
+function quoted(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const lines = text.split("\n");
+  let plainRun: string[] = [];
+  let quoteRun: string[] = [];
+  const flush = () => {
+    if (plainRun.length) {
+      out.push(<Fragment key={out.length}>{inline(plainRun.join("\n"))}</Fragment>);
+      plainRun = [];
+    }
+    if (quoteRun.length) {
+      out.push(
+        <span
+          key={out.length}
+          className="my-0.5 block border-l-[3px] border-foreground/20 pl-3 text-foreground/80"
+        >
+          {inline(quoteRun.join("\n"))}
+        </span>,
+      );
+      quoteRun = [];
+    }
+  };
+  lines.forEach((line, i) => {
+    const q = /^>\s?(.*)$/.exec(line);
+    if (q) {
+      if (plainRun.length) {
+        // The newline before a quote is the quote's own edge.
+        flush();
+      }
+      quoteRun.push(q[1] ?? "");
+    } else {
+      if (quoteRun.length) flush();
+      plainRun.push(line);
+    }
+    if (i === lines.length - 1) flush();
+  });
+  return out;
 }
 
 /** Long bare links cut down, the way Slack shows them. */
@@ -294,6 +712,42 @@ function Avatar({
     >
       {name.slice(0, 1).toUpperCase()}
     </span>
+  );
+}
+
+/** The signed-in user's Slack id, so their own messages stand out. */
+const MeId = createContext<string | null>(null);
+
+/** Long messages start folded, so a channel reads at a glance. */
+const FOLD_CHARS = 700;
+const FOLD_LINES = 12;
+
+function MessageText({ text }: { text: string }) {
+  const long = text.length > FOLD_CHARS || text.split("\n").length > FOLD_LINES;
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div
+        className={cn(
+          "relative text-[15px] leading-[1.5] break-words whitespace-pre-wrap [overflow-wrap:anywhere]",
+          long && !open && "max-h-[15rem] overflow-hidden",
+        )}
+      >
+        <SlackText text={text} />
+        {long && !open && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background to-transparent" />
+        )}
+      </div>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="mt-0.5 text-[13px] font-semibold text-[#1264A3] hover:underline dark:text-sky-400"
+        >
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -661,6 +1115,26 @@ export function SlackDialog({
     return id ? { kind: "channel", id } : null;
   });
   const [thread, setThread] = useState<{ channel: string; root: SlackMessage } | null>(null);
+  const [seen, setSeen] = useState<Record<string, number>>(() => load(SEEN_KEY, {}));
+  const viewedId = view?.kind === "channel" ? view.id : null;
+  // Opening a conversation reads it, here at least, until someone writes again. Leaving it
+  // counts too, for what arrived while it was open.
+  useEffect(() => {
+    if (!open || !viewedId) return;
+    const mark = () =>
+      setSeen((s) => {
+        // Keep the newest 300 so the stored map stays small.
+        const kept = Object.fromEntries(
+          Object.entries({ ...s, [viewedId]: Date.now() })
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 300),
+        );
+        save(SEEN_KEY, kept);
+        return kept;
+      });
+    mark();
+    return mark;
+  }, [open, viewedId]);
   const [mentions, setMentions] = useState<SlackMentions | null>(null);
   const [mentionsError, setMentionsError] = useState<string | null>(null);
 
@@ -750,6 +1224,7 @@ export function SlackDialog({
               status={status}
               channels={channels}
               view={view}
+              seen={seen}
               waiting={waiting}
               onGo={(v) => {
                 go(v);
@@ -822,12 +1297,14 @@ function Sidebar({
   status,
   channels,
   view,
+  seen,
   waiting,
   onGo,
 }: {
   status: SlackStatus;
   channels: SlackChannel[];
   view: View | null;
+  seen: Record<string, number>;
   waiting: number;
   onGo: (v: View) => void;
 }) {
@@ -858,6 +1335,12 @@ function Sidebar({
   const chans = split(channels.filter((c) => c.kind === "channel" || c.kind === "private"));
   const dms = split(channels.filter((c) => c.kind === "dm" || c.kind === "group"));
   const selected = (id: string) => view?.kind === "channel" && view.id === id;
+  /** Someone wrote after the user last read it, in Slack or in Rig. */
+  const unread = (c: SlackChannel) =>
+    !selected(c.id) &&
+    c.lastRead !== undefined &&
+    c.lastRead !== null &&
+    (c.lastFromOthers ?? 0) > Math.max(c.lastRead, seen[c.id] ?? 0);
 
   const row = (c: SlackChannel) => (
     <button
@@ -868,9 +1351,9 @@ function Sidebar({
         "flex w-full items-center gap-2 rounded-md px-2 py-[3px] text-left text-[14px] leading-6 transition-colors",
         selected(c.id)
           ? "bg-[#1164A3] text-white"
-          : isActive(c)
-            ? "font-semibold text-white hover:bg-white/10"
-            : "text-white/65 hover:bg-white/10",
+          : unread(c)
+            ? "font-bold text-white hover:bg-white/10"
+            : "text-white/65 hover:bg-white/10 hover:text-white/90",
       )}
     >
       {c.kind === "dm" ? (
@@ -884,7 +1367,8 @@ function Sidebar({
       ) : (
         <Hash className="size-3.5 shrink-0 opacity-70" />
       )}
-      <span className="truncate">{c.name}</span>
+      <span className="min-w-0 flex-1 truncate">{c.name}</span>
+      {unread(c) && <span className="size-2 shrink-0 rounded-full bg-white" title="Unread" />}
     </button>
   );
 
@@ -904,7 +1388,15 @@ function Sidebar({
         ) : (
           <ChevronDown className="size-3.5" />
         )}
-        {title}
+        <span className="flex-1 text-left">{title}</span>
+        {(() => {
+          const n = [...parts.active, ...parts.quiet].filter(unread).length;
+          return n > 0 ? (
+            <span className="rounded-full bg-white/15 px-1.5 text-[11px] font-semibold leading-5 text-white">
+              {n} unread
+            </span>
+          ) : null;
+        })()}
       </button>
       {!collapsed[key] && (
         <div className="mt-0.5">
@@ -1018,32 +1510,42 @@ function MessageList({
   onAdd: (m: SlackMessage) => void;
   onDraft?: (m: SlackMessage) => void;
 }) {
+  // One section per day, so each day's label sticks only while its own messages scroll by.
+  const days: SlackMessage[][] = [];
+  for (const m of msgs) {
+    const last = days[days.length - 1];
+    if (last?.[0] && new Date(last[0].at).toDateString() === new Date(m.at).toDateString())
+      last.push(m);
+    else days.push([m]);
+  }
   return (
     <div className="pb-2">
-      {msgs.map((m, i) => {
-        const prev = msgs[i - 1];
-        const newDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
-        const compact = !newDay && prev && prev.author === m.author && m.at - prev.at < 5 * 60_000;
-        return (
-          <Fragment key={m.ts}>
-            {newDay && (
-              <div className="sticky top-0 z-20 my-2 flex justify-center">
-                <div className="absolute inset-x-0 top-1/2 border-t" />
-                <span className="relative rounded-full border bg-background px-3 py-0.5 text-[12px] font-semibold shadow-xs">
-                  {dayLabel(m.at)}
-                </span>
-              </div>
-            )}
-            <MessageRow
-              m={m}
-              compact={Boolean(compact)}
-              onThread={onThread}
-              onAdd={() => onAdd(m)}
-              onDraft={onDraft ? () => onDraft(m) : undefined}
-            />
-          </Fragment>
-        );
-      })}
+      {days.map((day) => (
+        <section key={day[0]?.ts} className="relative">
+          <div className="sticky top-0 z-20 flex justify-center py-2">
+            <div className="absolute inset-x-0 top-1/2 border-t" />
+            <span className="relative rounded-full border bg-background px-3 py-0.5 text-[12px] font-semibold shadow-xs">
+              {dayLabel(day[0]?.at ?? 0)}
+            </span>
+          </div>
+          {day.map((m, i) => {
+            const prev = day[i - 1];
+            const compact = Boolean(
+              prev && prev.author === m.author && m.at - prev.at < 5 * 60_000,
+            );
+            return (
+              <MessageRow
+                key={m.ts}
+                m={m}
+                compact={compact}
+                onThread={onThread}
+                onAdd={() => onAdd(m)}
+                onDraft={onDraft ? () => onDraft(m) : undefined}
+              />
+            );
+          })}
+        </section>
+      ))}
     </div>
   );
 }
@@ -1057,6 +1559,7 @@ function MessageRow({
   where,
   badge,
   className,
+  avatar = 36,
 }: {
   m: SlackMessage;
   compact?: boolean;
@@ -1066,28 +1569,38 @@ function MessageRow({
   where?: ReactNode;
   badge?: ReactNode;
   className?: string;
+  /** Avatar size: 36 in channels, smaller in the thread panel. */
+  avatar?: number;
 }) {
+  const me = useContext(MeId);
+  const mine = Boolean(me && m.authorId === me);
   return (
     <div
       className={cn(
-        "group/msg relative flex gap-2.5 px-5 transition-colors hover:bg-muted/40",
-        compact ? "py-0.5" : "pt-2 pb-1",
+        "group/msg relative flex gap-2.5 px-5 transition-colors hover:bg-muted/50",
+        compact ? "py-0.5" : "pt-2.5 pb-1",
+        mine && "bg-[#1264A3]/[0.035] dark:bg-sky-400/[0.04]",
         className,
       )}
     >
-      <div className="w-9 shrink-0">
+      <div className="shrink-0" style={{ width: avatar }}>
         {compact ? (
-          <span className="invisible block pt-0.5 text-right text-[10px] text-muted-foreground group-hover/msg:visible">
+          <span className="invisible block pt-1 text-right text-[10px] tabular-nums text-muted-foreground group-hover/msg:visible">
             {time(m.at)}
           </span>
         ) : (
-          <Avatar name={m.author} image={m.authorImage} />
+          <Avatar name={m.author} image={m.authorImage} size={avatar} />
         )}
       </div>
       <div className="min-w-0 flex-1">
         {!compact && (
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-[15px] font-bold">{m.author}</span>
+            {mine && (
+              <span className="rounded bg-[#1264A3]/10 px-1 text-[10px] font-semibold uppercase tracking-wide text-[#1264A3] dark:bg-sky-400/15 dark:text-sky-300">
+                you
+              </span>
+            )}
             <a
               href={m.link}
               target="_blank"
@@ -1100,11 +1613,7 @@ function MessageRow({
             {badge}
           </div>
         )}
-        {m.text.trim() && (
-          <div className="text-[15px] leading-[1.46] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-            <SlackText text={m.text} />
-          </div>
-        )}
+        {m.text.trim() && <MessageText text={m.text} />}
         {m.files && m.files.length > 0 && <SlackFiles files={m.files} />}
         {m.reactions && m.reactions.length > 0 && (
           <div className="mt-1 flex flex-wrap gap-1">
@@ -1113,7 +1622,11 @@ function MessageRow({
                 key={r.name}
                 className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-px text-[12px]"
               >
-                {EMOJI[r.name] ?? `:${r.name}:`}{" "}
+                {EMOJI[r.name.split("::")[0] ?? ""] ?? (
+                  <span className="text-[11px] text-muted-foreground">
+                    :{r.name.replace(/[-_]/g, " ")}:
+                  </span>
+                )}{" "}
                 <span className="text-muted-foreground">{r.count}</span>
               </span>
             ))}
@@ -1354,12 +1867,14 @@ function ChannelPane({
         ) : !msgs.length ? (
           <Centered>No messages yet.</Centered>
         ) : (
-          <MessageList
-            msgs={msgs}
-            onThread={onThread}
-            onAdd={(m) => onAdd([m])}
-            onDraft={onDraft}
-          />
+          <MeId.Provider value={history.me ?? null}>
+            <MessageList
+              msgs={msgs}
+              onThread={onThread}
+              onAdd={(m) => onAdd([m])}
+              onDraft={onDraft}
+            />
+          </MeId.Provider>
         )}
       </div>
       {canPost && (
@@ -1414,6 +1929,17 @@ function ThreadPane({
   }, [reload]);
   const msgs = history?.messages ?? [];
   const [first, ...replies] = msgs;
+  /** Who replied, each once, in the order they joined. */
+  const people = (() => {
+    const seen = new Map<string, SlackMessage>();
+    for (const m of replies) if (!seen.has(m.author)) seen.set(m.author, m);
+    return [...seen.values()];
+  })();
+  const end = useRef<HTMLDivElement>(null);
+  // Long threads open at the newest reply, the one most likely to need an answer.
+  useEffect(() => {
+    if (history && history.messages.length > 6) end.current?.scrollIntoView({ block: "end" });
+  }, [history]);
   return (
     <div className="flex w-[420px] shrink-0 flex-col border-l bg-background">
       <PaneHeader
@@ -1443,26 +1969,51 @@ function ThreadPane({
             <Spinner className="size-4" />
           </Centered>
         ) : (
-          <>
-            {first && <MessageRow m={first} onAdd={() => onAdd([first])} className="pt-3 pb-2" />}
-            <div className="my-1 flex items-center gap-2 px-5 text-[12px] text-muted-foreground">
+          <MeId.Provider value={history.me ?? null}>
+            {first && (
+              <div className="mx-3 mt-3 overflow-hidden rounded-xl border bg-muted/25">
+                <MessageRow
+                  m={first}
+                  onAdd={() => onAdd([first])}
+                  className="rounded-xl px-3 pt-3 pb-2 hover:bg-transparent"
+                />
+              </div>
+            )}
+            <div className="mt-3 mb-1 flex items-center gap-2 px-4 text-[12px] font-medium text-muted-foreground">
+              {people.length > 0 && (
+                <span className="flex -space-x-1.5">
+                  {people.slice(0, 5).map((p) => (
+                    <span key={p.author} className="rounded-md ring-2 ring-background">
+                      <Avatar name={p.author} image={p.authorImage} size={18} />
+                    </span>
+                  ))}
+                </span>
+              )}
               {replies.length
                 ? `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`
                 : "No replies yet"}
               <span className="flex-1 border-t" />
             </div>
-            {replies.map((m, i) => (
-              <MessageRow
-                key={m.ts}
-                m={m}
-                compact={
-                  replies[i - 1]?.author === m.author &&
-                  m.at - (replies[i - 1]?.at ?? 0) < 5 * 60_000
-                }
-                onAdd={() => onAdd([m])}
-              />
-            ))}
-          </>
+            <div className="relative pb-2">
+              {replies.length > 1 && (
+                <span className="pointer-events-none absolute top-4 bottom-6 left-[34px] w-px bg-border" />
+              )}
+              {replies.map((m, i) => (
+                <MessageRow
+                  key={m.ts}
+                  m={m}
+                  avatar={30}
+                  compact={
+                    replies[i - 1]?.author === m.author &&
+                    m.at - (replies[i - 1]?.at ?? 0) < 5 * 60_000
+                  }
+                  onAdd={() => onAdd([m])}
+                  className="px-5"
+                />
+              ))}
+            </div>
+            <div ref={end} />
+          </MeId.Provider>
         )}
       </div>
       <div className="px-5 pb-1">

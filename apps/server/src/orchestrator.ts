@@ -55,6 +55,7 @@ import {
   deleteBranches,
   githubIssues,
   githubOverview,
+  githubPreviews,
   githubRepos,
   githubSetup,
   githubStatus,
@@ -412,6 +413,10 @@ export class Orchestrator {
               ? bitbucketOverview(cwd)
               : withRepo(cmd.repo, () => githubOverview(cwd)),
         );
+      }
+      case "github.previews": {
+        const cwd = this.gitCwd(cmd.projectId, cmd.threadId);
+        return this.withGit(() => withRepo(cmd.repo, () => githubPreviews(cwd, cmd.numbers)));
       }
       case "github.deleteBranches": {
         const cwd = this.gitCwd(cmd.projectId, cmd.threadId);

@@ -1,6 +1,7 @@
 import type { NewsItem, NewsResult, PlatformIncident, PlatformStatus } from "@rigcode/contracts";
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -308,20 +309,15 @@ function StatusTab({ r }: { r: NewsResult }) {
   const { watched: picked, loading: busy } = useSyncExternalStore(subscribe, getSnapshot);
   const ids = picked ?? r.defaults ?? r.platforms.map((p) => p.id);
   const shown = r.platforms.filter((p) => ids.includes(p.id));
-  const weight = (x: PlatformIncident) =>
-    alarming(x) ? 2 : Date.now() - x.updatedAt < 7 * DAY ? 1 : 0;
-  const active = shown
-    .flatMap((p) => p.active.map((i) => ({ p, i })))
-    .sort((a, b) => weight(b.i) - weight(a.i) || b.i.updatedAt - a.i.updatedAt);
-  const recent = shown
-    .flatMap((p) => p.recent.map((i) => ({ p, i })))
-    .sort((a, b) => (b.i.resolvedAt ?? b.i.updatedAt) - (a.i.resolvedAt ?? a.i.updatedAt));
   const sorted = [...shown].sort(
     (a, b) =>
       Number(b.active.length > 0) - Number(a.active.length > 0) ||
       RANK[b.impact] - RANK[a.impact] ||
+      Number(b.recent.length > 0) - Number(a.recent.length > 0) ||
       a.name.localeCompare(b.name),
   );
+  const troubled = sorted.filter((p) => p.active.length > 0 || p.impact !== "none");
+  const resolved = shown.reduce((n, p) => n + p.recent.length, 0);
 
   return (
     <>
@@ -339,50 +335,35 @@ function StatusTab({ r }: { r: NewsResult }) {
         </p>
       ) : (
         <>
-          {active.length > 0 ? (
-            <ul className="mb-4 space-y-2">
-              {active.map(({ p, i }) => (
-                <IncidentRow key={`${p.id}:${i.id}`} platform={p} incident={i} />
-              ))}
-            </ul>
-          ) : (
-            <p className="mb-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3 text-[13px]">
-              Everything you watch is up.
-            </p>
-          )}
+          <div
+            className={cn(
+              "mb-3 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-[13px]",
+              troubled.length
+                ? "border-amber-500/30 bg-amber-500/5"
+                : "border-emerald-500/25 bg-emerald-500/5",
+            )}
+          >
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                troubled.length ? "bg-amber-500" : "bg-emerald-500",
+              )}
+            />
+            {troubled.length
+              ? `${troubled.length} of ${shown.length} platforms have trouble right now. Open a card to see what's going on.`
+              : "Everything you watch is up."}
+            {resolved > 0 && (
+              <span className="ml-auto text-xs text-muted-foreground">
+                {resolved} resolved in the last two days
+              </span>
+            )}
+          </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-flow-row-dense gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {sorted.map((p) => (
               <PlatformCard key={p.id} p={p} />
             ))}
           </div>
-
-          {recent.length > 0 && (
-            <details className="group mt-4">
-              <summary className="flex cursor-pointer list-none items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
-                Resolved in the last two days ({recent.length})
-              </summary>
-              <ul className="mt-2 space-y-1.5">
-                {recent.map(({ p, i }) => (
-                  <li key={`${p.id}:${i.id}`} className="flex items-baseline gap-2 text-xs">
-                    <span className="shrink-0 font-medium">{p.name}</span>
-                    <a
-                      href={i.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="min-w-0 truncate text-muted-foreground hover:text-foreground hover:underline"
-                    >
-                      {i.title}
-                    </a>
-                    <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
-                      {ago(i.resolvedAt ?? i.updatedAt)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
         </>
       )}
     </>
@@ -483,132 +464,401 @@ function PlatformPicker({ r, ids }: { r: NewsResult; ids: string[] }) {
   );
 }
 
-function IncidentRow({
-  platform,
-  incident,
-}: {
-  platform: PlatformStatus;
-  incident: PlatformIncident;
-}) {
-  const look = IMPACT[incident.impact];
+const TINT: Record<PlatformIncident["impact"], string> = {
+  none: "",
+  maintenance: "border-sky-500/30 bg-sky-500/[0.04]",
+  minor: "border-amber-500/35 bg-amber-500/[0.05]",
+  major: "border-orange-500/40 bg-orange-500/[0.06]",
+  critical: "border-red-500/40 bg-red-500/[0.06]",
+};
+
+function plural(n: number, one: string) {
+  return `${n} ${one}${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * One platform. With ongoing or recently resolved incidents it opens like an accordion, taking
+ * the whole row, to show them; otherwise it links to the status page.
+ */
+function PlatformCard({ p }: { p: PlatformStatus }) {
+  const trouble = !p.error && (p.active.length > 0 || p.impact !== "none");
+  const worst = p.active.reduce<PlatformIncident["impact"]>(
+    (w, i) => (RANK[i.impact] > RANK[w] ? i.impact : w),
+    p.impact,
+  );
+  const look = IMPACT[worst];
+  const has = p.active.length + p.recent.length > 0;
+  const [open, setOpen] = useState(() => p.active.some(alarming));
+  const summary = p.error
+    ? "Couldn't check its status page"
+    : p.active.length
+      ? `${plural(p.active.length, "ongoing incident")}`
+      : p.summary;
+
+  const head = (
+    <>
+      <span
+        className={cn(
+          "size-2.5 shrink-0 rounded-full",
+          p.error ? "bg-muted-foreground/40" : trouble ? look.dot : "bg-emerald-500",
+          trouble && RANK[worst] >= RANK.major && "animate-pulse",
+        )}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-[13px] font-medium">{p.name}</span>
+          {trouble && (
+            <span className={cn("shrink-0 text-2xs font-semibold", look.text)}>{look.label}</span>
+          )}
+        </span>
+        <span className="block truncate text-2xs text-muted-foreground">
+          {summary}
+          {!p.active.length && p.recent.length > 0 && ` · ${p.recent.length} resolved recently`}
+        </span>
+      </span>
+    </>
+  );
+
+  if (!has)
+    return (
+      <a
+        href={p.url}
+        target="_blank"
+        rel="noreferrer"
+        className="flex items-center gap-2.5 rounded-lg border bg-card/60 px-3 py-2 transition-colors hover:bg-muted/60"
+      >
+        {head}
+      </a>
+    );
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border bg-card/60 transition-colors",
+        trouble && TINT[worst],
+        open && "col-span-full",
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-muted/40"
+      >
+        {head}
+        <ChevronDown
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground transition-transform",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+      {open && (
+        <div className="border-t px-3 pt-2 pb-3">
+          {p.active.length > 0 && (
+            <ul className="space-y-2">
+              {p.active.map((i) => (
+                <IncidentItem key={i.id} incident={i} />
+              ))}
+            </ul>
+          )}
+          {p.recent.length > 0 && (
+            <>
+              <p className="mt-3 mb-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
+                Resolved in the last two days
+              </p>
+              <ul className="space-y-1">
+                {p.recent.map((i) => (
+                  <li key={i.id} className="flex items-baseline gap-2 text-xs">
+                    <Check className="size-3 shrink-0 translate-y-0.5 text-emerald-500" />
+                    <a
+                      href={i.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="min-w-0 truncate text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      {i.title}
+                    </a>
+                    <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
+                      {ago(i.resolvedAt ?? i.updatedAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <a
+            href={p.url}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
+          >
+            Open the {p.name} status page <ExternalLink className="size-3" />
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STAGE: Record<string, string> = {
+  investigating: "bg-red-500/12 text-red-600 dark:text-red-400",
+  identified: "bg-orange-500/12 text-orange-600 dark:text-orange-400",
+  monitoring: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+  scheduled: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+  in_progress: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+};
+
+function IncidentItem({ incident: i }: { incident: PlatformIncident }) {
+  const look = IMPACT[i.impact];
+  const stage = i.status.toLowerCase().replace(/\s+/g, "_");
   return (
     <li
       className={cn(
-        "rounded-xl border bg-card/60 px-4 py-3",
-        alarming(incident) && "border-red-500/30 bg-red-500/5",
+        "rounded-md bg-background/70 px-3 py-2",
+        alarming(i) && "ring-1 ring-red-500/30",
       )}
     >
-      <div className="flex items-center gap-2">
-        {alarming(incident) ? (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {alarming(i) ? (
           <TriangleAlert className="size-3.5 shrink-0 text-red-500" />
         ) : (
           <span className={cn("size-2 shrink-0 rounded-full", look.dot)} />
         )}
-        <span className="text-[13px] font-medium">{platform.name}</span>
-        <span className={cn("text-2xs font-medium", look.text)}>{look.label}</span>
-        <span className="truncate text-2xs text-muted-foreground">
-          {cap(incident.status)} · updated {ago(incident.updatedAt)}
-        </span>
         <a
-          href={incident.url}
+          href={i.url}
           target="_blank"
           rel="noreferrer"
-          aria-label="Open the status page"
-          className="ml-auto shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+          className="min-w-0 flex-1 text-[13px] leading-snug font-medium hover:underline"
         >
-          <ExternalLink className="size-3.5" />
+          {i.title}
         </a>
-      </div>
-      <a
-        href={incident.url}
-        target="_blank"
-        rel="noreferrer"
-        className="mt-1 block text-[13px] leading-snug hover:underline"
-      >
-        {incident.title}
-      </a>
-      {incident.update && (
-        <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{incident.update}</p>
-      )}
-    </li>
-  );
-}
-
-function PlatformCard({ p }: { p: PlatformStatus }) {
-  const look = IMPACT[p.impact];
-  const trouble = p.active.length > 0 || p.impact !== "none";
-  return (
-    <a
-      href={p.url}
-      target="_blank"
-      rel="noreferrer"
-      className={cn(
-        "flex items-center gap-2.5 rounded-lg border bg-card/60 px-3 py-2 transition-colors hover:bg-muted/60",
-        trouble && !p.error && "border-amber-500/30",
-      )}
-    >
-      <span
-        className={cn(
-          "size-2 shrink-0 rounded-full",
-          p.error ? "bg-muted-foreground/40" : trouble ? look.dot : "bg-emerald-500",
-        )}
-      />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium">{p.name}</span>
-        <span className="block truncate text-2xs text-muted-foreground">
-          {p.error ? "Couldn't check its status page" : p.summary}
+        <span
+          className={cn(
+            "rounded-full px-1.5 py-px text-2xs font-medium",
+            STAGE[stage] ?? "bg-foreground/8 text-muted-foreground",
+          )}
+        >
+          {cap(i.status.replace(/_/g, " "))}
         </span>
-      </span>
-    </a>
+      </div>
+      {i.update && (
+        <p className="mt-1 line-clamp-3 pl-4 text-xs text-muted-foreground">{i.update}</p>
+      )}
+      <p className="mt-1 pl-4 text-2xs text-muted-foreground">
+        Started {ago(i.startedAt)} · updated {ago(i.updatedAt)}
+      </p>
+    </li>
   );
 }
 
 // ---------- Tech news ----------
 
+/** Each feed's mark, so the source reads at a glance. */
+const SOURCE_LOOK: Record<string, { mark: string; color: string }> = {
+  hn: { mark: "Y", color: "#ff6600" },
+  lobsters: { mark: "L", color: "#ac130d" },
+  verge: { mark: "V", color: "#5200ff" },
+  ars: { mark: "A", color: "#ff4e00" },
+  techcrunch: { mark: "TC", color: "#0a9e01" },
+};
+
+/** Topics guessed from a headline, first match wins, so a list can be skimmed by subject. */
+const TOPICS: { label: string; re: RegExp; cls: string }[] = [
+  {
+    label: "AI",
+    re: /\b(AI|A\.I\.|LLMs?|GPT[\w.-]*|ChatGPT|OpenAI|Anthropic|Claude|Gemini|Copilot|Llama|Mistral|DeepSeek|agents?|machine learning|neural|chatbot|diffusion|transformer)\b/i,
+    cls: "bg-violet-500/12 text-violet-600 dark:text-violet-300",
+  },
+  {
+    label: "Security",
+    re: /\b(security|vulnerab\w*|exploit\w*|CVE-[\d-]+|hack\w*|breach\w*|malware|ransomware|phishing|zero-day|backdoor|leak\w*|privacy|encrypt\w*|surveillance)\b/i,
+    cls: "bg-red-500/12 text-red-600 dark:text-red-400",
+  },
+  {
+    label: "Outage",
+    re: /\b(outage|down for|went down|downtime|incident|disruption)\b/i,
+    cls: "bg-orange-500/12 text-orange-600 dark:text-orange-400",
+  },
+  {
+    label: "Funding",
+    re: /\b(raises?|raised|funding|Series [A-F]|valuation|IPO|acquir\w*|acquisition|layoffs?|startup)\b/i,
+    cls: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
+  },
+  {
+    label: "Code",
+    re: /\b(Rust|Golang|Python|JavaScript|TypeScript|Zig|C\+\+|compiler|Linux|kernel|database|Postgres\w*|SQLite|Git|GitHub|open[- ]source|programming|developers?|API|framework|WebAssembly|Wasm)\b/i,
+    cls: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+  },
+  {
+    label: "Hardware",
+    re: /\b(chips?|CPU|GPU|Nvidia|AMD|Intel|TSMC|Apple Silicon|iPhone|Pixel|laptop|battery|semiconductor\w*|robot\w*)\b/i,
+    cls: "bg-amber-500/14 text-amber-700 dark:text-amber-400",
+  },
+  {
+    label: "Policy",
+    re: /\b(FTC|EU|antitrust|lawsuit|sues?|court|regulat\w*|Congress|Senate|government|legislation)\b/i,
+    cls: "bg-slate-500/14 text-slate-600 dark:text-slate-300",
+  },
+  {
+    label: "Space",
+    re: /\b(SpaceX|NASA|rocket|satellite|orbit\w*|Starship|Mars|lunar)\b/i,
+    cls: "bg-indigo-500/12 text-indigo-600 dark:text-indigo-300",
+  },
+];
+
+function topicOf(title: string) {
+  return TOPICS.find((t) => t.re.test(title)) ?? null;
+}
+
+const hot = (i: NewsItem) => (i.points ?? 0) >= 300 || (i.comments ?? 0) >= 200;
+
+function dayOf(t: number) {
+  const d = new Date(t);
+  const today = new Date();
+  const y = new Date(Date.now() - DAY);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+}
+
 function NewsTab({ r }: { r: NewsResult }) {
   const [source, setSource] = useState("all");
+  const [topic, setTopic] = useState<string | null>(null);
   const [page, setPage] = useState(0);
-  const items = useMemo(
+  const bySource = useMemo(
     () => r.items.filter((i) => source === "all" || i.source === source),
     [r, source],
   );
-  const pages = Math.max(1, Math.ceil(items.length / PAGE));
+  const items = useMemo(
+    () => bySource.filter((i) => !topic || topicOf(i.title)?.label === topic),
+    [bySource, topic],
+  );
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of bySource) {
+      const t = topicOf(i.title)?.label;
+      if (t) m.set(t, (m.get(t) ?? 0) + 1);
+    }
+    return m;
+  }, [bySource]);
+  // The most talked-about of the last day, on top of the first page.
+  const top = useMemo(
+    () =>
+      topic || page > 0
+        ? []
+        : [...items]
+            .filter((i) => Date.now() - i.at < DAY && i.points != null)
+            .sort((a, b) => (b.points ?? 0) - (a.points ?? 0))
+            .slice(0, 3),
+    [items, topic, page],
+  );
+  const rest = useMemo(() => items.filter((i) => !top.includes(i)), [items, top]);
+  const pages = Math.max(1, Math.ceil(rest.length / PAGE));
   const at = Math.min(page, pages - 1);
   const names = new Map(r.sources.map((s) => [s.id, s.name]));
+  const shown = rest.slice(at * PAGE, at * PAGE + PAGE);
+  const days: { day: string; list: NewsItem[] }[] = [];
+  for (const i of shown) {
+    const d = dayOf(i.at);
+    const last = days[days.length - 1];
+    if (last?.day === d) last.list.push(i);
+    else days.push({ day: d, list: [i] });
+  }
 
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        {[{ id: "all", name: "All", ok: true }, ...r.sources].map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => {
-              setSource(s.id);
-              setPage(0);
-            }}
-            title={s.ok ? undefined : "Couldn't load this one"}
-            className={cn(
-              "rounded-full border px-2.5 py-0.5 text-xs transition-colors",
-              source === s.id
-                ? "border-foreground/20 bg-foreground/8 text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
-              !s.ok && "line-through opacity-60",
-            )}
-          >
-            {s.name}
-          </button>
-        ))}
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        {[{ id: "all", name: "All", ok: true }, ...r.sources].map((s) => {
+          const look = SOURCE_LOOK[s.id];
+          return (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => {
+                setSource(s.id);
+                setPage(0);
+              }}
+              title={s.ok ? undefined : "Couldn't load this one"}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors",
+                source === s.id
+                  ? "border-foreground/20 bg-foreground/8 text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+                !s.ok && "line-through opacity-60",
+              )}
+            >
+              {look && <span className="size-2 rounded-full" style={{ background: look.color }} />}
+              {s.name}
+            </button>
+          );
+        })}
       </div>
+      {counts.size > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-2xs text-muted-foreground">Topics</span>
+          {TOPICS.filter((t) => counts.has(t.label)).map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              onClick={() => {
+                setTopic((x) => (x === t.label ? null : t.label));
+                setPage(0);
+              }}
+              className={cn(
+                "rounded-md px-2 py-0.5 text-2xs font-medium transition-opacity",
+                t.cls,
+                topic && topic !== t.label && "opacity-40 hover:opacity-80",
+                topic === t.label && "ring-1 ring-current",
+              )}
+            >
+              {t.label} <span className="tabular-nums opacity-70">{counts.get(t.label)}</span>
+            </button>
+          ))}
+          {topic && (
+            <button
+              type="button"
+              onClick={() => setTopic(null)}
+              className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
       {items.length === 0 ? (
-        <p className="py-6 text-[13px] text-muted-foreground">Nothing from this source.</p>
+        <p className="py-6 text-[13px] text-muted-foreground">Nothing here.</p>
       ) : (
         <>
-          <ul className="divide-y overflow-hidden rounded-xl border bg-card/60">
-            {items.slice(at * PAGE, at * PAGE + PAGE).map((i) => (
-              <NewsRow key={i.id} item={i} source={names.get(i.source) ?? i.source} />
-            ))}
-          </ul>
+          {top.length > 0 && (
+            <section className="mb-5">
+              <h3 className="mb-2 text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
+                Most discussed today
+              </h3>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {top.map((i, n) => (
+                  <TopCard
+                    key={i.id}
+                    item={i}
+                    rank={n + 1}
+                    source={names.get(i.source) ?? i.source}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+          {days.map((d) => (
+            <section key={d.day} className="mb-4">
+              <h3 className="mb-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
+                {d.day}
+              </h3>
+              <ul className="divide-y overflow-hidden rounded-xl border bg-card/60">
+                {d.list.map((i) => (
+                  <NewsRow key={i.id} item={i} source={names.get(i.source) ?? i.source} />
+                ))}
+              </ul>
+            </section>
+          ))}
           {pages > 1 && (
             <div className="mt-3 flex items-center justify-center gap-3 text-xs text-muted-foreground">
               <Button variant="ghost" size="sm" disabled={at === 0} onClick={() => setPage(at - 1)}>
@@ -633,35 +883,107 @@ function NewsTab({ r }: { r: NewsResult }) {
   );
 }
 
-function NewsRow({ item, source }: { item: NewsItem; source: string }) {
+function SourceMark({ id, size = 28 }: { id: string; size?: number }) {
+  const look = SOURCE_LOOK[id] ?? { mark: id.slice(0, 1).toUpperCase(), color: "#6b7280" };
+  return (
+    <span
+      style={{ width: size, height: size, background: look.color }}
+      className="flex shrink-0 items-center justify-center rounded-md text-[11px] font-bold text-white"
+    >
+      {look.mark}
+    </span>
+  );
+}
+
+function Meta({ item, source, inLink }: { item: NewsItem; source: string; inLink?: boolean }) {
   const site = domain(item.url);
   return (
-    <li className="px-4 py-2.5">
-      <a
-        href={item.url}
-        target="_blank"
-        rel="noreferrer"
-        className="text-[13px] leading-snug font-medium hover:underline"
-      >
+    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+      <span className="font-medium text-foreground/70">{source}</span>
+      {/* Aggregators link out; the site feeds are their own site. */}
+      {item.discussion && site && <span className="truncate">{site}</span>}
+      {item.points != null && (
+        <span className={cn("tabular-nums", hot(item) && "font-semibold text-orange-500")}>
+          ▲ {item.points}
+        </span>
+      )}
+      {item.discussion && inLink && (
+        <span className="inline-flex items-center gap-1 tabular-nums">
+          <MessageSquare className="size-3" />
+          {item.comments ?? 0}
+        </span>
+      )}
+      {item.discussion && !inLink && (
+        <a
+          href={item.discussion}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 tabular-nums hover:text-foreground hover:underline"
+        >
+          <MessageSquare className="size-3" />
+          {item.comments ?? 0}
+        </a>
+      )}
+      <span>{ago(item.at)}</span>
+    </div>
+  );
+}
+
+function TopCard({ item, rank, source }: { item: NewsItem; rank: number; source: string }) {
+  const t = topicOf(item.title);
+  return (
+    <a
+      href={item.url}
+      target="_blank"
+      rel="noreferrer"
+      className="group flex flex-col rounded-xl border bg-card/60 p-3 transition-colors hover:border-foreground/20 hover:bg-muted/40"
+    >
+      <div className="mb-2 flex items-center gap-2">
+        <span className="text-lg leading-none font-bold text-muted-foreground/50 tabular-nums">
+          {rank}
+        </span>
+        <SourceMark id={item.source} size={20} />
+        {t && (
+          <span className={cn("rounded-md px-1.5 py-px text-2xs font-medium", t.cls)}>
+            {t.label}
+          </span>
+        )}
+        {hot(item) && <span className="ml-auto text-2xs font-semibold text-orange-500">Hot</span>}
+      </div>
+      <span className="line-clamp-3 text-[13px] leading-snug font-semibold group-hover:underline">
         {item.title}
-      </a>
-      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
-        <span>{source}</span>
-        {/* Aggregators link out; the site feeds are their own site. */}
-        {item.discussion && site && <span>{site}</span>}
-        {item.points != null && <span>{item.points} points</span>}
-        {item.discussion && (
+      </span>
+      <div className="mt-auto">
+        <Meta item={item} source={source} inLink />
+      </div>
+    </a>
+  );
+}
+
+function NewsRow({ item, source }: { item: NewsItem; source: string }) {
+  const t = topicOf(item.title);
+  return (
+    <li className="flex items-start gap-3 px-4 py-2.5 transition-colors hover:bg-muted/30">
+      <SourceMark id={item.source} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start gap-2">
           <a
-            href={item.discussion}
+            href={item.url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
+            className="min-w-0 flex-1 text-[14px] leading-snug font-medium hover:underline"
           >
-            <MessageSquare className="size-3" />
-            {item.comments ?? 0}
+            {item.title}
           </a>
-        )}
-        <span>{ago(item.at)}</span>
+          {t && (
+            <span
+              className={cn("mt-0.5 shrink-0 rounded-md px-1.5 py-px text-2xs font-medium", t.cls)}
+            >
+              {t.label}
+            </span>
+          )}
+        </div>
+        <Meta item={item} source={source} />
       </div>
     </li>
   );

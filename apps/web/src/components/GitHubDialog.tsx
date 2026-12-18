@@ -9,15 +9,20 @@ import type {
   GitHubSetup,
   HostedForge,
   IssuesListResult,
+  PrPreviewLink,
+  PrPreviews,
 } from "@rigcode/contracts";
 import {
   CheckIcon,
   ChevronDownIcon,
   CircleDotIcon,
+  CopyIcon,
   ExternalLinkIcon,
   GitBranchIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
+  GlobeIcon,
+  LayersIcon,
   RefreshCwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -73,6 +78,8 @@ type Tab = "open" | "stale" | "old" | "issues";
 type RepoRef = { owner: string; repo: string };
 /** The repo picked in the window's switcher (GitHub only); undefined is the project's own. */
 const PickedRepo = createContext<RepoRef | undefined>(undefined);
+/** Preview deployment links of the open pull requests, by number (GitHub only). */
+const Previews = createContext<Map<number, PrPreviews>>(new Map());
 
 const MINE_KEY = "rig.github.onlyMine";
 /** GitHub can't find the project's repo (renamed, deleted, or never pushed). */
@@ -188,6 +195,24 @@ export function GitHubDialog({
       return true;
     }
   });
+
+  const [previews, setPreviews] = useState<Map<number, PrPreviews>>(new Map());
+  // Preview links come from bot comments, so they load after the list, not with it.
+  useEffect(() => {
+    setPreviews(new Map());
+    if (!data || forge !== "github") return;
+    const numbers = [...data.open, ...data.stale].map((p) => p.number).slice(0, 60);
+    if (!numbers.length) return;
+    let live = true;
+    request<PrPreviews[]>({ type: "github.previews", projectId, repo: repoArg, numbers })
+      .then((list) => {
+        if (live) setPreviews(new Map(list.map((p) => [p.number, p])));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [data, forge, projectId, repoArg]);
 
   /** Whether this window already moved off a project repo GitHub couldn't find. */
   const movedOff = useRef(false);
@@ -338,172 +363,177 @@ export function GitHubDialog({
 
   return (
     <PickedRepo.Provider value={repoArg}>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="flex h-[min(40rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
-          <DialogHeader className="gap-1 border-b px-5 pt-4 pb-3 pr-12">
-            <DialogTitle className="flex min-w-0 items-center gap-2 text-base">
-              {mark ?? <GitHubMark className="size-4" />}
-              {forge === "github" && setup?.ghInstalled && setup.accounts.length > 0 ? (
-                <RepoPicker
-                  projectId={projectId}
-                  account={browseAs}
-                  current={setup.repo}
-                  switched={Boolean(setup.switched) && !projectMissing}
-                  onPick={(r) => {
-                    if (!r) setBrowseAs(undefined);
-                    switchRepo(r);
-                  }}
-                />
-              ) : data ? (
-                <a
-                  href={data.repo.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="truncate hover:underline"
-                >
-                  {data.repo.owner}/{data.repo.repo}
-                </a>
-              ) : (
-                host.name
-              )}
-            </DialogTitle>
-            <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-              {setup && setup.accounts.length > 0 ? (
-                <AccountPicker
-                  setup={setup}
-                  readOnly={data ? !data.canWrite : false}
-                  disabled={loading}
-                  onPick={(login) => void pickAccount(login)}
-                />
-              ) : (
-                <span>
-                  {data
-                    ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
-                    : `${host.noun[0]?.toUpperCase()}${host.noun.slice(1)}s and leftover branches`}
-                </span>
-              )}
-              <span
-                className={cn("ml-auto flex items-center gap-3", (notOnGithub || noGh) && "hidden")}
-              >
-                <label className="flex cursor-pointer items-center gap-1.5 text-foreground/80">
-                  <Switch checked={onlyMine} onCheckedChange={toggleMine} />
-                  Only mine
-                </label>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Refresh"
-                  disabled={loading}
-                  onClick={() => void load()}
-                >
-                  <RefreshCwIcon className={cn(loading && "animate-spin")} />
-                </Button>
-              </span>
-            </DialogDescription>
-          </DialogHeader>
-
-          {noGh ? (
-            <Centered>
-              <p className="max-w-sm text-center">
-                {setup?.ghInstalled
-                  ? "Sign in to GitHub once in a terminal with: gh auth login"
-                  : "Install the GitHub CLI (gh) and sign in with gh auth login to use GitHub from Rig."}
-              </p>
-              <Button variant="outline" size="sm" onClick={() => void load()}>
-                Check again
-              </Button>
-            </Centered>
-          ) : notOnGithub && setup ? (
-            <PublishPanel projectId={projectId} setup={setup} onDone={load} />
-          ) : (
-            <Tabs
-              value={tab}
-              onValueChange={(v) => setTab(v as Tab)}
-              className="flex min-h-0 flex-1 flex-col gap-0"
-            >
-              <div className="overflow-x-auto border-b px-3 py-2">
-                <TabsList className="flex-nowrap">
-                  {tabs.map((t) => (
-                    <TabsTrigger key={t.id} value={t.id} className="shrink-0 gap-1.5">
-                      {t.label}
-                      {t.count !== undefined && (
-                        <span className="rounded-full bg-foreground/8 px-1.5 text-2xs tabular-nums text-muted-foreground">
-                          {t.count}
-                        </span>
-                      )}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </div>
-
-              <div className="rig-scroll min-h-0 flex-1 overflow-y-auto">
-                {tab === "issues" ? (
-                  <TabsContent value="issues">
-                    <IssuesTab
-                      projectId={projectId}
-                      repo={repoArg}
-                      onPick={() => onOpenChange(false)}
-                    />
-                  </TabsContent>
-                ) : error ? (
-                  <Centered>
-                    <p className="max-w-sm text-center text-destructive">{error}</p>
-                    <Button variant="outline" size="sm" onClick={() => void load()}>
-                      Try again
-                    </Button>
-                  </Centered>
-                ) : !data || !lists ? (
-                  <Centered>
-                    <Spinner className="size-4" />
-                  </Centered>
+      <Previews.Provider value={previews}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
+          <DialogContent className="flex h-[min(40rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+            <DialogHeader className="gap-1 border-b px-5 pt-4 pb-3 pr-12">
+              <DialogTitle className="flex min-w-0 items-center gap-2 text-base">
+                {mark ?? <GitHubMark className="size-4" />}
+                {forge === "github" && setup?.ghInstalled && setup.accounts.length > 0 ? (
+                  <RepoPicker
+                    projectId={projectId}
+                    account={browseAs}
+                    current={setup.repo}
+                    switched={Boolean(setup.switched) && !projectMissing}
+                    onPick={(r) => {
+                      if (!r) setBrowseAs(undefined);
+                      switchRepo(r);
+                    }}
+                  />
+                ) : data ? (
+                  <a
+                    href={data.repo.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="truncate hover:underline"
+                  >
+                    {data.repo.owner}/{data.repo.repo}
+                  </a>
                 ) : (
-                  <>
-                    <TabsContent value="open">
-                      <PrList
-                        items={lists.open}
-                        data={data}
-                        projectId={projectId}
-                        host={host}
-                        forge={forge}
-                        onDone={load}
-                        empty={`No open ${host.noun}s.`}
-                      />
-                    </TabsContent>
-                    <TabsContent value="stale">
-                      <PrList
-                        items={lists.stale}
-                        data={data}
-                        projectId={projectId}
-                        host={host}
-                        forge={forge}
-                        onDone={load}
-                        empty={`No ${host.noun}s left without an update for ${data.staleDays} days.`}
-                      />
-                    </TabsContent>
-                    <TabsContent value="old">
-                      <BranchList
-                        items={lists.old}
-                        data={data}
-                        projectId={projectId}
-                        host={host}
-                        forge={forge}
-                        onDone={load}
-                        empty={`No branches left over from merged or ${host.closed.toLowerCase()} ${host.noun}s, or older than ${data.oldBranchDays} days without one.`}
-                      />
-                    </TabsContent>
-                    {data.truncated && (
-                      <p className="px-5 pb-4 text-2xs text-muted-foreground">
-                        Only the first 500 branches and the 100 most recently updated open{" "}
-                        {host.noun}s are listed.
-                      </p>
-                    )}
-                  </>
+                  host.name
                 )}
-              </div>
-            </Tabs>
-          )}
-        </DialogContent>
-      </Dialog>
+              </DialogTitle>
+              <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                {setup && setup.accounts.length > 0 ? (
+                  <AccountPicker
+                    setup={setup}
+                    readOnly={data ? !data.canWrite : false}
+                    disabled={loading}
+                    onPick={(login) => void pickAccount(login)}
+                  />
+                ) : (
+                  <span>
+                    {data
+                      ? `Signed in as @${data.viewer}${data.canWrite ? "" : ", read only on this repo"}`
+                      : `${host.noun[0]?.toUpperCase()}${host.noun.slice(1)}s and leftover branches`}
+                  </span>
+                )}
+                <span
+                  className={cn(
+                    "ml-auto flex items-center gap-3",
+                    (notOnGithub || noGh) && "hidden",
+                  )}
+                >
+                  <label className="flex cursor-pointer items-center gap-1.5 text-foreground/80">
+                    <Switch checked={onlyMine} onCheckedChange={toggleMine} />
+                    Only mine
+                  </label>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Refresh"
+                    disabled={loading}
+                    onClick={() => void load()}
+                  >
+                    <RefreshCwIcon className={cn(loading && "animate-spin")} />
+                  </Button>
+                </span>
+              </DialogDescription>
+            </DialogHeader>
+
+            {noGh ? (
+              <Centered>
+                <p className="max-w-sm text-center">
+                  {setup?.ghInstalled
+                    ? "Sign in to GitHub once in a terminal with: gh auth login"
+                    : "Install the GitHub CLI (gh) and sign in with gh auth login to use GitHub from Rig."}
+                </p>
+                <Button variant="outline" size="sm" onClick={() => void load()}>
+                  Check again
+                </Button>
+              </Centered>
+            ) : notOnGithub && setup ? (
+              <PublishPanel projectId={projectId} setup={setup} onDone={load} />
+            ) : (
+              <Tabs
+                value={tab}
+                onValueChange={(v) => setTab(v as Tab)}
+                className="flex min-h-0 flex-1 flex-col gap-0"
+              >
+                <div className="overflow-x-auto border-b px-3 py-2">
+                  <TabsList className="flex-nowrap">
+                    {tabs.map((t) => (
+                      <TabsTrigger key={t.id} value={t.id} className="shrink-0 gap-1.5">
+                        {t.label}
+                        {t.count !== undefined && (
+                          <span className="rounded-full bg-foreground/8 px-1.5 text-2xs tabular-nums text-muted-foreground">
+                            {t.count}
+                          </span>
+                        )}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </div>
+
+                <div className="rig-scroll min-h-0 flex-1 overflow-y-auto">
+                  {tab === "issues" ? (
+                    <TabsContent value="issues">
+                      <IssuesTab
+                        projectId={projectId}
+                        repo={repoArg}
+                        onPick={() => onOpenChange(false)}
+                      />
+                    </TabsContent>
+                  ) : error ? (
+                    <Centered>
+                      <p className="max-w-sm text-center text-destructive">{error}</p>
+                      <Button variant="outline" size="sm" onClick={() => void load()}>
+                        Try again
+                      </Button>
+                    </Centered>
+                  ) : !data || !lists ? (
+                    <Centered>
+                      <Spinner className="size-4" />
+                    </Centered>
+                  ) : (
+                    <>
+                      <TabsContent value="open">
+                        <PrList
+                          items={lists.open}
+                          data={data}
+                          projectId={projectId}
+                          host={host}
+                          forge={forge}
+                          onDone={load}
+                          empty={`No open ${host.noun}s.`}
+                        />
+                      </TabsContent>
+                      <TabsContent value="stale">
+                        <PrList
+                          items={lists.stale}
+                          data={data}
+                          projectId={projectId}
+                          host={host}
+                          forge={forge}
+                          onDone={load}
+                          empty={`No ${host.noun}s left without an update for ${data.staleDays} days.`}
+                        />
+                      </TabsContent>
+                      <TabsContent value="old">
+                        <BranchList
+                          items={lists.old}
+                          data={data}
+                          projectId={projectId}
+                          host={host}
+                          forge={forge}
+                          onDone={load}
+                          empty={`No branches left over from merged or ${host.closed.toLowerCase()} ${host.noun}s, or older than ${data.oldBranchDays} days without one.`}
+                        />
+                      </TabsContent>
+                      {data.truncated && (
+                        <p className="px-5 pb-4 text-2xs text-muted-foreground">
+                          Only the first 500 branches and the 100 most recently updated open{" "}
+                          {host.noun}s are listed.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              </Tabs>
+            )}
+          </DialogContent>
+        </Dialog>
+      </Previews.Provider>
     </PickedRepo.Provider>
   );
 }
@@ -881,6 +911,7 @@ function PrRow({
   onDone: () => void;
 } & HostProps) {
   const pickedRepo = useContext(PickedRepo);
+  const preview = useContext(Previews).get(pr.number);
   const methods = pr.mergeMethods ?? data.mergeMethods;
   const [action, setAction] = useState<PrAction | null>(null);
   const [method, setMethod] = useState<GitHubMergeMethod>(methods[0] ?? "merge");
@@ -967,6 +998,7 @@ function PrRow({
             {pr.review === "review_required" && <Tag>Review required</Tag>}
             {pr.mergeable === "conflicting" && <Tag tone="bad">Conflicts</Tag>}
           </div>
+          {preview && <PreviewRow preview={preview} />}
         </div>
         {data.canWrite && !action && (
           <div className="flex shrink-0 items-center gap-1">
@@ -1040,6 +1072,129 @@ function PrRow({
         </div>
       )}
     </li>
+  );
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
+/** frontend?be=backend: the frontend preview talking to the linked backend PR's preview. */
+function withBackend(fe: string, be: string): string {
+  const [base, hash] = fe.split("#", 2);
+  return `${base}${base?.includes("?") ? "&" : "?"}be=${be.replace(/\/$/, "")}${hash ? `#${hash}` : ""}`;
+}
+
+function PreviewRow({ preview }: { preview: PrPreviews }) {
+  const fe = preview.links[0];
+  const chips: {
+    key: string;
+    link: PrPreviewLink;
+    tone?: "violet";
+    title?: string;
+    detail?: string;
+  }[] = preview.links.map((l) => ({ key: l.url, link: l }));
+  const others: PrPreviews["linked"] = [];
+  for (const l of preview.linked) {
+    const be = l.links[0];
+    if (fe && be && l.backend) {
+      chips.push({
+        key: `be:${l.url}`,
+        link: { url: withBackend(fe.url, be.url), label: `+ backend #${l.number}` },
+        tone: "violet",
+        detail: `?be=${hostOf(be.url)}`,
+        title: `${fe.label} using ${l.repo}#${l.number}'s preview (${be.url}) as its backend`,
+      });
+      continue;
+    }
+    others.push(l);
+  }
+  if (!chips.length && !others.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {chips.map((c) => (
+        <PreviewChip key={c.key} link={c.link} tone={c.tone} title={c.title} detail={c.detail} />
+      ))}
+      {others.map((l) => (
+        <a
+          key={l.url}
+          href={l.url}
+          target="_blank"
+          rel="noreferrer"
+          title={l.title}
+          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-2xs text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
+        >
+          <LayersIcon className="size-3" />
+          {l.repo.split("/")[1]}#{l.number}
+          {!l.links.length && <span className="text-muted-foreground/70">· no preview</span>}
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function PreviewChip({
+  link,
+  tone,
+  title,
+  detail,
+}: {
+  link: PrPreviewLink;
+  tone?: "violet";
+  title?: string;
+  /** What to show after the label instead of the link's host. */
+  detail?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link.url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Couldn't copy the link");
+    }
+  };
+  return (
+    <span
+      className={cn(
+        "inline-flex h-6 max-w-full items-center overflow-hidden rounded-md border text-2xs",
+        tone === "violet"
+          ? "border-violet-500/30 bg-violet-500/8 text-violet-700 dark:text-violet-300"
+          : "border-sky-500/25 bg-sky-500/6 text-sky-700 dark:text-sky-300",
+      )}
+    >
+      <a
+        href={link.url}
+        target="_blank"
+        rel="noreferrer"
+        title={title ?? (detail ? `${link.url}\n${detail}` : link.url)}
+        className="flex min-w-0 items-center gap-1 px-1.5 hover:underline"
+      >
+        {tone === "violet" ? (
+          <LayersIcon className="size-3 shrink-0" />
+        ) : (
+          <GlobeIcon className="size-3 shrink-0" />
+        )}
+        <span className="shrink-0 font-medium">{link.label}</span>
+      </a>
+      <button
+        type="button"
+        onClick={() => void copy()}
+        aria-label={`Copy ${link.label} link`}
+        title="Copy link"
+        className={cn(
+          "flex h-full items-center border-l px-1.5 hover:bg-foreground/8",
+          tone === "violet" ? "border-violet-500/30" : "border-sky-500/25",
+        )}
+      >
+        {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+      </button>
+    </span>
   );
 }
 

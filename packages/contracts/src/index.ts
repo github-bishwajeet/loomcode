@@ -354,6 +354,24 @@ export type GitHubOverview = {
   truncated: boolean;
 };
 
+/** A preview deployment link a bot (Cloudflare, Vercel, Coolify…) posted on a pull request. */
+export type PrPreviewLink = { url: string; label: string };
+
+/** Preview links of one pull request, and those of the PRs in other repos it links to. */
+export type PrPreviews = {
+  number: number;
+  links: PrPreviewLink[];
+  linked: {
+    repo: string;
+    number: number;
+    url: string;
+    title: string;
+    /** Looks like the backend for this one ("Goes with backend PR …", a *-backend repo). */
+    backend: boolean;
+    links: PrPreviewLink[];
+  }[];
+};
+
 export type GitHubBranchDeleteResult = {
   deleted: string[];
   failed: { branch: string; error: string }[];
@@ -832,6 +850,14 @@ export const Command = z.discriminatedUnion("type", [
     /** Another GitHub repo than the project's own, picked in the GitHub window. */
     repo: GitHubRepoRef.optional(),
     forge: z.enum(["github", "gitlab", "bitbucket"]).optional(),
+  }),
+  /** Preview deployment links of these pull requests (read from bot comments and deployments). */
+  z.object({
+    type: z.literal("github.previews"),
+    projectId: z.string(),
+    threadId: z.string().optional(),
+    repo: GitHubRepoRef.optional(),
+    numbers: z.array(z.number().int().positive()).min(1).max(60),
   }),
   /** Deletes branches on origin (never the default branch). */
   z.object({
@@ -1528,6 +1554,10 @@ export type SlackChannel = {
   updated: number | null;
   /** Newest message in the last week (from search), or null when quiet. */
   lastActivity?: number | null;
+  /** Newest message from someone else in the last week. */
+  lastFromOthers?: number | null;
+  /** Where the user last read it in Slack (ms), when known. Unread: lastFromOthers is later. */
+  lastRead?: number | null;
   topic?: string | null;
   /** DMs: the other person's avatar and id. */
   image?: string | null;

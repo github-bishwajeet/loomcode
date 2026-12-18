@@ -182,6 +182,7 @@ export async function slackConnect(token: string): Promise<SlackStatus> {
   writeFileSync(path(), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
   users = null;
   activity = null;
+  readMarks.clear();
   mentionCache = null;
   return slackStatus();
 }
@@ -277,24 +278,72 @@ async function search(token: string, query: string, pages = 1, count = 100) {
 const day = (daysAgo: number) =>
   new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
 
-let activity: { at: number; last: Map<string, number> } | null = null;
+type Activity = { last: Map<string, number>; fromOthers: Map<string, number> };
+let activity: (Activity & { at: number }) | null = null;
 
-/** When each conversation last had a message, from a search of the last week. */
-async function recentActivity(token: string, canSearch: boolean): Promise<Map<string, number>> {
-  if (!canSearch) return new Map();
-  if (activity && Date.now() - activity.at < 3 * 60_000) return activity.last;
-  const last = new Map<string, number>();
+/**
+ * When each conversation last had a message, and a message from someone else, from a search of
+ * the last week.
+ */
+async function recentActivity(token: string, canSearch: boolean, me: string): Promise<Activity> {
+  const none = { last: new Map<string, number>(), fromOthers: new Map<string, number>() };
+  if (!canSearch) return none;
+  if (activity && Date.now() - activity.at < 3 * 60_000) return activity;
+  const { last, fromOthers } = none;
   try {
     const { matches } = await search(token, `after:${day(8)}`, 3);
     for (const m of matches) {
       const at = Math.round(Number(m.ts) * 1000);
       if (at > (last.get(m.channel.id) ?? 0)) last.set(m.channel.id, at);
+      // Thread replies don't move the channel's read mark, so they can't make it unread.
+      const reply = /[?&]thread_ts=/.test(m.permalink ?? "") && !m.permalink?.includes(m.ts);
+      if (m.user !== me && !reply && at > (fromOthers.get(m.channel.id) ?? 0))
+        fromOthers.set(m.channel.id, at);
     }
   } catch {
     // Activity is a nicety; the channel list works without it.
   }
-  activity = { at: Date.now(), last };
-  return last;
+  activity = { at: Date.now(), last, fromOthers };
+  return activity;
+}
+
+/** Where the user last read each conversation (Slack's last_read), by channel id. */
+const readMarks = new Map<string, { lastRead: number | null; activity: number; at: number }>();
+
+/**
+ * last_read of the conversations with recent messages from others. Slack only gives it one
+ * conversation at a time, so only those are asked, a few at once, and kept until new activity.
+ */
+async function lastReads(token: string, recent: Map<string, number>) {
+  const ids = [...recent.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 80)
+    .filter(([id, at]) => {
+      const c = readMarks.get(id);
+      return !c || c.activity !== at || Date.now() - c.at > 10 * 60_000;
+    })
+    .map(([id]) => id);
+  const queue = [...ids];
+  const worker = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      try {
+        const { body } = await call<SlackReply & { channel?: { last_read?: string } }>(
+          token,
+          "conversations.info",
+          { channel: id },
+        );
+        const lr = body.channel?.last_read;
+        readMarks.set(id, {
+          lastRead: lr && lr !== "0000000000.000000" ? Math.round(Number(lr) * 1000) : null,
+          activity: recent.get(id) ?? 0,
+          at: Date.now(),
+        });
+      } catch {
+        return; // rate limited or offline: the rest stay unknown
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
 }
 
 // ---------- Channels and messages ----------
@@ -317,7 +366,11 @@ const canSearch = (s: SlackFile) => s.scopes.length === 0 || s.scopes.includes("
 
 export async function slackChannels(): Promise<SlackChannel[]> {
   const s = saved();
-  const [who, last] = await Promise.all([people(s.token), recentActivity(s.token, canSearch(s))]);
+  const [who, { last, fromOthers }] = await Promise.all([
+    people(s.token),
+    recentActivity(s.token, canSearch(s), s.userId),
+  ]);
+  await lastReads(s.token, fromOthers);
   const out: SlackChannel[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 10; page++) {
@@ -348,6 +401,9 @@ export async function slackChannels(): Promise<SlackChannel[]> {
         kind,
         updated: c.updated ?? null,
         lastActivity: last.get(c.id) ?? null,
+        lastFromOthers: fromOthers.get(c.id) ?? null,
+        // 0: never read; left out: not known (Slack wasn't asked, or said slow down).
+        lastRead: readMarks.has(c.id) ? (readMarks.get(c.id)?.lastRead ?? 0) : undefined,
         topic: c.topic?.value || c.purpose?.value || null,
         image: person?.image ?? null,
         userId: c.is_im ? (c.user ?? null) : null,

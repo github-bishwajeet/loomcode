@@ -14,6 +14,8 @@ import type {
   GitHubStatus,
   GitPushResult,
   IssuesListResult,
+  PrPreviewLink,
+  PrPreviews,
   PullRequest,
 } from "@rigcode/contracts";
 import { findBinary } from "./agents/detect.js";
@@ -25,6 +27,7 @@ import {
   saveAccountChoice,
   savedAccountChoice,
 } from "./github-accounts.js";
+import { isBackendRepo, type LinkedPr, linkedPrs, previewLinks } from "./pr-previews.js";
 import { parseGhIssueList } from "./wave-git.js";
 
 type Out = { code: number; stdout: string; stderr: string };
@@ -599,6 +602,132 @@ async function overviewOnce(cwd: string): Promise<GitHubOverview> {
   return classifyOverview(repo, {
     viewer: prs.viewer,
     repository: { ...prs.repository, refs },
+  });
+}
+
+// ---------- Preview deployments of open PRs ----------
+
+const PREVIEW_FIELDS = `url title body
+  comments(last:15){nodes{author{__typename} body}}
+  commits(last:1){nodes{commit{deployments(last:4){nodes{environment latestStatus{environmentUrl state}}}}}}`;
+
+type PreviewRaw = {
+  url: string;
+  title: string;
+  body: string;
+  comments: { nodes: { author: { __typename: string } | null; body: string }[] };
+  commits: {
+    nodes: {
+      commit: {
+        deployments: {
+          nodes: {
+            environment: string | null;
+            latestStatus: { environmentUrl: string | null; state: string } | null;
+          }[];
+        } | null;
+      };
+    }[];
+  };
+} | null;
+
+/** Bot comments (newest first), the body, and successful deployments, as preview links. */
+export function previewsOf(pr: NonNullable<PreviewRaw>): PrPreviewLink[] {
+  const out: PrPreviewLink[] = [];
+  const add = (l: PrPreviewLink) => {
+    if (!out.some((o) => o.url === l.url)) out.push(l);
+  };
+  const deployments = pr.commits.nodes[0]?.commit.deployments?.nodes ?? [];
+  for (const d of [...deployments].reverse()) {
+    const url = d.latestStatus?.environmentUrl;
+    if (url && /^https?:\/\//.test(url) && d.latestStatus?.state === "SUCCESS")
+      add({
+        url,
+        label: d.environment && !/^preview$/i.test(d.environment) ? d.environment : "Preview",
+      });
+  }
+  const bots = pr.comments.nodes.filter((c) => c.author?.__typename === "Bot").reverse();
+  for (const c of bots) for (const l of previewLinks(c.body)) add(l);
+  for (const l of previewLinks(pr.body)) add(l);
+  // Branch previews first: their URL stays the same as the PR gets new commits.
+  return out
+    .sort((a, b) => Number(b.label === "Branch preview") - Number(a.label === "Branch preview"))
+    .slice(0, 4);
+}
+
+/**
+ * Preview deployment links of these open PRs, and of the PRs in other repos their descriptions
+ * link to (a frontend PR naming its backend PR), so the window can offer frontend?be=backend.
+ */
+export async function githubPreviews(cwd: string, numbers: number[]): Promise<PrPreviews[]> {
+  const { gh, repo } = await ghRepo(cwd);
+  const list = [...new Set(numbers)].slice(0, 60);
+  const prs: Record<string, PreviewRaw> = {};
+  for (let i = 0; i < list.length; i += 20) {
+    const chunk = list.slice(i, i + 20);
+    const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${chunk
+      .map((n) => `p${n}: pullRequest(number:${n}){${PREVIEW_FIELDS}}`)
+      .join("\n")}}}`;
+    const data = await graphql<{ repository: Record<string, PreviewRaw> | null }>(gh, cwd, query, {
+      owner: repo.owner,
+      name: repo.repo,
+    });
+    Object.assign(prs, data.repository ?? {});
+  }
+
+  const linkedOf = new Map<number, LinkedPr[]>();
+  const wanted = new Map<string, LinkedPr>();
+  for (const n of list) {
+    const pr = prs[`p${n}`];
+    if (!pr) continue;
+    const l = linkedPrs(pr.body, repo);
+    linkedOf.set(n, l);
+    for (const x of l) if (wanted.size < 30) wanted.set(`${x.owner}/${x.repo}#${x.number}`, x);
+  }
+  const linked = new Map<string, PreviewRaw>();
+  if (wanted.size) {
+    const keys = [...wanted.keys()];
+    const query = `query{${keys
+      .map((k, i) => {
+        const x = wanted.get(k) as LinkedPr;
+        return `l${i}: repository(owner:${JSON.stringify(x.owner)},name:${JSON.stringify(x.repo)}){pullRequest(number:${x.number}){${PREVIEW_FIELDS}}}`;
+      })
+      .join("\n")}}`;
+    try {
+      const data = await graphql<Record<string, { pullRequest: PreviewRaw } | null>>(
+        gh,
+        cwd,
+        query,
+        {},
+      );
+      keys.forEach((k, i) => {
+        linked.set(k, data[`l${i}`]?.pullRequest ?? null);
+      });
+    } catch {
+      // Linked repos this account can't see: those PRs just get no linked previews.
+    }
+  }
+
+  const backendHere = isBackendRepo(repo.repo);
+  return list.map((number) => {
+    const pr = prs[`p${number}`];
+    return {
+      number,
+      links: pr ? previewsOf(pr) : [],
+      linked: (linkedOf.get(number) ?? []).flatMap((x) => {
+        const raw = linked.get(`${x.owner}/${x.repo}#${x.number}`);
+        if (!raw) return [];
+        return [
+          {
+            repo: `${x.owner}/${x.repo}`,
+            number: x.number,
+            url: raw.url,
+            title: raw.title,
+            backend: x.backend && !backendHere,
+            links: previewsOf(raw),
+          },
+        ];
+      }),
+    };
   });
 }
 

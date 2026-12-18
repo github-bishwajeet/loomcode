@@ -724,7 +724,8 @@ describe("ACP translation", () => {
     });
     try {
       const cfg = JSON.parse(opencodeSpec.env?.().OPENCODE_CONFIG_CONTENT ?? "{}");
-      expect(cfg).toEqual({
+      // A provider block for Ollama is added too when it's installed on this computer.
+      expect({ model: cfg.model, permission: cfg.permission }).toEqual({
         model: "x/y",
         permission: { read: "deny", bash: "ask", edit: "ask", webfetch: "ask" },
       });
