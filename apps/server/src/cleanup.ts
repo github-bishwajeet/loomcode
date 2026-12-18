@@ -500,6 +500,11 @@ export class Cleanup {
     return this.deps.home ?? homedir();
   }
 
+  /** A folder from the environment, which only describes the real home folder. */
+  private env(name: string): string | undefined {
+    return this.deps.home ? undefined : process.env[name];
+  }
+
   private get platform() {
     return this.deps.platform ?? process.platform;
   }
@@ -746,8 +751,8 @@ export class Cleanup {
     const roots = mac
       ? [join(this.home, "Library", "Application Support")]
       : this.platform === "win32"
-        ? [process.env.APPDATA || join(this.home, "AppData", "Roaming")]
-        : [process.env.XDG_CONFIG_HOME || join(this.home, ".config")];
+        ? [this.env("APPDATA") || join(this.home, "AppData", "Roaming")]
+        : [this.env("XDG_CONFIG_HOME") || join(this.home, ".config")];
     const apps = roots.flatMap((r) =>
       this.list(r)
         .filter((n) => isDir(join(r, n)) && !/installer/i.test(n))
@@ -986,7 +991,7 @@ export class Cleanup {
       this.platform === "darwin"
         ? join(this.home, "Library", "Android", "sdk")
         : this.platform === "win32"
-          ? join(process.env.LOCALAPPDATA || join(this.home, "AppData", "Local"), "Android", "Sdk")
+          ? join(this.env("LOCALAPPDATA") || join(this.home, "AppData", "Local"), "Android", "Sdk")
           : join(this.home, "Android", "Sdk");
     const images = join(sdk, "system-images");
     if (isDir(images))
@@ -1185,7 +1190,7 @@ export class Cleanup {
     const dir =
       this.platform === "darwin"
         ? join(this.home, ".Trash")
-        : join(process.env.XDG_DATA_HOME || join(this.home, ".local", "share"), "Trash");
+        : join(this.env("XDG_DATA_HOME") || join(this.home, ".local", "share"), "Trash");
     const files = this.platform === "darwin" ? dir : join(dir, "files");
     await mkdir(files, { recursive: true });
     const ext = extname(p);
