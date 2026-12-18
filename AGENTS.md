@@ -93,6 +93,7 @@ Your job is the Rig code in this repository. Everything else on the machine belo
 | `apps/mobile`               | Expo shell that shows `apps/web` in a WebView.                                |
 | `apps/relay`                | Cloudflare Worker (free plan) that relays end-to-end encrypted phone traffic. |
 | `packages/contracts`        | Shared Zod schemas and types for every command and event.                     |
+| `site`                      | Static website at rigcode.pages.dev (Cloudflare Pages, free plan). No build.  |
 | `scripts`                   | Release and setup scripts (maintainer use).                                   |
 | `docs`                      | Extra docs (keyboard shortcuts, agent parity).                                |
 
@@ -126,6 +127,9 @@ Conventions:
   happened and what to do next.
 - Keep changes focused. Don't reformat or refactor unrelated code in the same change.
 - Don't bump versions, edit release scripts or publish anything unless you're asked to release.
+- The website in `site` is plain HTML, CSS and a little JavaScript: no frameworks, no trackers,
+  no third-party scripts or fonts. Downloads use GitHub's `releases/latest` links, so it doesn't
+  need a redeploy per release. Deploy (`bun run site:deploy`) only when asked.
 
 ## Pull requests
 

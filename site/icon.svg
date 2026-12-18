@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Rig">
+<title>Rig</title>
+<defs>
+<linearGradient id="mk" gradientUnits="userSpaceOnUse" x1="724" y1="300" x2="300" y2="724">
+  <stop offset="0" stop-color="#0071e3"/>
+  <stop offset="0.5" stop-color="#0071e3"/>
+  <stop offset="0.5" stop-color="#ffffff"/>
+  <stop offset="1" stop-color="#ffffff"/>
+</linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="228" fill="#000000"/>
+<path
+  fill="url(#mk)"
+  fill-rule="evenodd"
+  d="M300 300H724V724H300Z M456 384H580V472H456Z M456 724V590L590 724Z M724 520L640 590L724 660Z"
+/>
+</svg>

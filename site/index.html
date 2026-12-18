@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rig: a free, open source desktop app for coding agents</title>
+    <meta
+      name="description"
+      content="Rig is a free, open source Mac and Windows app for coding agents. Use Claude Code, Codex, Gemini CLI, OpenCode, Cursor and more in any project, watch edits stream live, and approve changes before they run."
+    />
+    <link rel="canonical" href="https://rigcode.pages.dev/" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#0a0a0c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://rigcode.pages.dev/" />
+    <meta property="og:title" content="Rig: your coding agents, with a window" />
+    <meta
+      property="og:description"
+      content="Free, open source and local. Run Claude Code, Codex, Gemini CLI, OpenCode, Cursor and more in parallel threads, review the diff, and approve every change."
+    />
+    <meta property="og:image" content="https://rigcode.pages.dev/screenshot.webp" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Rig",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Windows, Android",
+        "url": "https://rigcode.pages.dev/",
+        "downloadUrl": "https://github.com/github-bishwajeet/rigcode/releases/latest",
+        "codeRepository": "https://github.com/github-bishwajeet/rigcode",
+        "license": "https://opensource.org/licenses/MIT",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "image": "https://rigcode.pages.dev/screenshot.webp"
+      }
+    </script>
+    <script src="/main.js" defer></script>
+  </head>
+  <body>
+    <nav class="nav">
+      <a class="brand" href="/" aria-label="Rig home">
+        <img src="/icon.svg" alt="" width="28" height="28" />
+        <span>Rig</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#agents">Agents</a>
+        <a href="#download">Download</a>
+        <a class="gh" href="https://github.com/github-bishwajeet/rigcode">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          GitHub
+        </a>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <h1 class="sr-only">Rig</h1>
+      <svg class="wordmark" viewBox="0 0 1116 424" aria-hidden="true">
+        <defs>
+          <linearGradient id="wm" gradientUnits="userSpaceOnUse" x1="982" y1="-904" x2="134" y2="1328">
+            <stop offset="0" stop-color="#0071e3" />
+            <stop offset="0.5" stop-color="#0071e3" />
+            <stop offset="0.5" stop-color="currentColor" />
+            <stop offset="1" stop-color="currentColor" />
+          </linearGradient>
+        </defs>
+        <g fill="url(#wm)" fill-rule="evenodd">
+          <path d="M0 0H424V424H0Z M156 84H280V172H156Z M156 424V290L290 424Z M424 220L340 290L424 360Z" />
+          <path d="M480 0H636V424H480Z" />
+          <path d="M692 0H1116V110H832V314H1006V212H1116V424H692Z" />
+        </g>
+      </svg>
+      <p class="headline">Your coding agents, with a window</p>
+      <p class="lede">
+        A free, open source desktop app for Claude Code, Codex, Gemini CLI, OpenCode, Cursor and
+        more. Run agents side by side, watch every edit as a diff, and approve changes before they
+        happen.
+      </p>
+      <div class="cta">
+        <a class="btn primary" id="primary-download" href="https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-macOS-arm64.dmg">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 21h14" /></svg>
+          <span>Download for macOS</span>
+        </a>
+        <a class="btn secondary" href="https://github.com/github-bishwajeet/rigcode">
+          <svg viewBox="0 0 16 16" aria-hidden="true" class="fill"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>View on GitHub</span>
+        </a>
+      </div>
+      <p class="platforms">
+        <span id="version">Latest release</span> ·
+        <a href="https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-macOS-arm64.dmg">macOS (Apple Silicon)</a> ·
+        <a href="https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-windows-x64.zip">Windows preview</a> ·
+        <a href="https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-android.apk">Android</a>
+      </p>
+      <figure class="shot">
+        <img
+          src="/screenshot.webp"
+          alt="Rig with a Claude Code thread open on a project"
+          width="3404"
+          height="2130"
+        />
+      </figure>
+    </header>
+
+    <main>
+      <section id="features" class="section">
+        <h2>Everything a terminal can do, easier to follow</h2>
+        <p class="sub">
+          A view built for watching the agent work, reviewing the diff, and staying in control.
+        </p>
+        <ul class="features">
+          <li>
+            <span class="num">01</span>
+            <h3>Many agents, one app</h3>
+            <p>
+              Use Claude Code, Codex, Gemini CLI, OpenCode, Cursor and six more in any project folder.
+              Pick the agent and model for each thread and watch replies stream in live.
+            </p>
+          </li>
+          <li>
+            <span class="num">02</span>
+            <h3>Review and commit</h3>
+            <p>
+              Every edit appears as a red and green diff with syntax colors. The Changes panel lists
+              changed files, so you can pick what to commit without leaving the app.
+            </p>
+          </li>
+          <li>
+            <span class="num">03</span>
+            <h3>You approve the changes</h3>
+            <p>
+              Ask first mode pauses before each edit or command, with the choices the agent offers.
+              Allow or deny with one click, or switch a thread to auto approve.
+            </p>
+          </li>
+          <li>
+            <span class="num">04</span>
+            <h3>Parallel threads, separate branches</h3>
+            <p>
+              Give a thread its own Git worktree so agents working side by side never touch each
+              other's files or yours. Merge its branch back with one click.
+            </p>
+          </li>
+          <li>
+            <span class="num">05</span>
+            <h3>History that survives restarts</h3>
+            <p>
+              Threads are saved as you go. Quit, reopen or reconnect and pick up where you left off.
+              Rename, archive and search every thread by its messages.
+            </p>
+          </li>
+          <li>
+            <span class="num">06</span>
+            <h3>Free models on your computer</h3>
+            <p>
+              Install open models from Alibaba, Meta, OpenAI and Mistral with one click. They run
+              through Ollama and appear in OpenCode, with no account and nothing leaving your
+              computer.
+            </p>
+          </li>
+          <li>
+            <span class="num">07</span>
+            <h3>Activity and Clean up</h3>
+            <p>
+              See live CPU, memory and disk and the apps using the most. Clean up finds old
+              worktrees, build output and developer caches you can remove to free space.
+            </p>
+          </li>
+          <li>
+            <span class="num">08</span>
+            <h3>GitHub, Slack and Linear inside</h3>
+            <p>
+              Open pull requests with their preview links and CI status, read Slack, and work from
+              Linear or Jira issues, all with your own accounts and tokens.
+            </p>
+          </li>
+          <li>
+            <span class="num">09</span>
+            <h3>Your phone as a remote</h3>
+            <p>
+              The Android app shows the same threads. Approve edits and send follow ups from
+              anywhere, at home on Wi‑Fi or away through an end to end encrypted relay.
+            </p>
+          </li>
+        </ul>
+      </section>
+
+      <section id="agents" class="section">
+        <h2>Supported agents</h2>
+        <p class="sub">
+          Rig drives the agent you already use, with its own sign in. The setup guide in the app
+          shows what is installed and runs the command that fixes anything not ready.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Agent</th><th>Install</th><th>Sign in</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Claude Code</td><td>Included with Rig</td><td><code>claude auth login</code>, an API key, Bedrock or Vertex</td></tr>
+              <tr><td>Codex</td><td><code>npm install -g @openai/codex</code></td><td><code>codex login</code></td></tr>
+              <tr><td>Gemini CLI</td><td><code>npm install -g @google/gemini-cli</code></td><td>Run <code>gemini</code> once, or set <code>GEMINI_API_KEY</code></td></tr>
+              <tr><td>OpenCode</td><td><code>npm install -g opencode-ai</code></td><td>Not needed for its free and local models</td></tr>
+              <tr><td>Cursor</td><td><code>curl https://cursor.com/install -fsS | bash</code></td><td><code>cursor-agent login</code></td></tr>
+              <tr><td>Pi</td><td><code>npm install -g @earendil-works/pi-coding-agent pi-acp</code></td><td>Run <code>pi</code> once</td></tr>
+              <tr><td>Kiro</td><td><code>curl -fsSL https://cli.kiro.dev/install | bash</code></td><td><code>kiro-cli login</code></td></tr>
+              <tr><td>fx</td><td><code>curl -fsSL https://fx.sh/setup.sh | bash</code></td><td><code>fx login</code></td></tr>
+              <tr><td>Grok</td><td><code>curl -fsSL https://x.ai/cli/install.sh | bash</code></td><td><code>grok login</code></td></tr>
+              <tr><td>Muse</td><td><code>curl -fsSL https://dev.meta.ai/install.sh | sh</code> and <code>npm install -g @brokkai/muse-acp</code></td><td>Run <code>muse</code> once</td></tr>
+              <tr><td>Antigravity</td><td><code>curl -fsSL https://antigravity.google/cli/install.sh | bash</code></td><td>Run <code>agy</code> once</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">
+          Cursor can't ask before each action in headless mode, so Rig runs it read only unless you
+          switch the thread to auto approve.
+        </p>
+      </section>
+
+      <section id="download" class="section">
+        <div class="card">
+          <div class="card-grid">
+            <div>
+              <h2>Download and install</h2>
+              <ol class="steps">
+                <li>Download Rig for Mac (Apple Silicon) or the Windows preview, and optionally the Android remote.</li>
+                <li>On Mac, run one of the install commands, or open the DMG and drag Rig into Applications. If macOS can't verify the DMG, use Privacy and Security, then Open Anyway.</li>
+                <li>Follow the setup guide. It checks Git and each agent and runs install and sign in commands for you.</li>
+                <li>Choose a project folder, pick an agent, and send your first request.</li>
+              </ol>
+              <p class="links">
+                <a href="https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-macOS-arm64.dmg">macOS</a>
+                <a href="https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-windows-x64.zip">Windows</a>
+                <a href="https://github.com/github-bishwajeet/rigcode/releases/latest/download/Rig-android.apk">Android</a>
+                <a href="https://github.com/github-bishwajeet/rigcode/releases">All releases</a>
+              </p>
+            </div>
+            <div>
+              <p class="label">Quickest install on Mac</p>
+              <p class="hint">Either puts the latest Rig in Applications with no security prompt.</p>
+              <div class="cmd"><code><span>$</span> brew install --cask github-bishwajeet/rig/rig</code><button type="button" data-copy="brew install --cask github-bishwajeet/rig/rig" aria-label="Copy command">Copy</button></div>
+              <div class="cmd"><code><span>$</span> curl -fsSL https://raw.githubusercontent.com/github-bishwajeet/rigcode/main/scripts/install-mac.sh | sh</code><button type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/github-bishwajeet/rigcode/main/scripts/install-mac.sh | sh" aria-label="Copy command">Copy</button></div>
+              <p class="label">Requirements</p>
+              <ul class="reqs">
+                <li>A Mac with Apple Silicon on macOS 12 or later, or a Windows x64 PC for the preview</li>
+                <li>At least one supported agent signed in. Claude Code is included, so <code>claude auth login</code> is enough to start</li>
+                <li>Optional: an Android phone for the remote</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section prose">
+        <h2>How Rig works</h2>
+        <p>
+          Rig starts a small local server inside the app and talks to each agent through its own
+          interface: the Claude Agent SDK, the Codex app server, the Agent Client Protocol for
+          Gemini CLI, OpenCode and others, and the Cursor command line. Every message, tool call and
+          approval is saved in order, so the window can reconnect or restart without losing anything.
+        </p>
+        <h2>Free, local and open source</h2>
+        <p>
+          Rig is MIT licensed and free for everyone. Each agent uses your own account, so its normal
+          limits or API costs apply, and Rig never charges or proxies anything. Threads and history
+          stay in a SQLite file on your computer. The code is on
+          <a href="https://github.com/github-bishwajeet/rigcode">GitHub</a>; bug reports and ideas
+          are welcome as <a href="https://github.com/github-bishwajeet/rigcode/issues">issues</a>, and
+          changes as pull requests. Read
+          <a href="https://github.com/github-bishwajeet/rigcode/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>
+          to get started.
+        </p>
+
+        <h2>Questions</h2>
+        <details>
+          <summary>Is Rig free?</summary>
+          <p>Yes. Rig is free and MIT licensed. Each agent uses your own account, so its usage limits or API costs still apply. OpenCode and local models need no account at all.</p>
+        </details>
+        <details>
+          <summary>Does Rig upload my code anywhere?</summary>
+          <p>No. Threads and history stay in a local database on your computer, and the agent you pick reads files through its own connection, the same as in a terminal. A Rig account is optional and only helps your phone find your computer. The optional relay for using your phone away from home passes along messages encrypted end to end.</p>
+        </details>
+        <details>
+          <summary>Can an agent change files without asking?</summary>
+          <p>Not by default. Ask first mode pauses before every file edit or command so you can allow or deny it. You can switch any thread to auto approve when you trust the task.</p>
+        </details>
+        <details>
+          <summary>Can I use free local models?</summary>
+          <p>Yes. Open Local models in the sidebar and Rig installs Ollama, then lets you download open models. Each one shows its download size and the memory it needs. Installed models appear in OpenCode's model list, marked local.</p>
+        </details>
+        <details>
+          <summary>Why does macOS say it can't verify Rig?</summary>
+          <p>Rig isn't notarized by Apple yet, and macOS shows that warning for apps downloaded in a browser. Install with one of the Terminal commands above to skip it, or open System Settings, go to Privacy and Security, and click Open Anyway once.</p>
+        </details>
+        <details>
+          <summary>Is there a Windows, Linux or iPhone version?</summary>
+          <p>A Windows preview for x64 PCs is available. Intel Mac and Linux builds are planned. The phone app is Android only for now.</p>
+        </details>
+      </section>
+
+      <section class="section">
+        <div class="final">
+          <p class="final-title">Your agents deserve a better window</p>
+          <p class="final-sub">Free, open source and local. Install Rig, pick an agent, and approve the first change.</p>
+          <div class="cta">
+            <a class="btn primary" href="https://github.com/github-bishwajeet/rigcode/releases/latest">Get Rig</a>
+            <a class="btn ghost" href="https://github.com/github-bishwajeet/rigcode">Star on GitHub</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Rig is MIT licensed. Made by Bishwajeet Kumar and contributors.</span>
+      <span>
+        <a href="https://github.com/github-bishwajeet/rigcode">GitHub</a> ·
+        <a href="https://github.com/github-bishwajeet/rigcode/releases">Releases</a> ·
+        <a href="https://github.com/github-bishwajeet/rigcode/blob/main/SECURITY.md">Security</a>
+      </span>
+    </footer>
+  </body>
+</html>

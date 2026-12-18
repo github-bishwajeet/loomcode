@@ -25,7 +25,8 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "lint": "biome check .",
-    "format": "biome check --write ."
+    "format": "biome check --write .",
+    "site:deploy": "bunx wrangler@4 pages deploy site --project-name=rigcode --branch=main"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
