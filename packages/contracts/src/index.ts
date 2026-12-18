@@ -1060,8 +1060,7 @@ export const Command = z.discriminatedUnion("type", [
           title: z.string().max(200).optional(),
         }),
       )
-      .min(1)
-      .max(200),
+      .min(1),
   }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
   z.object({
